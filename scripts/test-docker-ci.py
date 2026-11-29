@@ -74,6 +74,53 @@ if sys.argv[1] == 'build' and os.environ.get('FAIL_BUILD'):
         build, cleanup = self.calls()
         self.assertEqual(build[-3:], ['--build-arg', f'APP_REVISION={sha}', '.'])
 
+    def test_parallel_smokes_overlap_and_failure_cleans_up_both_images(self):
+        smoke = self.root / 'smoke'
+        smoke.write_text("""#!/usr/bin/env python3
+from pathlib import Path
+import sys, time
+name, peer = sys.argv[1:3]
+Path(name).touch()
+for _ in range(100):
+    if Path(peer).exists():
+        break
+    time.sleep(.05)
+else:
+    sys.exit(71)
+sys.exit(23 if name == 'first' else 0)
+""")
+        smoke.chmod(0o755)
+        (self.root / '.github/images.yaml').write_text(json.dumps({
+            'ci-image-parallelism': 2,
+            'images': [{'smoke-test': ['./smoke', 'first', 'second']},
+                       {'smoke-test': ['./smoke', 'second', 'first']}],
+        }))
+        result = self.run_verifier()
+        self.assertIn('exit status 23', result.stderr)
+        self.assertNotIn('exit status 71', result.stderr)
+        builds = [call[2] for call in self.calls() if call[0] == 'build']
+        cleanups = [call[2] for call in self.calls() if call[:2] == ['image', 'rm']]
+        self.assertEqual(len(set(builds)), 2)
+        self.assertCountEqual(builds, cleanups)
+
+    def test_opt_in_caller_is_one_job_with_a_cold_build_budget(self):
+        (self.root / '.github/.shared-config.yaml').write_text(
+            'ref: fixture\nworkflows: [docker-ci, docker-ci-seed]\n'
+            'docker-ci-ghcr-read: true\ndocker-ci-timeout-minutes: 45\n')
+        self.sync()
+        self.sync('--check')
+        def caller(name):
+            return json.loads(subprocess.check_output(
+                ['yq', '-o=json', str(self.root / f'.github/workflows/{name}.yaml')], text=True))
+        pr = caller('ci-docker')
+        self.assertEqual(list(pr['jobs']), ['ci'])
+        self.assertEqual(pr['jobs']['ci']['with']['timeout-minutes'], 45)
+        self.assertEqual(pr['permissions']['packages'], 'read')
+        self.assertIn('ci_docker_ghcr.yaml', pr['jobs']['ci']['uses'])
+        seed = caller('ci-docker-seed')
+        self.assertEqual(seed['jobs']['ci']['with']['timeout-minutes'], 45)
+        self.assertNotIn('packages', seed['permissions'])
+
     def test_nested_default_dockerfile(self):
         result = self.run_verifier()
         self.assertEqual(result.returncode, 0, result.stderr)

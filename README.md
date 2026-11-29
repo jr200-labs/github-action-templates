@@ -327,3 +327,14 @@ app workflow.
 - `retain-ios-evidence` is an explicit five-day diagnostic or review upload.
   Call it only for evidence that needs to be downloaded. Supply specific file
   paths, including any files under the hidden `.build` directory.
+
+### Parallel image checks on one runner
+
+Set `ci-image-parallelism: 2` in `.github/images.yaml` to build and smoke
+up to two catalog entries concurrently inside the Docker CI job. The default
+is one. Each entry retains its own image tag, layer-cache directory and smoke
+command. Any failed build or assertion fails the job.
+
+In `.github/.shared-config.yaml`, set `docker-ci-ghcr-read: true` for private
+GHCR base images and `docker-ci-timeout-minutes` to the measured cold-build
+budget. Sync the callers after changing either setting.

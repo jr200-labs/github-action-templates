@@ -1,0 +1,55 @@
+name: Detect the managed Docker CI builder
+description: Detect the managed Docker CI builder.
+inputs:
+  prepare-base-seed:
+    description: Prepare a default-branch seed.
+    default: 'false'
+outputs:
+  builder:
+    description: Name of the connected builder.
+    value: ${{ steps.managed.outcome == 'success' && steps.managed.outputs.name || '' }}
+runs:
+  using: composite
+  steps:
+    - name: Read image cache settings
+      id: image-cache
+      shell: bash
+      run: |
+        if [ -f .github/images.yaml ] && yq -e '.["ci-managed-buildkit"] == true' .github/images.yaml >/dev/null; then
+          echo 'managed=true' >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Detect runner-provided BuildKit
+      id: managed-config
+      if: steps.image-cache.outputs.managed == 'true' && (inputs.prepare-base-seed == 'true' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+      shell: bash
+      run: |
+        if [ -z "${BUILDKIT_ENDPOINT:-}" ] || [ -z "${BUILDKIT_SERVER_NAME:-}" ] || [ -z "${BUILDKIT_TLS_DIR:-}" ]; then
+          echo "::notice::Runner-provided BuildKit is unavailable. Using the per-job builder."
+          exit 0
+        fi
+        for file in ca.crt tls.crt tls.key; do
+          if [ ! -r "$BUILDKIT_TLS_DIR/$file" ]; then
+            echo "::notice::Runner-provided BuildKit TLS configuration is incomplete. Using the per-job builder."
+            exit 0
+          fi
+        done
+        {
+          echo "endpoint=$BUILDKIT_ENDPOINT"
+          echo "tls-dir=$BUILDKIT_TLS_DIR"
+          echo "server-name=$BUILDKIT_SERVER_NAME"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Set up managed BuildKit
+      id: managed
+      if: steps.managed-config.outputs.endpoint != ''
+      uses: docker/setup-buildx-action@v4
+      continue-on-error: true
+      with:
+        driver: remote
+        endpoint: ${{ steps.managed-config.outputs.endpoint }}
+        driver-opts: |
+          cacert=${{ steps.managed-config.outputs.tls-dir }}/ca.crt
+          cert=${{ steps.managed-config.outputs.tls-dir }}/tls.crt
+          key=${{ steps.managed-config.outputs.tls-dir }}/tls.key
+          servername=${{ steps.managed-config.outputs.server-name }}

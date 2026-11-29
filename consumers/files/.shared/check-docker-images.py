@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build local production images and run optional repository-owned assertions."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
@@ -10,10 +11,14 @@ import time
 import uuid
 
 
-def images():
+def image_plan():
+    parallelism = 1
     catalog = Path('.github/images.yaml')
     if catalog.exists():
         data = json.loads(subprocess.check_output(['yq', '-o=json', str(catalog)], text=True))
+        parallelism = data.get('ci-image-parallelism', 1)
+        if type(parallelism) is not int or not 1 <= parallelism <= 8:
+            raise ValueError('ci-image-parallelism must be an integer from 1 to 8')
         entries = data['images']
     else:
         dockerfile = 'Dockerfile' if Path('Dockerfile').is_file() else 'docker/Dockerfile'
@@ -49,7 +54,7 @@ def images():
             or any(not isinstance(arg, str) or not arg for arg in smoke)
         ):
             raise ValueError('smoke-test must be a nonempty argv array')
-    return entries
+    return entries, parallelism
 
 
 def build_command(entry, tag, index):
@@ -151,40 +156,52 @@ def checkout_revision():
     return subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
 
 
-def main():
-    for index, entry in enumerate(images()):
-        if entry.get('ci-external'):
-            continue
-        write = os.environ.get('GAT_DOCKER_SEED_MODE') == 'write'
-        revision = os.environ.get('GAT_DOCKER_SEED_REVISION')
-        managed = os.environ.get('GAT_DOCKER_SEED_BUILDER')
-        if write:
-            if 'ci-seed-inputs' in entry:
-                if not managed or not revision:
-                    raise ValueError('seed refresh requires managed BuildKit and a base revision')
-                seed_build(entry, None, managed, revision, True)
-            continue
-        tag = f'gat-ci:{uuid.uuid4().hex}'
-        command = build_command(entry, tag, index)
-        for context in entry.get('build_contexts', '').splitlines():
-            if context.strip():
-                command.extend(['--build-context', context.strip()])
-        if 'ci-revision-arg' in entry:
-            command.extend(['--build-arg', f"{entry['ci-revision-arg']}={checkout_revision()}"])
-        command.append(entry.get('context', '.'))
-        try:
+def verify_image(index, entry):
+    if entry.get('ci-external'):
+        return
+    write = os.environ.get('GAT_DOCKER_SEED_MODE') == 'write'
+    revision = os.environ.get('GAT_DOCKER_SEED_REVISION')
+    managed = os.environ.get('GAT_DOCKER_SEED_BUILDER')
+    if write:
+        if 'ci-seed-inputs' in entry:
+            if not managed or not revision:
+                raise ValueError('seed refresh requires managed BuildKit and a base revision')
+            seed_build(entry, None, managed, revision, True)
+        return
+    tag = f'gat-ci:{uuid.uuid4().hex}'
+    command = build_command(entry, tag, index)
+    for context in entry.get('build_contexts', '').splitlines():
+        if context.strip():
+            command.extend(['--build-context', context.strip()])
+    if 'ci-revision-arg' in entry:
+        command.extend(['--build-arg', f"{entry['ci-revision-arg']}={checkout_revision()}"])
+    command.append(entry.get('context', '.'))
+    try:
+        started = time.monotonic()
+        seeded = managed and revision and 'ci-seed-inputs' in entry and seed_build(
+            entry, tag, managed, revision, False)
+        if not seeded:
+            subprocess.run(command, check=True)
+        print(f"Image {index + 1} build and load: {time.monotonic() - started:.1f}s", flush=True)
+        if entry.get('smoke-test'):
             started = time.monotonic()
-            seeded = managed and revision and 'ci-seed-inputs' in entry and seed_build(
-                entry, tag, managed, revision, False)
-            if not seeded:
-                subprocess.run(command, check=True)
-            print(f"Image {index + 1} build and load: {time.monotonic() - started:.1f}s", flush=True)
-            if entry.get('smoke-test'):
-                started = time.monotonic()
-                subprocess.run([*entry['smoke-test'], tag], check=True)
-                print(f"Image {index + 1} smoke test: {time.monotonic() - started:.1f}s", flush=True)
-        finally:
-            subprocess.run(['docker', 'image', 'rm', tag], check=False)
+            subprocess.run([*entry['smoke-test'], tag], check=True)
+            print(f"Image {index + 1} smoke test: {time.monotonic() - started:.1f}s", flush=True)
+    finally:
+        subprocess.run(['docker', 'image', 'rm', tag], check=False)
+
+
+def main():
+    entries, parallelism = image_plan()
+    if parallelism == 1:
+        for index, entry in enumerate(entries):
+            verify_image(index, entry)
+        return
+
+    with ThreadPoolExecutor(max_workers=parallelism) as workers:
+        checks = [workers.submit(verify_image, index, entry) for index, entry in enumerate(entries)]
+        for check in checks:
+            check.result()
 
 
 if __name__ == '__main__':
