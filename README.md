@@ -199,6 +199,13 @@ private writable layer from the seed, synchronize changed and deleted inputs,
 and build the PR executable. Both paths use the image's ordinary smoke test.
 Seed artifacts stay on the managed builder and may be garbage-collected.
 
+For mixed catalogs, mark an image `ci-external: true` only when a separate
+job builds and exercises it. Its release inventory entry stays active.
+An image can set `ci-revision-arg` to the Docker build argument that receives
+the checked-out commit SHA on ordinary and seeded PR image builds.
+Repositories with measured cold builds beyond the default timeout can set
+the Actions variable `DOCKER_CI_TIMEOUT_MINUTES` to their cold-build budget.
+
 Use the service's real binary, workspace paths, build inputs and runtime image
 when implementing the two Dockerfile targets. Spindle's [Dockerfile](https://github.com/whengas/spindle/blob/6c80153/Dockerfile)
 and [image catalog](https://github.com/whengas/spindle/blob/6c80153/.github/images.yaml) show a working pair.

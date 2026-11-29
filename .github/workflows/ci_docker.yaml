@@ -20,7 +20,7 @@ jobs:
       ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == github.event.repository.default_branch)
     runs-on: ${{ inputs.runner }}
     # A manual default-branch run can populate the cache from a cold builder.
-    timeout-minutes: ${{ (inputs.prepare-base-seed || (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch)) && 30 || 10 }}
+    timeout-minutes: ${{ fromJSON(vars.DOCKER_CI_TIMEOUT_MINUTES || '0') || (inputs.prepare-base-seed || (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch)) && 30 || 10 }}
     steps:
       - uses: actions/checkout@v7
         with:
