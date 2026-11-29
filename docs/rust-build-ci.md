@@ -71,6 +71,28 @@ five parallel image checks on `arc-linux-whengas`. The image job queued for
 8m 38s after inventory. Runner start through checkout took 18s. The build
 step through image load took about 25m 41s, including 24m 08s in Cargo and
 17.5s exporting and unpacking the image. Smoke and cleanup took about 78s
-combined. Cargo began compiling padd-core 986s into its layer. Measure
-dependency reuse before changing crate boundaries. No seed comparison yet.
+combined. Cargo began compiling padd-core 986s into its layer.
 [Baseline image job](https://github.com/whengas/padd/actions/runs/46246786620/job/141295992738)
+
+### Padd single-runner acceptance
+
+On the merged workspace layout, the first single-runner PR image check built
+and smoked four images in 13m 54s. The ordinary Padd build/load took 349.1s
+and its smoke took 100.9s. The preview runtime finished last.
+[Migration job](https://github.com/whengas/padd/actions/runs/46265513387/job/141354478455)
+
+Padd's writer reused dependency layers and occupied one runner for 7m 39s
+(2s queue, 37s setup, 6m 52s preparation step). On the same runner class,
+a paired PR changed a padd-core configuration diagnostic. Both paths
+recompiled padd-core. Cargo took 6m 17s on the hit and 5m 58s on the forced
+miss. Build/load took **400.9s on the hit and 366.4s on the miss**. Both
+executables emitted the new diagnostic, both production smokes passed
+(58s and 4s), and all eight executable hashes matched.
+[Seed writer](https://github.com/whengas/padd/actions/runs/46265929930/job/141355771905)
+· [Paired PR job](https://github.com/whengas/padd/actions/runs/46266682477/job/141358106952)
+
+The hit was 34.5s slower on this edit. It ran first and overlapped other
+image checks. The miss retained dependency-layer reuse. This pair showed
+no PR latency saving to offset seed preparation. For the next service,
+record concurrent work and run order, distinguish a missing seed from an
+empty builder, and measure the crate rebuilt by the typical edit.
