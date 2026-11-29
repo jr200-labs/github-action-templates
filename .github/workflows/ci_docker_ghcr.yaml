@@ -1,0 +1,51 @@
+name: template-ci-docker-ghcr
+
+on:
+  workflow_call:
+    inputs:
+      prepare-base-seed:
+        type: boolean
+        default: false
+      timeout-minutes:
+        type: number
+        default: 0
+      runner:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  image:
+    if: >-
+      !inputs.prepare-base-seed ||
+      ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == github.event.repository.default_branch)
+    runs-on: ${{ inputs.runner }}
+    # A manual default-branch run can populate the cache from a cold builder.
+    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.DOCKER_CI_TIMEOUT_MINUTES || '0') || ((inputs.prepare-base-seed || (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch)) && 30 || 10) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Authenticate private GHCR base image pulls
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Connect to managed BuildKit if configured
+        id: managed
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: jr200-labs/github-action-templates/actions/ci-docker-builder@master
+        with:
+          prepare-base-seed: ${{ inputs.prepare-base-seed }}
+      - uses: jr200-labs/github-action-templates/actions/ci-docker-verify@master
+        with:
+          prepare-base-seed: ${{ inputs.prepare-base-seed }}
+          managed-builder: ${{ steps.managed.outcome == 'success' && steps.managed.outputs.builder || '' }}
