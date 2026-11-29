@@ -326,13 +326,3 @@ jobs:
                  for device in devices):
               raise SystemExit("Owned simulator remains after deletion")
           ' "$SIMULATOR_ID"
-
-      - name: Retain Xcode test results
-        if: always() && inputs.runner-verifier && inputs.run-tests
-        uses: actions/upload-artifact@v7
-        with:
-          name: xcode-test-results-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-          path: .build/xcode-results/**/Results.xcresult
-          include-hidden-files: true
-          if-no-files-found: warn
-          retention-days: 5
