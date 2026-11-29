@@ -1,0 +1,24 @@
+name: Ensure Metal toolchain
+description: Ensure the active Xcode has a working Metal compiler
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        SCOTTY_TOOLCHAIN_REQUEST_KEY: github-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+      run: |
+        set -euo pipefail
+        if xcrun metal --version >/dev/null 2>&1; then
+          exit 0
+        fi
+
+        for scotty in /Applications/Scotty.app/Contents/MacOS/scotty "$HOME/Applications/Scotty.app/Contents/MacOS/scotty"; do
+          if [[ -x "$scotty" ]]; then
+            "$scotty" ensure-toolchain --toolchain metal-toolchain --request-key "$SCOTTY_TOOLCHAIN_REQUEST_KEY" --wait
+            xcrun metal --version
+            exit 0
+          fi
+        done
+
+        xcodebuild -downloadComponent MetalToolchain
+        xcrun metal --version

@@ -1,0 +1,23 @@
+name: Retain selected iOS evidence
+description: Upload caller-selected diagnostic or review files for five days
+inputs:
+  name:
+    description: Name of the evidence archive
+    required: true
+  path:
+    description: Newline-separated paths to the evidence files
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: upload
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ inputs.name }}
+        path: ${{ inputs.path }}
+        include-hidden-files: true
+        retention-days: 5
+    - if: steps.upload.outcome == 'failure'
+      shell: bash
+      run: echo '::warning::iOS evidence upload failed. See the upload step and job summary for details.'

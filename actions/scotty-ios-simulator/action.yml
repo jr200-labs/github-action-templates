@@ -1,0 +1,35 @@
+name: Run iOS simulator verification with Scotty
+description: Run an app-owned verification executable with a Scotty simulator lease and reusable compiler workspace
+inputs:
+  project:
+    description: Xcode project path relative to the checkout
+    required: true
+  scheme:
+    description: Xcode scheme to verify
+    required: true
+  command:
+    description: Path to a single executable relative to the checkout, without arguments
+    required: true
+  disposable:
+    description: Use a fresh simulator for this invocation
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        IOS_PROJECT: ${{ inputs.project }}
+        IOS_SCHEME: ${{ inputs.scheme }}
+        IOS_COMMAND: ${{ inputs.command }}
+        IOS_DISPOSABLE: ${{ inputs.disposable }}
+      run: |
+        set -euo pipefail
+        : "${SCOTTY_SIMULATOR:?A provisioned Scotty simulator wrapper is required}"
+        simulator_args=()
+        case "$IOS_DISPOSABLE" in
+          true) simulator_args+=(--disposable) ;;
+          false) ;;
+          *) echo 'disposable must be true or false' >&2; exit 2 ;;
+        esac
+        exec "$SCOTTY_SIMULATOR" --project "$IOS_PROJECT" --scheme "$IOS_SCHEME" \
+          --reuse-compiler "${simulator_args[@]}" -- "./$IOS_COMMAND"
