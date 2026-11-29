@@ -311,6 +311,8 @@ def publication(config, directory, environment, api, *, save=False):
     hashes = files(config, directory, extras=extras + [path.name])
     hashes.update({name: digest(directory / name) for name in extras})
     source, tree = git('rev-parse', 'HEAD'), git('rev-parse', 'HEAD^{tree}')
+    if not save and value.get('artifact_id') != environment['CANDIDATE_ARTIFACT_ID']:
+        raise ValueError('Publication proof references a different release candidate')
     selected = (producer(api, environment['GITHUB_REPOSITORY'], api('/actions/artifacts/' + value['artifact_id']), tree)
                 if not save else None)
     if (value.get('target_source') != source or value.get('tree') != tree or value.get('policy') != policy()

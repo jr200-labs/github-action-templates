@@ -58,13 +58,13 @@ forks, other workflows, incompatible policy/configuration, different trees,
 expired artifacts and altered bytes fail validation. API permission failures are
 reported directly. Publication never falls back to a build or a new test run.
 
-The resolver promotes the checked bytes into a same-run artifact. If a Sparkle
-feed is configured, a contents-read Mac job signs that feed using the archive;
-it performs no app compilation, tests, simulator operation or native input
-probe. The signing job does not receive the resolver's write-capable token.
-The final default-fleet publisher validates source/provenance and file hashes,
-including the archive digests captured by the resolver before signing, then
-uploads assets and publishes the exact resolved draft release ID.
+The resolver passes the original candidate's artifact ID, producer run and file
+digests to the publisher. When Sparkle signing is enabled, the resolver also
+stages a same-run copy for the signing job, which has contents-read permission.
+The signing job retains only the signed appcast and publication proof. The
+publisher downloads the original candidate and, when applicable, the signed
+feed and proof. It validates their provenance and file hashes before attaching
+assets to the resolved draft release.
 
 The canonical caller grants Actions read permission for cross-run artifact
 metadata/downloads and Pull requests read permission for commit associations.
@@ -75,11 +75,11 @@ Sparkle signing continues to use the selected-repository organization secret.
 
 ## Retries and missing proof
 
-Re-run failed publication jobs to reuse the successful resolver/signing outputs
-and immutable bytes. Attempt-specific artifact names are carried through job
-outputs, so a failed publisher can download a bundle from a previous attempt.
-Re-running the complete publication workflow still promotes existing proof and
-never starts verification. Conflicting release assets are never replaced.
+Re-run failed publication jobs to reuse the resolver outputs, original candidate
+and any signed appcast. The signing job exposes its attempt-specific artifact
+name so a publisher retry can retrieve it. The original candidate must still be
+retained. Re-running the complete publication workflow reuses existing proof.
+Conflicting release assets are never replaced.
 
 A missing/expired artifact with no active matching preparation fails with an
 instruction to prepare the release PR or exact tag first. A bounded wait that
