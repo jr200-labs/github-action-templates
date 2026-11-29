@@ -14,6 +14,19 @@
 
 Continue the crate-boundary pilot by collecting no-change, notebook, and attachment timings on Spindle's native runner. Compare the same stable release profile and use the compiler target list to verify reuse. Profile the remaining critical path before moving another adapter. The table below records other host and compiler options to revisit when their phase shows up in the measurements.
 
+## Spindle immutable seed acceptance
+
+Spindle enabled the default-branch seed after splitting its backend into five libraries. The seed writer completed for commit `6c80153`. Its release-build layer took 76.7 seconds on the managed builder. [Seed run](https://github.com/whengas/spindle/actions/runs/46216663254)
+
+A draft PR changed the Rust executable to print a marker. One Linux runner built the same PR checkout twice, first against the prepared base and then against a synthetic base with a unique source file and no prepared seed. The shared verifier detected the miss and used the ordinary production build. Both images printed the marker, passed the production smoke test and produced the same binary SHA-256, `444d16f6053af5b17896b72c6f2d4b003f3e2337a3597572fdf92404120be82c`. [Acceptance job](https://github.com/whengas/spindle/actions/runs/46216823185/job/141202713098)
+
+| Measurement | Seed hit | Forced miss |
+| --- | ---: | ---: |
+| Cargo release build | 32.33 s | 1m 02s |
+| Production image build and load | 38.2 s | 78.5 s |
+
+The hit saved 40.3 seconds (51%) on this edit. This was one ordered pair on a shared builder. The result measures PR latency. Overall runner savings also depend on seed preparation cost and how many PR builds reuse each base.
+
 ## Spindle Docker evidence
 
 Spindle's PR image check runs the shared `ci_docker.yaml` workflow. It builds the production image and runs the repository's smoke script. The build wrapper invokes plain `docker build` and declares no cross-run cache import or export. Within the Rust stage, the Dockerfile copies the workspace source and fixtures before the only `cargo build --release --locked --bin spindle-rust` instruction. A source change invalidates that instruction's layer, and a fresh builder has no compiled dependency layer to reuse. This is a structural source of repeated compilation, even when a PR changes only the web UI and the entire Rust stage would be reusable on a warm builder. [Spindle Dockerfile](https://github.com/whengas/spindle/blob/8e689b9/Dockerfile) · [Spindle build wrapper](https://github.com/whengas/spindle/blob/8e689b9/.shared/check-docker-images.py) · [GAT Docker CI](https://github.com/jr200-labs/github-action-templates/blob/c962d88/.github/workflows/ci_docker.yaml) · [Docker layer invalidation](https://docs.docker.com/build/cache/optimize/#use-cache-mounts)
