@@ -172,10 +172,20 @@ assertions belong in repository scripts called by the shared workflow.
 
 ### Immutable first-party build seeds
 
-For an image using managed BuildKit, add the `docker-ci-seed` group alongside
-`docker-ci` and list compatibility paths under the image's `ci-seed-inputs`.
-For example, a Rust workspace can list `Cargo.lock`, `Cargo.toml`,
-`:(glob)**/Cargo.toml`, `rust-toolchain.toml`, and `.cargo`. Changes to the
+For a Rust service, enable the `rust`, `docker-ci`, and `docker-ci-seed` groups
+in `.github/.shared-config.yaml` at a shared release containing the seed group
+(first released in `shared-v0.1.105`). Run `./scripts/sync-shared` and
+`./scripts/sync-shared --check`. The pin selects the distributed callers and
+verifier. The generated Rust and Docker callers invoke GAT reusable workflows
+at `@master`. Make shared changes in GAT and sync the consumer copies.
+
+Set `ci-cache: true` and `ci-managed-buildkit: true` at the top level of
+`.github/images.yaml`. The selected runner must have the managed BuildKit
+endpoint, server name and client TLS files. A PR can fall back to an ordinary
+build if the managed builder is unavailable. An opted-in seed writer requires
+that builder. Declare the image's smoke command and compatibility inputs under
+`images[]`. Spindle lists `Cargo.lock`, `Cargo.toml`, `:(glob)**/Cargo.toml`,
+`rust-toolchain.toml`, and `.cargo` in `ci-seed-inputs`. Changes to the
 Dockerfile or image catalog also select the ordinary build.
 
 The default-branch push job builds the `ci-base-seed` Dockerfile target from
@@ -188,6 +198,14 @@ named context `gat-seed` to `ci-seeded-image`. This target should inherit a
 private writable layer from the seed, synchronize changed and deleted inputs,
 and build the PR executable. Both paths use the image's ordinary smoke test.
 Seed artifacts stay on the managed builder and may be garbage-collected.
+
+Use the service's real binary, workspace paths, build inputs and runtime image
+when implementing the two Dockerfile targets. Spindle's [Dockerfile](https://github.com/whengas/spindle/blob/6c80153/Dockerfile)
+and [image catalog](https://github.com/whengas/spindle/blob/6c80153/.github/images.yaml) show a working pair.
+After the first default-branch seed succeeds, compare a real Rust edit on a
+seed hit and a forced miss at the same PR revision. Check the edit is present,
+both smoke tests pass and binary hashes agree for a reproducible build. Record
+build/load time for each path and seed preparation time separately. [Spindle acceptance results](docs/rust-build-ci.md#spindle-immutable-seed-acceptance)
 
 ## Renovate rebase policy
 
