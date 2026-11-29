@@ -27,10 +27,8 @@ The workflow bounds the verifier step to 18 minutes within a 20-minute job.
 
 Write each test result bundle to a unique directory matching
 `.build/xcode-results/**/Results.xcresult` in the checkout. Keep results after
-failure or interruption. The workflow uploads available bundles with `always()`
-and five-day retention; a missing bundle warns because prerequisite rejection
-can happen before tests start. Artifact access follows the consuming repository's
-visibility; local workspace cleanup is the runner operator's responsibility.
+failure or interruption for local diagnosis. The result bundles stay in the
+runner checkout. Local workspace cleanup is the runner operator's responsibility.
 
 Executor-specific implementation, provisioning and operational acceptance belong
 in the operator's infrastructure. This shared surface contains only the Xcode
