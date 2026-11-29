@@ -34,6 +34,15 @@ def images():
             inputs = entry['ci-seed-inputs']
             if not isinstance(inputs, list) or not inputs or not all(isinstance(item, str) and item for item in inputs):
                 raise ValueError('ci-seed-inputs must be a nonempty list of compatibility paths')
+        if not isinstance(entry.get('ci-external', False), bool):
+            raise ValueError('ci-external must be a boolean')
+        if entry.get('ci-external') and 'ci-seed-inputs' in entry:
+            raise ValueError('externally checked images cannot request seed preparation')
+        if 'ci-revision-arg' in entry and not (
+            isinstance(entry['ci-revision-arg'], str)
+            and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', entry['ci-revision-arg'])
+        ):
+            raise ValueError('ci-revision-arg must name a Docker build argument')
         smoke = entry.get('smoke-test')
         if smoke is not None and (
             not isinstance(smoke, list) or not smoke
@@ -124,6 +133,8 @@ def seed_build(entry, tag, builder, revision, write):
             print(f'Prepared immutable base seed for {revision}.', flush=True)
             return True
         image = target(Path.cwd(), 'ci-seeded-image')
+        if 'ci-revision-arg' in entry:
+            image['args'] = {entry['ci-revision-arg']: checkout_revision()}
         image.setdefault('contexts', {})['gat-seed'] = 'target:seed'
         image.update(tags=[tag], output=['type=docker'])
         definitions['image'] = image
@@ -136,8 +147,14 @@ def seed_build(entry, tag, builder, revision, write):
         return True
 
 
+def checkout_revision():
+    return subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+
+
 def main():
     for index, entry in enumerate(images()):
+        if entry.get('ci-external'):
+            continue
         write = os.environ.get('GAT_DOCKER_SEED_MODE') == 'write'
         revision = os.environ.get('GAT_DOCKER_SEED_REVISION')
         managed = os.environ.get('GAT_DOCKER_SEED_BUILDER')
@@ -152,6 +169,8 @@ def main():
         for context in entry.get('build_contexts', '').splitlines():
             if context.strip():
                 command.extend(['--build-context', context.strip()])
+        if 'ci-revision-arg' in entry:
+            command.extend(['--build-arg', f"{entry['ci-revision-arg']}={checkout_revision()}"])
         command.append(entry.get('context', '.'))
         try:
             started = time.monotonic()

@@ -63,3 +63,14 @@ Spindle adopted cargo-chef dependency layers, then enabled managed BuildKit for 
 | lld, mold, nightly frontend and generic sharing | Measure linking on the real target first. Rust 1.90 already defaults to LLD on x86-64 GNU/Linux. Spindle's Alpine image uses a different target environment, so verify the actual linker, ABI and runtime output if testing a change. The Rust compiler team enabled the parallel frontend on nightly in November 2026 and replaced the old tuning guidance with `--jobs-frontend`. Gains vary with Cargo's existing parallelism, code generation and memory. Keep these as per-target experiments with a stable baseline. Generic sharing alters inlining and can change binary size, so assess runtime and size as well as build time if evaluating it. [Rust stable LLD rollout](https://blog.rust-lang.org/2025/09/01/rust-lld-on-1.90.0-stable/) · [November 2026 frontend update](https://blog.rust-lang.org/2026/11/16/enabling-parallel-frontend-on-nightly/) · [Rust compiler discussion on generic sharing](https://github.com/rust-lang/rust/issues/142164) |
 
 GAT owns the cache contract, timing output and smoke invocation. Keep Rust-specific dependency layering in each Dockerfile, where workspace, target and release inputs can be reviewed. Use the repository's pinned stable compiler for production acceptance and align the host CI primary lane with that pin, with any latest-stable compatibility lane evaluated separately. Publish images by building each required platform under its own compatible cache scope, with native runners preferred when profiling finds emulation significant. GitHub Actions cache space and retention are finite, so compare build minutes saved with the storage and runner cost before expanding writes across repositories. [GitHub cache limits](https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching#usage-limits-and-eviction-policy) · [Docker multi-platform builds](https://docs.docker.com/build/building/multi-platform/)
+
+## Padd baseline
+
+On the Canvas startup edit at `497da7e`, the main image finished last of
+five parallel image checks on `arc-linux-whengas`. The image job queued for
+8m 38s after inventory. Runner start through checkout took 18s. The build
+step through image load took about 25m 41s, including 24m 08s in Cargo and
+17.5s exporting and unpacking the image. Smoke and cleanup took about 78s
+combined. Cargo began compiling padd-core 986s into its layer. Measure
+dependency reuse before changing crate boundaries. No seed comparison yet.
+[Baseline image job](https://github.com/whengas/padd/actions/runs/46246786620/job/141295992738)

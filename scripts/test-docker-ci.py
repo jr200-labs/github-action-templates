@@ -64,6 +64,16 @@ if sys.argv[1] == 'build' and os.environ.get('FAIL_BUILD'):
         self.assertEqual(build[3:], ['--file', 'Dockerfile', '.'])
         self.assertEqual(cleanup, ['image', 'rm', build[2]])
 
+    def test_external_image_and_revision_argument(self):
+        subprocess.run(['git', '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=Fixture', '-c', 'user.email=test@example.org',
+                        'commit', '--allow-empty', '-qm', 'fixture'], cwd=self.root, check=True)
+        sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=self.root, text=True).strip()
+        self.catalog([{'ci-external': True}, {'ci-revision-arg': 'APP_REVISION'}])
+        result = self.run_verifier()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        build, cleanup = self.calls()
+        self.assertEqual(build[-3:], ['--build-arg', f'APP_REVISION={sha}', '.'])
+
     def test_nested_default_dockerfile(self):
         result = self.run_verifier()
         self.assertEqual(result.returncode, 0, result.stderr)
