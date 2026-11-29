@@ -3,7 +3,9 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
+import tempfile
 import time
 import uuid
 
@@ -28,6 +30,10 @@ def images():
         contexts = entry.get('build_contexts', '')
         if not isinstance(contexts, str):
             raise ValueError('build_contexts must be a newline-delimited string')
+        if 'ci-seed-inputs' in entry:
+            inputs = entry['ci-seed-inputs']
+            if not isinstance(inputs, list) or not inputs or not all(isinstance(item, str) and item for item in inputs):
+                raise ValueError('ci-seed-inputs must be a nonempty list of compatibility paths')
         smoke = entry.get('smoke-test')
         if smoke is not None and (
             not isinstance(smoke, list) or not smoke
@@ -55,8 +61,92 @@ def build_command(entry, tag, index):
     return command
 
 
+def seed_build(entry, tag, builder, revision, write):
+    """Use the base tree as a separate Bake target, leaving the PR checkout intact."""
+    dockerfile = Path(entry.get('dockerfile', 'Dockerfile'))
+    context = Path(entry.get('context', '.'))
+    if not re.fullmatch('[0-9a-f]{40}', revision):
+        raise ValueError('expected a full base commit SHA')
+    inputs = [str(dockerfile), str(dockerfile) + '.dockerignore', str(context / '.dockerignore'),
+              '.github/images.yaml', *entry['ci-seed-inputs']]
+    if not write and subprocess.run(['git', 'diff', '--quiet', revision, 'HEAD', '--', *inputs]).returncode:
+        print('Base seed unavailable or incompatible; using the ordinary image build.', flush=True)
+        return False
+
+    def target(root, stage):
+        definition = {
+            'context': str(root / context),
+            'dockerfile': os.path.relpath(dockerfile, context),
+            'target': stage,
+        }
+        contexts = {}
+        for item in entry.get('build_contexts', '').splitlines():
+            if item.strip():
+                name, value = item.strip().split('=', 1)
+                contexts[name] = value if '://' in value else str(root / value)
+        if contexts:
+            definition['contexts'] = contexts
+        return definition
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp) / 'base'
+        base.mkdir()
+        archive = Path(tmp) / 'base.tar'
+        # Archive only tracked base-revision files. A shallow clone may lack the base.
+        result = subprocess.run(['git', 'archive', '-o', str(archive), revision])
+        if result.returncode:
+            if write:
+                result.check_returncode()
+            return False
+        subprocess.run(['tar', '-xf', str(archive), '-C', str(base)], check=True)
+        seed = target(base, 'ci-base-seed')
+        command = ['docker', 'buildx', 'bake', '--builder', builder, '--progress=plain',
+                   '--allow', f'fs.read={base}', '-f', '-']
+        if write:
+            # Presence authorizes an uncached compile. Its value is unused.
+            marker = base.parent / 'writer'
+            marker.write_text('default branch seed\n')
+            seed['secret'] = [{'id': 'gat_seed_writer', 'src': str(marker)}]
+            command.extend(['--allow', f'fs.read={marker}'])
+        definitions = {'seed': seed}
+
+        def bake(name):
+            return subprocess.run([*command, name], text=True,
+                                  input=json.dumps({'target': definitions}))
+
+        probe = bake('seed')
+        if probe.returncode:
+            if write:
+                probe.check_returncode()
+            print('No usable immutable base seed on this builder; using the ordinary image build.', flush=True)
+            return False
+        if write:
+            print(f'Prepared immutable base seed for {revision}.', flush=True)
+            return True
+        image = target(Path.cwd(), 'ci-seeded-image')
+        image.setdefault('contexts', {})['gat-seed'] = 'target:seed'
+        image.update(tags=[tag], output=['type=docker'])
+        definitions['image'] = image
+        print(f'Building from immutable base seed {revision}.', flush=True)
+        result = bake('image')
+        if result.returncode and bake('seed').returncode:
+            print('Base seed evicted during the build; using the ordinary image build.', flush=True)
+            return False
+        result.check_returncode()
+        return True
+
+
 def main():
     for index, entry in enumerate(images()):
+        write = os.environ.get('GAT_DOCKER_SEED_MODE') == 'write'
+        revision = os.environ.get('GAT_DOCKER_SEED_REVISION')
+        managed = os.environ.get('GAT_DOCKER_SEED_BUILDER')
+        if write:
+            if 'ci-seed-inputs' in entry:
+                if not managed or not revision:
+                    raise ValueError('seed refresh requires managed BuildKit and a base revision')
+                seed_build(entry, None, managed, revision, True)
+            continue
         tag = f'gat-ci:{uuid.uuid4().hex}'
         command = build_command(entry, tag, index)
         for context in entry.get('build_contexts', '').splitlines():
@@ -65,7 +155,10 @@ def main():
         command.append(entry.get('context', '.'))
         try:
             started = time.monotonic()
-            subprocess.run(command, check=True)
+            seeded = managed and revision and 'ci-seed-inputs' in entry and seed_build(
+                entry, tag, managed, revision, False)
+            if not seeded:
+                subprocess.run(command, check=True)
             print(f"Image {index + 1} build and load: {time.monotonic() - started:.1f}s", flush=True)
             if entry.get('smoke-test'):
                 started = time.monotonic()

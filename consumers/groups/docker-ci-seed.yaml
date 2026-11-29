@@ -1,0 +1,3 @@
+# Refresh the opted-in images on default-branch pushes.
+includes:
+  - ci-docker-seed
