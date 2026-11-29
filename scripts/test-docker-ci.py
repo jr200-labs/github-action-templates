@@ -117,6 +117,53 @@ if sys.argv[1] == 'build' and os.environ.get('FAIL_BUILD'):
         self.assertIn('--cache-from', self.calls()[0])
         self.assertNotIn('--cache-to', self.calls()[0])
 
+    def seed_fixture(self):
+        self.catalog([{'ci-seed-inputs': ['Cargo.lock'], 'smoke-test': ['/bin/true']}])
+        (self.root / 'Dockerfile').touch()
+        (self.root / 'Cargo.lock').touch()
+        subprocess.run(['git', 'add', '.'], cwd=self.root, check=True)
+        subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                        '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'test: prepare seed fixture'], cwd=self.root, check=True)
+        revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=self.root, text=True).strip()
+        self.env.update(GAT_DOCKER_SEED_REVISION=revision, GAT_DOCKER_SEED_BUILDER='managed',
+                        GAT_DOCKER_BUILDER='managed', GAT_DOCKER_CACHE_DIR=str(self.root / 'cache'))
+        tool = self.bin / 'docker'
+        with tool.open('a') as f:
+            f.write("""
+if sys.argv[1:3] == ['buildx', 'bake']:
+    definition = json.load(sys.stdin)
+    with open(os.environ['CALLS'] + '.bakes', 'a') as out:
+        out.write(json.dumps(definition) + chr(10))
+    if sys.argv[-1] == 'seed' and os.environ.get('MISS_SEED'):
+        sys.exit(1)
+""")
+
+    def test_seed_writer_and_reader_use_distinct_permissions(self):
+        self.seed_fixture()
+        self.env['GAT_DOCKER_SEED_MODE'] = 'write'
+        result = self.run_verifier()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.env['GAT_DOCKER_SEED_MODE'] = 'read'
+        result = self.run_verifier()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        writer, probe, hit = [json.loads(line)['target'] for line in
+                              (self.root / 'calls.bakes').read_text().splitlines()]
+        self.assertEqual(writer['seed']['secret'][0]['id'], 'gat_seed_writer')
+        self.assertNotIn('secret', probe['seed'])
+        self.assertNotIn('secret', hit['seed'])
+        self.assertEqual(hit['image']['contexts']['gat-seed'], 'target:seed')
+        self.assertEqual(hit['image']['target'], 'ci-seeded-image')
+
+    def test_seed_miss_falls_back_to_the_regular_image(self):
+        self.seed_fixture()
+        self.env['MISS_SEED'] = '1'
+        result = self.run_verifier()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        probe, build, cleanup = self.calls()
+        self.assertEqual(probe[-1], 'seed')
+        self.assertEqual(build[:2], ['buildx', 'build'])
+        self.assertEqual(cleanup[:2], ['image', 'rm'])
+
     def test_failed_build_stops_before_smoke_and_cleans_up(self):
         self.catalog([{'smoke-test': ['./missing-smoke']}])
         self.env['FAIL_BUILD'] = '1'

@@ -3,6 +3,9 @@ name: template-ci-docker
 on:
   workflow_call:
     inputs:
+      prepare-base-seed:
+        type: boolean
+        default: false
       runner:
         type: string
         required: true
@@ -12,11 +15,17 @@ permissions:
 
 jobs:
   image:
+    if: >-
+      !inputs.prepare-base-seed ||
+      ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == github.event.repository.default_branch)
     runs-on: ${{ inputs.runner }}
     # A manual default-branch run can populate the cache from a cold builder.
-    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && 30 || 10 }}
+    timeout-minutes: ${{ (inputs.prepare-base-seed || (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch)) && 30 || 10 }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
       - name: Read image cache settings
         id: image-cache
         run: |
@@ -30,7 +39,7 @@ jobs:
 
       - name: Detect runner-provided BuildKit
         id: managed-config
-        if: steps.image-cache.outputs.managed == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        if: steps.image-cache.outputs.managed == 'true' && (inputs.prepare-base-seed || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
         run: |
           if [ -z "${BUILDKIT_ENDPOINT:-}" ] || [ -z "${BUILDKIT_SERVER_NAME:-}" ] || [ -z "${BUILDKIT_TLS_DIR:-}" ]; then
             echo "::notice::Runner-provided BuildKit is unavailable. Using the per-job builder."
@@ -64,7 +73,7 @@ jobs:
             servername=${{ steps.managed-config.outputs.server-name }}
 
       - name: Set up Buildx
-        if: steps.image-cache.outputs.enabled == 'true' && steps.managed.outcome != 'success'
+        if: ${{ !inputs.prepare-base-seed && steps.image-cache.outputs.enabled == 'true' && steps.managed.outcome != 'success' }}
         id: buildx
         uses: docker/setup-buildx-action@v4
         continue-on-error: true
@@ -91,6 +100,9 @@ jobs:
 
       - name: Build and smoke-test production images
         env:
+          GAT_DOCKER_SEED_MODE: ${{ inputs.prepare-base-seed && 'write' || 'read' }}
+          GAT_DOCKER_SEED_REVISION: ${{ inputs.prepare-base-seed && github.sha || github.event.pull_request.base.sha }}
+          GAT_DOCKER_SEED_BUILDER: ${{ steps.managed.outcome == 'success' && steps.managed.outputs.name || '' }}
           GAT_DOCKER_BUILDER: ${{ steps.managed.outcome == 'success' && steps.managed.outputs.name || steps.buildx.outcome == 'success' && steps.buildx.outputs.name || '' }}
           GAT_DOCKER_CACHE_DIR: ${{ runner.temp }}/gat-image-cache
           GAT_DOCKER_CACHE_EXPORT: ${{ steps.buildx.outcome == 'success' && github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && steps.restore.outputs.cache-hit != 'true' }}

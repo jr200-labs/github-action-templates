@@ -170,6 +170,25 @@ Add generic build capabilities here and release them before adopting them in a
 consumer. A missing shared Docker check is a reason to extend GAT; application
 assertions belong in repository scripts called by the shared workflow.
 
+### Immutable first-party build seeds
+
+For an image using managed BuildKit, add the `docker-ci-seed` group alongside
+`docker-ci` and list compatibility paths under the image's `ci-seed-inputs`.
+For example, a Rust workspace can list `Cargo.lock`, `Cargo.toml`,
+`:(glob)**/Cargo.toml`, `rust-toolchain.toml`, and `.cargo`. Changes to the
+Dockerfile or image catalog also select the ordinary build.
+
+The default-branch push job builds the `ci-base-seed` Dockerfile target from
+the merged revision on the managed builder. The instruction that compiles
+first-party sources must use `RUN --mount=type=secret,id=gat_seed_writer,required=true`.
+Only the writer supplies this presence marker. On same-repository PRs, CI
+archives the PR's base SHA and probes that target without the marker. A miss
+uses the regular production build. On a hit, Bake supplies the seed as the
+named context `gat-seed` to `ci-seeded-image`. This target should inherit a
+private writable layer from the seed, synchronize changed and deleted inputs,
+and build the PR executable. Both paths use the image's ordinary smoke test.
+Seed artifacts stay on the managed builder and may be garbage-collected.
+
 ## Renovate rebase policy
 
 The shared preset uses `rebaseWhen: auto`. On repositories that permit merging
