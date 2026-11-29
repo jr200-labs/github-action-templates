@@ -88,7 +88,8 @@ jobs:
           release-tag: ${{ inputs.release-tag }}
           artifact-id: ${{ steps.candidate.outputs.artifact-id }}
           token: ${{ github.token }}
-      - name: Retain promoted publication input
+      - name: Retain publication input for isolated Sparkle signing
+        if: inputs.generate-appcast && steps.config.outputs.appcast != ''
         uses: actions/upload-artifact@v7
         with:
           name: ${{ format('macos-promoted-{0}-{1}', github.run_id, github.run_attempt) }}
@@ -128,18 +129,20 @@ jobs:
           config: ${{ inputs.config-path }}
           release-tag: ${{ inputs.release-tag }}
           appcast: ${{ needs.resolve.outputs.appcast }}
-      - name: Retain signed publication bundle
+      - name: Retain signed appcast and publication proof
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ format('{0}-signed-{1}', needs.resolve.outputs.bundle-name, github.run_attempt) }}
-          path: ${{ runner.temp }}/macos-release
+          name: ${{ format('macos-appcast-{0}-{1}', github.run_id, github.run_attempt) }}
+          path: |
+            ${{ runner.temp }}/macos-release/${{ needs.resolve.outputs.appcast }}
+            ${{ runner.temp }}/macos-release/publication.json
           if-no-files-found: error
           retention-days: 5
           overwrite: false
     permissions:
       contents: read
     outputs:
-      bundle-name: ${{ format('{0}-signed-{1}', needs.resolve.outputs.bundle-name, github.run_attempt) }}
+      appcast-artifact: ${{ format('macos-appcast-{0}-{1}', github.run_id, github.run_attempt) }}
   publish:
     needs:
       - resolve
@@ -152,18 +155,37 @@ jobs:
         with:
           ref: refs/tags/${{ inputs.release-tag }}
           persist-credentials: false
-      - name: Download signed publication bundle
+      - name: Download original verified candidate
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.resolve.outputs.artifact-id }}
+          run-id: ${{ needs.resolve.outputs.producer-run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/macos-candidate
+          merge-multiple: true
+      - name: Validate candidate for this job
+        uses: jr200-labs/github-action-templates/actions/macos-release-candidate@master
+        with:
+          mode: promote
+          config: ${{ inputs.config-path }}
+          release-tag: ${{ inputs.release-tag }}
+          artifact-id: ${{ needs.resolve.outputs.artifact-id }}
+          token: ${{ github.token }}
+      - name: Download signed appcast and publication proof
         if: needs.sign.result == 'success'
         uses: actions/download-artifact@v8
         with:
-          name: ${{ needs.sign.outputs.bundle-name }}
-          path: ${{ runner.temp }}/macos-release
-      - name: Download unsigned verified candidate
-        if: needs.sign.result == 'skipped'
-        uses: actions/download-artifact@v8
-        with:
-          name: ${{ needs.resolve.outputs.bundle-name }}
-          path: ${{ runner.temp }}/macos-release
+          name: ${{ needs.sign.outputs.appcast-artifact }}
+          path: ${{ runner.temp }}/macos-appcast
+      - name: Assemble signed publication files
+        if: needs.sign.result == 'success'
+        env:
+          APPCAST: ${{ needs.resolve.outputs.appcast }}
+        run: |
+          set -euo pipefail
+          mv -- "$RUNNER_TEMP/macos-appcast/$APPCAST" "$RUNNER_TEMP/macos-release/"
+          mv -- "$RUNNER_TEMP/macos-appcast/publication.json" "$RUNNER_TEMP/macos-release/"
+          rm -- "$RUNNER_TEMP/macos-release/release-proof.json"
       - name: Seal unsigned publication bytes
         if: needs.sign.result == 'skipped'
         uses: jr200-labs/github-action-templates/actions/macos-release-candidate@master
@@ -178,6 +200,7 @@ jobs:
           config: ${{ inputs.config-path }}
           release-tag: ${{ inputs.release-tag }}
           appcast: ${{ needs.resolve.outputs.appcast }}
+          artifact-id: ${{ needs.resolve.outputs.artifact-id }}
           token: ${{ github.token }}
           archive-sha256: ${{ needs.resolve.outputs.archive-sha256 }}
           checksum-sha256: ${{ needs.resolve.outputs.checksum-sha256 }}

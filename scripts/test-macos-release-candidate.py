@@ -423,13 +423,26 @@ class WorkflowTest(unittest.TestCase):
     def test_publication_retries_use_successful_job_outputs_and_resolver_digests(self):
         publish = self.workflow('publish_macos_app.yaml')
         job = publish['jobs']['publish']
-        downloaded = next(step for step in job['steps'] if step.get('name') == 'Download signed publication bundle')
-        self.assertEqual(downloaded['with']['name'], '${{ needs.sign.outputs.bundle-name }}')
+        downloaded = next(step for step in job['steps'] if step.get('name') == 'Download signed appcast and publication proof')
+        self.assertEqual(downloaded['with']['name'], '${{ needs.sign.outputs.appcast-artifact }}')
+        original = next(step for step in job['steps']
+                        if step.get('name') == 'Download original verified candidate')
+        self.assertEqual(original['with']['artifact-ids'], '${{ needs.resolve.outputs.artifact-id }}')
+        self.assertEqual(original['with']['run-id'], '${{ needs.resolve.outputs.producer-run }}')
+        uploads = [(name, step) for name, settings in publish['jobs'].items() for step in settings['steps']
+                   if step.get('uses', '').startswith('actions/upload-artifact@')]
+        [(resolver, staging), (signer, upload)] = uploads
+        self.assertEqual((resolver, signer), ('resolve', 'sign'))
+        self.assertEqual(staging['if'], "inputs.generate-appcast && steps.config.outputs.appcast != ''")
+        self.assertEqual(upload['with']['path'].splitlines(), [
+            '${{ runner.temp }}/macos-release/${{ needs.resolve.outputs.appcast }}',
+            '${{ runner.temp }}/macos-release/publication.json',
+        ])
         checked = next(step for step in job['steps'] if step.get('name') == 'Check publication provenance and bytes')
         self.assertEqual(checked['with']['archive-sha256'], '${{ needs.resolve.outputs.archive-sha256 }}')
         self.assertEqual(checked['with']['checksum-sha256'], '${{ needs.resolve.outputs.checksum-sha256 }}')
-        self.assertIn('github.run_attempt', publish['jobs']['resolve']['outputs']['bundle-name'])
-        self.assertIn('github.run_attempt', publish['jobs']['sign']['outputs']['bundle-name'])
+        self.assertEqual(checked['with']['artifact-id'], '${{ needs.resolve.outputs.artifact-id }}')
+        self.assertIn('github.run_attempt', publish['jobs']['sign']['outputs']['appcast-artifact'])
 
 
 if __name__ == '__main__':
