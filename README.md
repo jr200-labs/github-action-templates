@@ -280,3 +280,25 @@ next run after merge; pinned consumers need a reviewed preset/ref update. The
 reusable Renovate workflow tracks master, so its token request and failure policy
 apply to callers after merge without modifying copied caller workflows. No
 security fix has been verified merely because this configuration passes tests.
+
+## Scotty iOS verification actions
+
+App-owned jobs can compose the actions under `actions/` and pin each `uses`
+reference to the same released shared tag or commit. Keep runner selection,
+required check names, test commands, test budgets and acceptance triggers in the
+app workflow.
+
+- `scotty-metal-toolchain` checks the active Xcode and uses Scotty's typed
+  installer when available. It also works in build-only jobs.
+- `scotty-ios-simulator` leases a simulator and compiler workspace for a single
+  executable in the checkout. The executable receives `IOS_SCHEME` and Scotty's
+  destination, compiler and results paths. Use `disposable: 'true'` when the test
+  requires a fresh simulator.
+- `xcode-test-timings` reads `.build/ci-build.log` and `.build/ci-test.log` in the
+  Actions checkout. The command should append `CI command elapsed: <seconds>s`
+  on phase completion and preserve XCTest's case output. Run it even on test
+  failure to report incomplete phases. Optional budget inputs make missing or
+  over-budget evidence fail the check.
+- `retain-ios-evidence` is an explicit five-day diagnostic or review upload.
+  Call it only for evidence that needs to be downloaded. Supply specific file
+  paths, including any files under the hidden `.build` directory.

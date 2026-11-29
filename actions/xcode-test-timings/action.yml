@@ -1,0 +1,24 @@
+name: Summarize Xcode test timings
+description: Report build and XCTest timings and enforce optional caller-owned budgets
+inputs:
+  max-test-seconds:
+    description: Maximum test phase duration in seconds
+    default: ''
+  max-case-seconds:
+    description: Maximum individual XCTest case duration in seconds
+    default: ''
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        MAX_TEST_SECONDS: ${{ inputs.max-test-seconds }}
+        MAX_CASE_SECONDS: ${{ inputs.max-case-seconds }}
+      run: |
+        set -euo pipefail
+        budgets=()
+        if [[ -n "$MAX_TEST_SECONDS" ]]; then budgets+=(--max-test-seconds "$MAX_TEST_SECONDS"); fi
+        if [[ -n "$MAX_CASE_SECONDS" ]]; then budgets+=(--max-case-seconds "$MAX_CASE_SECONDS"); fi
+        python3 "$GITHUB_ACTION_PATH/report.py" --build-log .build/ci-build.log \
+          --test-log .build/ci-test.log --output .build/ci-timings.json \
+          --summary "$GITHUB_STEP_SUMMARY" "${budgets[@]}"
