@@ -330,6 +330,8 @@ app workflow.
 
 ### Parallel image checks on one runner
 
+Set `ci-workspace-check: [./scripts/check-workspace]` in `.github/images.yaml` to run a repository command once alongside image verification on the same runner. The job requires both the workspace check and all image checks to pass. Default-branch seed preparation skips this command.
+
 Set `ci-image-parallelism: 2` in `.github/images.yaml` to build and smoke
 up to two catalog entries concurrently inside the Docker CI job. The default
 is one. Each entry retains its own image tag, layer-cache directory and smoke

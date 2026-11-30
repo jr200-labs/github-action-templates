@@ -11,18 +11,21 @@ import time
 import uuid
 
 
-def image_plan():
-    parallelism = 1
+def read_catalog():
     catalog = Path('.github/images.yaml')
     if catalog.exists():
-        data = json.loads(subprocess.check_output(['yq', '-o=json', str(catalog)], text=True))
-        parallelism = data.get('ci-image-parallelism', 1)
-        if type(parallelism) is not int or not 1 <= parallelism <= 8:
-            raise ValueError('ci-image-parallelism must be an integer from 1 to 8')
-        entries = data['images']
-    else:
-        dockerfile = 'Dockerfile' if Path('Dockerfile').is_file() else 'docker/Dockerfile'
-        entries = [{'dockerfile': dockerfile}]
+        return json.loads(subprocess.check_output(['yq', '-o=json', str(catalog)], text=True))
+    dockerfile = 'Dockerfile' if Path('Dockerfile').is_file() else 'docker/Dockerfile'
+    return {'images': [{'dockerfile': dockerfile}]}
+
+
+def image_plan(data=None):
+    if data is None:
+        data = read_catalog()
+    parallelism = data.get('ci-image-parallelism', 1)
+    if type(parallelism) is not int or not 1 <= parallelism <= 8:
+        raise ValueError('ci-image-parallelism must be an integer from 1 to 8')
+    entries = data['images']
     if not isinstance(entries, list) or not entries:
         raise ValueError('images must be a nonempty list')
     for entry in entries:
@@ -191,8 +194,7 @@ def verify_image(index, entry):
         subprocess.run(['docker', 'image', 'rm', tag], check=False)
 
 
-def main():
-    entries, parallelism = image_plan()
+def verify_images(entries, parallelism):
     if parallelism == 1:
         for index, entry in enumerate(entries):
             verify_image(index, entry)
@@ -202,6 +204,21 @@ def main():
         checks = [workers.submit(verify_image, index, entry) for index, entry in enumerate(entries)]
         for check in checks:
             check.result()
+
+
+def main():
+    data = read_catalog()
+    entries, parallelism = image_plan(data)
+    if 'ci-workspace-check' not in data or os.environ.get('GAT_DOCKER_SEED_MODE') == 'write':
+        verify_images(entries, parallelism)
+        return
+    command = data['ci-workspace-check']
+    if not isinstance(command, list) or not command or not all(isinstance(arg, str) and arg for arg in command):
+        raise ValueError('ci-workspace-check must be a nonempty argv array')
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        workspace = pool.submit(subprocess.run, command, check=True)
+        verify_images(entries, parallelism)
+        workspace.result()
 
 
 if __name__ == '__main__':
