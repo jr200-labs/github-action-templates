@@ -236,7 +236,7 @@ if sys.argv[1:3] == ['buildx', 'bake']:
             ['git', 'rev-parse', 'HEAD'], cwd=self.root, text=True).strip()
         result = self.run_verifier()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual([cmd[-1] for cmd in self.calls()], ['seed', 'image', 'smoke'])
+        self.assertEqual([cmd[-1] for cmd in self.calls()], ['seed', 'smoke'])
         graph = json.loads((self.root / 'calls.bakes').read_text().splitlines()[-1])['target']
         self.assertEqual(graph['image']['output'], ['type=cacheonly'])
         self.assertEqual(graph['smoke']['contexts']['gat-image'], 'target:image')
