@@ -57,6 +57,12 @@ def image_plan(data=None):
             or any(not isinstance(arg, str) or not arg for arg in smoke)
         ):
             raise ValueError('smoke-test must be a nonempty argv array')
+        if 'ci-seeded-smoke-target' in entry:
+            stage = entry['ci-seeded-smoke-target']
+            if not isinstance(stage, str) or not re.fullmatch(r'[a-z][a-z0-9_-]*', stage):
+                raise ValueError('ci-seeded-smoke-target must name a Dockerfile stage')
+            if not smoke or 'ci-seed-inputs' not in entry:
+                raise ValueError('builder smoke requires ci-seed-inputs and a fallback smoke-test')
     return entries, parallelism
 
 
@@ -144,14 +150,29 @@ def seed_build(entry, tag, builder, revision, write):
         if 'ci-revision-arg' in entry:
             image['args'] = {entry['ci-revision-arg']: checkout_revision()}
         image.setdefault('contexts', {})['gat-seed'] = 'target:seed'
-        image.update(tags=[tag], output=['type=docker'])
+        smoke_stage = entry.get('ci-seeded-smoke-target')
+        if smoke_stage:
+            image['output'] = ['type=cacheonly']
+        else:
+            image.update(tags=[tag], output=['type=docker'])
         definitions['image'] = image
         print(f'Building from immutable base seed {revision}.', flush=True)
+        started = time.monotonic()
         result = bake('image')
         if result.returncode and bake('seed').returncode:
             print('Base seed evicted during the build; using the ordinary image build.', flush=True)
             return False
         result.check_returncode()
+        if smoke_stage:
+            print(f"Seeded image build on builder: {time.monotonic() - started:.1f}s", flush=True)
+            smoke = target(Path.cwd(), smoke_stage)
+            smoke.setdefault('contexts', {})['gat-image'] = 'target:image'
+            smoke['no-cache-filter'] = [smoke_stage]
+            smoke['output'] = ['type=cacheonly']
+            definitions['smoke'] = smoke
+            started = time.monotonic()
+            bake('smoke').check_returncode()
+            print(f"Image smoke test on builder: {time.monotonic() - started:.1f}s", flush=True)
         return True
 
 
@@ -179,10 +200,14 @@ def verify_image(index, entry):
     if 'ci-revision-arg' in entry:
         command.extend(['--build-arg', f"{entry['ci-revision-arg']}={checkout_revision()}"])
     command.append(entry.get('context', '.'))
+    builder_smoke_passed = False
     try:
         started = time.monotonic()
         seeded = managed and revision and 'ci-seed-inputs' in entry and seed_build(
             entry, tag, managed, revision, False)
+        if seeded and 'ci-seeded-smoke-target' in entry:
+            builder_smoke_passed = True
+            return
         if not seeded:
             subprocess.run(command, check=True)
         print(f"Image {index + 1} build and load: {time.monotonic() - started:.1f}s", flush=True)
@@ -191,7 +216,8 @@ def verify_image(index, entry):
             subprocess.run([*entry['smoke-test'], tag], check=True)
             print(f"Image {index + 1} smoke test: {time.monotonic() - started:.1f}s", flush=True)
     finally:
-        subprocess.run(['docker', 'image', 'rm', tag], check=False)
+        if not builder_smoke_passed:
+            subprocess.run(['docker', 'image', 'rm', tag], check=False)
 
 
 def verify_images(entries, parallelism):

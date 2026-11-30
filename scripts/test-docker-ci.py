@@ -202,6 +202,8 @@ if sys.argv[1:3] == ['buildx', 'bake']:
     definition = json.load(sys.stdin)
     with open(os.environ['CALLS'] + '.bakes', 'a') as out:
         out.write(json.dumps(definition) + chr(10))
+    if sys.argv[-1] == 'smoke' and os.environ.get('FAIL_BUILDER_SMOKE'):
+        sys.exit(19)
     if sys.argv[-1] == 'seed' and os.environ.get('MISS_SEED'):
         sys.exit(1)
 """)
@@ -221,6 +223,30 @@ if sys.argv[1:3] == ['buildx', 'bake']:
         self.assertNotIn('secret', hit['seed'])
         self.assertEqual(hit['image']['contexts']['gat-seed'], 'target:seed')
         self.assertEqual(hit['image']['target'], 'ci-seeded-image')
+
+    def test_builder_smoke_checks_the_seeded_image_without_export(self):
+        self.seed_fixture()
+        self.catalog([{'ci-seed-inputs': ['Cargo.lock'], 'ci-seeded-smoke-target': 'ci-smoke',
+                       'smoke-test': ['/bin/false']}])
+        # The catalog is a compatibility input, so record it as part of the base.
+        subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                        '-c', 'core.hooksPath=/dev/null', 'commit', '-qam', 'test: enable builder smoke'],
+                       cwd=self.root, check=True)
+        self.env['GAT_DOCKER_SEED_REVISION'] = subprocess.check_output(
+            ['git', 'rev-parse', 'HEAD'], cwd=self.root, text=True).strip()
+        result = self.run_verifier()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([cmd[-1] for cmd in self.calls()], ['seed', 'image', 'smoke'])
+        graph = json.loads((self.root / 'calls.bakes').read_text().splitlines()[-1])['target']
+        self.assertEqual(graph['image']['output'], ['type=cacheonly'])
+        self.assertEqual(graph['smoke']['contexts']['gat-image'], 'target:image')
+        self.assertEqual(graph['smoke']['no-cache-filter'], ['ci-smoke'])
+        self.env['FAIL_BUILDER_SMOKE'] = '1'
+        failure = self.run_verifier()
+        self.assertIn('exit status 19', failure.stderr)
+        self.assertNotEqual(failure.returncode, 0)
+        self.env['MISS_SEED'] = '1'
+        self.assertNotEqual(self.run_verifier().returncode, 0)  # fallback /bin/false ran
 
     def test_seed_miss_falls_back_to_the_regular_image(self):
         self.seed_fixture()

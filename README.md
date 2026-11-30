@@ -188,6 +188,14 @@ that builder. Declare the image's smoke command and compatibility inputs under
 `rust-toolchain.toml`, and `.cargo` in `ci-seed-inputs`. Changes to the
 Dockerfile or image catalog also select the ordinary build.
 
+For large images, an entry can set `ci-seeded-smoke-target` to a Dockerfile
+stage built `FROM gat-image`. On a seed hit, BuildKit binds that name to the
+complete PR image. Put the runtime assertions in a RUN in the named stage so
+they execute on every check. The runner receives the result without downloading
+the image. On a miss, the verifier loads the production image and runs the
+required `smoke-test` command. Both paths should exercise the same behavior.
+Use the Docker-based check for assertions that require container-engine APIs.
+
 The default-branch push job builds the `ci-base-seed` Dockerfile target from
 the merged revision on the managed builder. The instruction that compiles
 first-party sources must use `RUN --mount=type=secret,id=gat_seed_writer,required=true`.
