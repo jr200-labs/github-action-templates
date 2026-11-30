@@ -21,7 +21,7 @@ if grep -Eq '^  (setup-matrix|build|merge):$' "$reusable"; then
     echo "docker image publication must use one publish job" >&2
     exit 1
 fi
-if grep -Eq 'actions/(upload|download)-artifact|digests-' "$reusable"; then
+if grep -Eq 'actions/download-artifact|digests-' "$reusable"; then
     echo "docker image publication must not transfer digest artifacts" >&2
     exit 1
 fi
@@ -324,5 +324,29 @@ if GH_CALLS="$TMPDIR/gh-calls" GH_EXISTING_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
     exit 1
 fi
 grep -q 'already points to' "$TMPDIR/tag-conflict.stdout"
+
+timings_script="$TMPDIR/collect-build-timings.sh"
+yq -r '.jobs.publish.steps[] | select(.id == "build-timings").run' "$reusable" > "$timings_script"
+printf '<html>Compiler timings</html>\n' > "$TMPDIR/expected.html"
+{
+    printf '#1 CACHED\n'
+    gzip -c "$TMPDIR/expected.html" | base64 | fold -w 16 | sed 's/^/#2 42.0 GAT_TIMING_HTML_V1 /'
+} > "$TMPDIR/amd64.log"
+printf '#1 42.0 GAT_TIMING_HTML_V1 Zm9v\n' > "$TMPDIR/arm64.log"
+cat > "$TMPDIR/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$*" == "buildx history logs --progress plain -- builder/node/"* ]]
+cat "$RUNNER_TEMP/${7##*/}.log" >&2
+EOF
+chmod +x "$TMPDIR/bin/docker"
+RUNNER_TEMP="$TMPDIR" GITHUB_OUTPUT="$TMPDIR/timing-outputs" PATH="$TMPDIR/bin:$PATH" \
+    AMD64_METADATA='{"buildx.build.ref":"builder/node/amd64"}' \
+    ARM64_METADATA='{"buildx.build.ref":"builder/node/arm64"}' \
+    bash "$timings_script" > "$TMPDIR/timing-stdout" 2>&1
+report_name=$(sed -n 's/^name=//p' "$TMPDIR/timing-outputs")
+cmp "$TMPDIR/expected.html" "$TMPDIR/$report_name/linux-amd64.html"
+test ! -e "$TMPDIR/$report_name/linux-arm64.html"
+grep -q 'Incomplete build timing report for linux/arm64' "$TMPDIR/timing-stdout"
 
 echo "test-docker-image-platform-toggle: OK"

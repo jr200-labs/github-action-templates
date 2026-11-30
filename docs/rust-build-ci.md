@@ -2,6 +2,17 @@
 
 For a new Rust service, start with the [managed seed setup and acceptance steps](../README.md#immutable-first-party-build-seeds). The service sections record separate measurements for each workload.
 
+The shared Docker publisher passes `GAT_BUILD_TIMINGS=1` by default and
+uploads any timing reports as short-lived job artifacts, one HTML file per
+platform. The compiler runs inside the consumer's Dockerfile, so the stage that
+invokes it declares `ARG GAT_BUILD_TIMINGS` and enables its native report flag
+when the value is `1` (for Cargo, `--timings`). Emit the gzip-compressed report
+as base64 split into lines of at most 768 characters, each prefixed with
+`GAT_TIMING_HTML_V1 `. Emit one report per platform build and keep it out of the
+runtime image. The publisher extracts it from the original BuildKit record.
+A cached compiler step produces no fresh report. No extra build runs to
+generate one. Other Dockerfiles can ignore the argument.
+
 ## Optimization tracker
 
 | Optimization | Status | Evidence or next check |
