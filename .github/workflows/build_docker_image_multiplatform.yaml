@@ -346,6 +346,7 @@ jobs:
           build-args: |
             BUILD_OS=linux
             BUILD_ARCH=amd64
+            GAT_BUILD_TIMINGS=1
             ${{ inputs.build-args }}
             SOURCE_REVISION=${{ steps.source-provenance.outputs.revision }}
             SOURCE_DIRTY=${{ steps.source-provenance.outputs.dirty }}
@@ -375,6 +376,7 @@ jobs:
           build-args: |
             BUILD_OS=linux
             BUILD_ARCH=arm64
+            GAT_BUILD_TIMINGS=1
             ${{ inputs.build-args }}
             SOURCE_REVISION=${{ steps.source-provenance.outputs.revision }}
             SOURCE_DIRTY=${{ steps.source-provenance.outputs.dirty }}
@@ -499,3 +501,47 @@ jobs:
             echo "::warning::Failed to publish $success_tag on attempt $attempt; retrying in ${delay}s"
             sleep "$delay"
           done
+
+      - name: Collect Docker build timing reports
+        id: build-timings
+        if: ${{ !cancelled() && (steps.build-amd64.outcome == 'success' || steps.build-arm64.outcome == 'success') }}
+        continue-on-error: true
+        env:
+          AMD64_METADATA: ${{ steps.build-amd64.outputs.metadata }}
+          ARM64_METADATA: ${{ steps.build-arm64.outputs.metadata }}
+        run: |
+          set -euo pipefail
+          reports=$(mktemp -d "$RUNNER_TEMP/docker-build-timings.XXXXXXXX")
+          for architecture in amd64 arm64; do
+            case "$architecture" in
+              amd64) metadata=$AMD64_METADATA ;;
+              arm64) metadata=$ARM64_METADATA ;;
+            esac
+            reference=$(jq -r '."buildx.build.ref" // empty' <<< "$metadata")
+            [ -n "$reference" ] || continue
+            if ! timeout 10s docker buildx history logs --progress plain -- "$reference" > "$reports/build.log" 2>&1; then
+              echo "::warning::Could not read BuildKit logs for linux/$architecture"
+              continue
+            fi
+            sed -nE 's/^#[0-9]+ [0-9.]+ GAT_TIMING_HTML_V1 ([A-Za-z0-9+\/=]+)$/\1/p' \
+              "$reports/build.log" > "$reports/report.b64"
+            [ -s "$reports/report.b64" ] || continue
+            if ! base64 --decode "$reports/report.b64" | gzip --decompress > "$reports/linux-$architecture.html"; then
+              rm -f "$reports/linux-$architecture.html"
+              echo "::warning::Incomplete build timing report for linux/$architecture"
+            fi
+          done
+          rm -f "$reports/build.log" "$reports/report.b64"
+          if compgen -G "$reports/*.html" > /dev/null; then
+            echo "path=$reports/*.html" >> "$GITHUB_OUTPUT"
+            echo "name=${reports##*/}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload Docker build timing reports
+        if: ${{ !cancelled() && steps.build-timings.outputs.path != '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.build-timings.outputs.name }}
+          path: ${{ steps.build-timings.outputs.path }}
+          retention-days: 7
