@@ -348,3 +348,9 @@ command. Any failed build or assertion fails the job.
 In `.github/.shared-config.yaml`, set `docker-ci-ghcr-read: true` for private
 GHCR base images and `docker-ci-timeout-minutes` to the measured cold-build
 budget. Sync the callers after changing either setting.
+
+Set `docker-ci-paths-ignore` in the shared config to a list of GitHub Actions
+path patterns for files that neither the image nor the workspace checks consume.
+PR image checks and push seed preparation skip events whose changed files
+all match. Mixed edits and manual dispatch still run. Use event-level filters
+when branch protection permits the image check to be absent.
