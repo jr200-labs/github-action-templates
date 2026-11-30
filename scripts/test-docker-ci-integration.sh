@@ -86,7 +86,7 @@ YAML
   printf 'edited\n' > marker
   git -c user.name=Fixture -c user.email=test@example.invalid commit -qam 'test: edit marker'
   python3 "$verifier" >builder-smoke.log 2>&1 || { cat builder-smoke.log; exit 1; }
-  grep -q 'Image smoke test on builder:' builder-smoke.log
+  grep -q 'Image build and smoke test on builder:' builder-smoke.log
   printf 'wrong\n' > marker
   if python3 "$verifier" >failed-smoke.log 2>&1; then
     echo 'failed builder smoke must fail shared CI' >&2
