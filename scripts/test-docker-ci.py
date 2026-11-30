@@ -114,10 +114,28 @@ sys.exit(23 if name == 'first' else 0)
         self.env['GAT_DOCKER_SEED_MODE'] = 'write'
         self.assertEqual(self.run_verifier().returncode, 0)
 
+    def test_workspace_seed_check_runs_only_during_preparation(self):
+        catalog = self.root / '.github/images.yaml'
+        data = {'ci-workspace-check': ['touch', 'checked'],
+                'ci-workspace-seed-check': ['touch', 'prepared'],
+                'images': [{}]}
+        catalog.write_text(json.dumps(data))
+        self.assertEqual(self.run_verifier().returncode, 0)
+        self.assertFalse((self.root / 'prepared').exists())
+        (self.root / 'checked').unlink()
+        self.env['GAT_DOCKER_SEED_MODE'] = 'write'
+        self.assertEqual(self.run_verifier().returncode, 0)
+        self.assertTrue((self.root / 'prepared').is_file())
+        self.assertFalse((self.root / 'checked').exists())
+        data['ci-workspace-seed-check'] = ['sh', '-c', 'exit 41']
+        catalog.write_text(json.dumps(data))
+        self.assertIn('exit status 41', self.run_verifier().stderr)
+
     def test_opt_in_caller_is_one_job_with_a_cold_build_budget(self):
         (self.root / '.github/.shared-config.yaml').write_text(
             'ref: fixture\nworkflows: [docker-ci, docker-ci-seed]\n'
-            'docker-ci-ghcr-read: true\ndocker-ci-timeout-minutes: 45\n')
+            'docker-ci-ghcr-read: true\ndocker-ci-timeout-minutes: 45\n'
+            'docker-ci-paths-ignore: ["docs/*.md"]\n')
         self.sync()
         self.sync('--check')
         def caller(name):
@@ -131,6 +149,11 @@ sys.exit(23 if name == 'first' else 0)
         seed = caller('ci-docker-seed')
         self.assertEqual(seed['jobs']['ci']['with']['timeout-minutes'], 45)
         self.assertNotIn('packages', seed['permissions'])
+        self.assertEqual(pr['on']['pull_request']['paths-ignore'], ['docs/*.md'])
+        self.assertEqual(seed['on']['push']['paths-ignore'], ['docs/*.md'])
+        self.assertEqual(seed['on']['push']['branches'], ['**'])
+        self.assertIn('workflow_dispatch', pr['on'])
+        self.assertIn('workflow_dispatch', seed['on'])
 
     def test_nested_default_dockerfile(self):
         result = self.run_verifier()

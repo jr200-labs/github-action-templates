@@ -338,7 +338,7 @@ app workflow.
 
 ### Parallel image checks on one runner
 
-Set `ci-workspace-check: [./scripts/check-workspace]` in `.github/images.yaml` to run a repository command once alongside image verification on the same runner. The job requires both the workspace check and all image checks to pass. Default-branch seed preparation skips this command.
+Set `ci-workspace-check: [./scripts/check-workspace]` in `.github/images.yaml` to run a repository command once alongside image verification on the same runner. The job requires both the workspace check and all image checks to pass. For default-branch seed preparation, set the optional `ci-workspace-seed-check` command in the same catalog. It runs once alongside image seed preparation on the same runner. A failed command fails the job.
 
 Set `ci-image-parallelism: 2` in `.github/images.yaml` to build and smoke
 up to two catalog entries concurrently inside the Docker CI job. The default
@@ -348,3 +348,9 @@ command. Any failed build or assertion fails the job.
 In `.github/.shared-config.yaml`, set `docker-ci-ghcr-read: true` for private
 GHCR base images and `docker-ci-timeout-minutes` to the measured cold-build
 budget. Sync the callers after changing either setting.
+
+Set `docker-ci-paths-ignore` in the shared config to a list of GitHub Actions
+path patterns for files that neither the image nor the workspace checks consume.
+PR image checks and push seed preparation skip events whose changed files
+all match. Mixed edits and manual dispatch still run. Use event-level filters
+when branch protection permits the image check to be absent.
