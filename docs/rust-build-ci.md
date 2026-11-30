@@ -118,3 +118,18 @@ including 310s of Cargo and 32.3s sending the archive. Production smoke took
 The single-runner layout removed a duplicate build, but a seed hit still
 recompiled the edited core crate and its application consumer.
 [Combined CI benchmark](https://github.com/whengas/padd/actions/runs/46335758747/job/141575608949)
+
+For the same real first-party diagnostic edit, Padd compared normal release
+compilation to per-package incremental compilation for padd-core and padd.
+Cargo took 238.59s normally, 43.59s with warmed incremental state, and
+266.05s with clean candidate artifacts and warm dependencies. The warm and
+clean candidate builds produced identical SHA-256 values for all eight
+executables. This is a compiler-stage result. The end-to-end 120s target
+requires a new default-branch seed and a timed PR through all checks.
+[Controlled compiler experiment](https://github.com/whengas/padd/actions/runs/46337247044/job/141580311799)
+
+A repeated run timed the actual linker invocation inside rustc. Final linking
+took 1.52s in the control and 1.55s in the warm candidate, within respective
+Cargo times of 241.05s and 43.61s. Measure the final linker separately from
+the executable's rustc invocation before changing linkers.
+[Linker timing run](https://github.com/whengas/padd/actions/runs/46339346170/job/141587038577)
