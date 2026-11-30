@@ -53,3 +53,44 @@ builders+=("$builder")
   grep -q 'CalledProcessError' failure.log
 )
 echo 'shared Docker CI restores layers on a fresh builder, smoke-tests, and rejects missing COPY inputs'
+
+(
+  cd "$fixture"
+  cat > Dockerfile <<'DOCKER'
+# syntax=docker/dockerfile:1
+FROM busybox:1.37 AS ci-base-seed
+RUN --mount=type=secret,id=gat_seed_writer,required=true touch /seed-ok
+FROM gat-seed AS ci-seeded-image
+COPY marker /marker
+FROM gat-image AS ci-smoke
+RUN --network=none test -f /seed-ok && grep -qx edited /marker && echo verified-edited-image
+FROM busybox:1.37 AS production
+COPY marker /marker
+DOCKER
+  cat > .github/images.yaml <<'YAML'
+images:
+  - ci-seed-inputs: [Cargo.lock]
+    ci-seeded-smoke-target: ci-smoke
+    smoke-test: [bash, smoke.sh]
+YAML
+  printf 'base\n' > marker
+  touch Cargo.lock
+  git init -q
+  git add Dockerfile marker Cargo.lock .dockerignore .github smoke.sh
+  git -c user.name=Fixture -c user.email=test@example.invalid commit -qm 'test: prepare base'
+  export GAT_DOCKER_SEED_REVISION
+  GAT_DOCKER_SEED_REVISION=$(git rev-parse HEAD)
+  export GAT_DOCKER_SEED_BUILDER="${builders[0]}"
+  verifier="$root/consumers/files/.shared/check-docker-images.py"
+  GAT_DOCKER_SEED_MODE=write python3 "$verifier"
+  printf 'edited\n' > marker
+  git -c user.name=Fixture -c user.email=test@example.invalid commit -qam 'test: edit marker'
+  python3 "$verifier" >builder-smoke.log 2>&1 || { cat builder-smoke.log; exit 1; }
+  grep -q 'Image smoke test on builder:' builder-smoke.log
+  printf 'wrong\n' > marker
+  if python3 "$verifier" >failed-smoke.log 2>&1; then
+    echo 'failed builder smoke must fail shared CI' >&2
+    exit 1
+  fi
+  grep -q 'CalledProcessError' failed-smoke.log
+)
