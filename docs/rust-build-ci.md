@@ -197,3 +197,14 @@ single warm measurement leaves long-run latency and aggregate runner
 savings dependent on cache reuse and queue conditions.
 [Acceptance run](https://github.com/whengas/padd/actions/runs/46378589439/job/141711958785)
 · [Seed job](https://github.com/whengas/padd/actions/runs/46375153018/job/141700825690)
+
+A repeat on the 1.3.6 base with shared-v0.1.113 took **111s** from PR
+creation to all seven checks passing against a 120s goal. Both seeds hit.
+Job creation and queueing took 7s combined, runner setup took 15s, and
+the image build and smoke took 83.7s, including 77s of release compilation.
+Test compilation took 27.06s in parallel. Seed preparation occupied a runner
+for 203s. A separate edit that overlapped preparation took 172s. Record
+whether the writer had already finished when measuring warm feedback.
+[Warm edit](https://github.com/whengas/padd/actions/runs/46400687898/job/141786071161)
+· [Overlapping edit](https://github.com/whengas/padd/actions/runs/46400132477/job/141784141105)
+· [Preparation](https://github.com/whengas/padd/actions/runs/46399990232/job/141783643664)
