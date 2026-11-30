@@ -161,3 +161,12 @@ behavior and all eight executable hashes matched. For comparable evidence,
 use one checkout, probe an unseeded revision without the writer marker, and
 keep this additional workload outside the timed feedback run.
 [Paired image comparison](https://github.com/whengas/padd/actions/runs/46357297336/job/141644259159)
+
+With build and smoke combined in one invocation, a subsequent edit took
+489s end to end. Both caches hit. The combined build and smoke took 457.7s,
+including a 445.9s release instruction. Cargo reported 81s. The first Cargo
+compilation message arrived at 363.5s in a step that requests a locked cache
+mount and synchronizes the source tree. Record timestamps around source
+synchronization before attributing the delay to the lock. A default-branch
+build overlapped this measurement and the base dependency manifests changed.
+[Single-invocation edit](https://github.com/whengas/padd/actions/runs/46360937896/job/141655709030)
