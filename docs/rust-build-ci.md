@@ -133,3 +133,13 @@ took 1.52s in the control and 1.55s in the warm candidate, within respective
 Cargo times of 241.05s and 43.61s. Measure the final linker separately from
 the executable's rustc invocation before changing linkers.
 [Linker timing run](https://github.com/whengas/padd/actions/runs/46339346170/job/141587038577)
+
+With the profile deployed, the real Padd edit completed in 205s end to end,
+down from 518s on the previous equivalent edit. The immutable seed hit was
+confirmed. Cargo release took 102s; build/load took 152.7s including a
+36.8s image transfer. Smoke took 7.9s. Workspace verification and image
+smoke finished within a second of each other, 85s over the two-minute PR
+budget by final check. Treat both parallel paths as constraints. The base
+included a subsequent dependency update; these PR runs measure observed
+feedback, while the controlled compiler run isolates the profile change.
+[Post-rollout acceptance](https://github.com/whengas/padd/actions/runs/46348446722/job/141616178790)
