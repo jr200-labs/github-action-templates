@@ -146,6 +146,14 @@ argument to the smoke command, and removes the image on success or failure.
 Smoke commands execute directly without shell interpolation; consumer scripts
 own application-specific assertions and must remove containers they start.
 Build or smoke failures fail the check. The catalog is validated before any build.
+Workspace commands that build a separate immutable seed can import `gat_seed`
+from the synced `.shared` directory. Use `seed_inputs_match` for the base
+compatibility check and `bake_target` to run a named Bake target.
+`probe_seed(bake, write)` checks the target named `seed`. After a hit,
+`build_with_seed(bake, name, write)` runs the requested target. A false
+return selects the ordinary build. Writer failures and verification failures
+with an available seed propagate to CI.
+
 Run `python3 .shared/check-docker-images.py` locally for the same check. Private
 build-time registry authentication and cross-platform execution remain in the
 release publisher. This PR lane validates the runner's native platform.

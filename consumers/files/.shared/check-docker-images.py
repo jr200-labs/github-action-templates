@@ -10,6 +10,8 @@ import tempfile
 import time
 import uuid
 
+from gat_seed import bake_target, build_with_seed, probe_seed, seed_inputs_match
+
 
 def read_catalog():
     catalog = Path('.github/images.yaml')
@@ -92,7 +94,7 @@ def seed_build(entry, tag, builder, revision, write):
         raise ValueError('expected a full base commit SHA')
     inputs = [str(dockerfile), str(dockerfile) + '.dockerignore', str(context / '.dockerignore'),
               '.github/images.yaml', *entry['ci-seed-inputs']]
-    if not write and subprocess.run(['git', 'diff', '--quiet', revision, 'HEAD', '--', *inputs]).returncode:
+    if not write and not seed_inputs_match(revision, inputs):
         print('Base seed unavailable or incompatible; using the ordinary image build.', flush=True)
         return False
 
@@ -123,24 +125,19 @@ def seed_build(entry, tag, builder, revision, write):
             return False
         subprocess.run(['tar', '-xf', str(archive), '-C', str(base)], check=True)
         seed = target(base, 'ci-base-seed')
-        command = ['docker', 'buildx', 'bake', '--builder', builder, '--progress=plain',
-                   '--allow', f'fs.read={base}', '-f', '-']
+        read_paths = [base]
         if write:
             # Presence authorizes an uncached compile. Its value is unused.
             marker = base.parent / 'writer'
             marker.write_text('default branch seed\n')
             seed['secret'] = [{'id': 'gat_seed_writer', 'src': str(marker)}]
-            command.extend(['--allow', f'fs.read={marker}'])
+            read_paths.append(marker)
         definitions = {'seed': seed}
 
         def bake(name):
-            return subprocess.run([*command, name], text=True,
-                                  input=json.dumps({'target': definitions}))
+            return bake_target(builder, definitions, name, read_paths)
 
-        probe = bake('seed')
-        if probe.returncode:
-            if write:
-                probe.check_returncode()
+        if not probe_seed(bake, write):
             print('No usable immutable base seed on this builder; using the ordinary image build.', flush=True)
             return False
         if write:
@@ -165,11 +162,9 @@ def seed_build(entry, tag, builder, revision, write):
             smoke['output'] = ['type=cacheonly']
             definitions['smoke'] = smoke
         # Bake builds the image dependency as part of the smoke target.
-        result = bake('smoke' if smoke_stage else 'image')
-        if result.returncode and bake('seed').returncode:
+        if not build_with_seed(bake, 'smoke' if smoke_stage else 'image'):
             print('Base seed evicted during the build; using the ordinary image build.', flush=True)
             return False
-        result.check_returncode()
         if smoke_stage:
             print(f"Image build and smoke test on builder: {time.monotonic() - started:.1f}s", flush=True)
         return True

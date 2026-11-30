@@ -1,6 +1,6 @@
 # Rust build performance in GAT
 
-For a new Rust service, start with the [managed seed setup and acceptance steps](../README.md#immutable-first-party-build-seeds). The measurements below are specific to Spindle.
+For a new Rust service, start with the [managed seed setup and acceptance steps](../README.md#immutable-first-party-build-seeds). The service sections record separate measurements for each workload.
 
 ## Optimization tracker
 
@@ -14,7 +14,7 @@ For a new Rust service, start with the [managed seed setup and acceptance steps]
 | Runner capacity and setup | Measure | Record queue, runner readiness, Buildx setup and throttling separately from compiler work. The successful seed waited 4m 56s for a runner and spent 5m 29s in Buildx setup. [Seed job](https://github.com/whengas/spindle/actions/runs/46105088625/job/140855941519) |
 | Production image promotion | Idea | Build and smoke-test each release-platform image, then promote its tested digest. Measure existing rebuilds and any emulation overhead before changing the publisher. [Docker multi-platform builds](https://docs.docker.com/build/building/multi-platform/) |
 
-The open rollout question is how often ordinary PRs reuse each base before the default branch advances. Compare observed PR time saved with the cost of preparing those seeds before enabling a second service.
+The open rollout question is how often ordinary PRs reuse each base before the default branch advances. Compare observed PR time saved with the cost of preparing those seeds when evaluating each additional service.
 
 ## Spindle immutable seed acceptance
 
