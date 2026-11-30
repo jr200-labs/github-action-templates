@@ -234,12 +234,14 @@ def verify_images(entries, parallelism):
 def main():
     data = read_catalog()
     entries, parallelism = image_plan(data)
-    if 'ci-workspace-check' not in data or os.environ.get('GAT_DOCKER_SEED_MODE') == 'write':
+    preparing_seed = os.environ.get('GAT_DOCKER_SEED_MODE') == 'write'
+    field = 'ci-workspace-seed-check' if preparing_seed else 'ci-workspace-check'
+    if field not in data:
         verify_images(entries, parallelism)
         return
-    command = data['ci-workspace-check']
+    command = data[field]
     if not isinstance(command, list) or not command or not all(isinstance(arg, str) and arg for arg in command):
-        raise ValueError('ci-workspace-check must be a nonempty argv array')
+        raise ValueError(f'{field} must be a nonempty argv array')
     with ThreadPoolExecutor(max_workers=1) as pool:
         workspace = pool.submit(subprocess.run, command, check=True)
         verify_images(entries, parallelism)
