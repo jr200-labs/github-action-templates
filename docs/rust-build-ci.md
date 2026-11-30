@@ -153,3 +153,11 @@ verification ended. Include queueing and final job cleanup in the feedback
 budget. Workspace artifact preparation cost 116.4s on this base.
 [Timed edit](https://github.com/whengas/padd/actions/runs/46356956326/job/141643167215)
 · [Workspace preparation](https://github.com/whengas/padd/actions/runs/46356614438/job/141642093856)
+
+A separate ordered run loaded both images on one runner for executable
+inspection. The seed hit took 124.0s to build and load plus 6.6s to smoke.
+The forced miss took 561.1s plus 8.9s. Both images exhibited the edited
+behavior and all eight executable hashes matched. For comparable evidence,
+use one checkout, probe an unseeded revision without the writer marker, and
+keep this additional workload outside the timed feedback run.
+[Paired image comparison](https://github.com/whengas/padd/actions/runs/46357297336/job/141644259159)
