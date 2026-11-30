@@ -186,3 +186,14 @@ Build/load plus smoke measured 77.8s + 20.2s with the seed and 340.0s + 8.3s
 on forced fallback. Both passed the changed-behavior assertion and all eight
 executable SHA-256 hashes matched.
 [Paired image verification](https://github.com/whengas/padd/actions/runs/46369469738/job/141682702068)
+
+After fixing source archive timestamps, a fresh PR confirmed both cross-job
+seed hits. The repeated Rust edit passed in 87s end to end, including 7s
+queueing and 8s of runner setup. Image build and smoke took 65.8s (58.72s
+release compilation). Concurrent test compilation took 22.95s, down from
+99s on the workspace miss. Default-branch seed preparation occupied one
+runner for 187s. The edit finished 33s inside its two-minute target. This
+single warm measurement leaves long-run latency and aggregate runner
+savings dependent on cache reuse and queue conditions.
+[Acceptance run](https://github.com/whengas/padd/actions/runs/46378589439/job/141711958785)
+· [Seed job](https://github.com/whengas/padd/actions/runs/46375153018/job/141700825690)
