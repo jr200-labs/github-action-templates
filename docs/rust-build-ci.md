@@ -96,3 +96,16 @@ image checks. The miss retained dependency-layer reuse. This pair showed
 no PR latency saving to offset seed preparation. For the next service,
 record concurrent work and run order, distinguish a missing seed from an
 empty builder, and measure the crate rebuilt by the typical edit.
+
+### Padd unified runtime (1.3.0 layout)
+
+One ARC runner exercised the same padd-core diagnostic edit twice. The seed
+hit saved 61s in Cargo (315s vs 376s), but sending the image archive took
+109.8s vs 33.0s. Build/load plus the common production smoke took about
+473s vs 458s. Both images showed the edit and all eight Rust executables
+matched by SHA-256. The base writer occupied a runner for 367s. This ordered
+hit-then-miss pair reused dependency and runtime layers, and showed no PR
+latency or total runner-time saving. Record archive transfer and the cost of
+preparing each base alongside Cargo time when benchmarking a large image.
+[Paired job](https://github.com/whengas/padd/actions/runs/46328215618/job/141551796180)
+· [Seed writer](https://github.com/whengas/padd/actions/runs/46326243770/job/141545606226)
