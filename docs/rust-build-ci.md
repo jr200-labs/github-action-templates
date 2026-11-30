@@ -109,3 +109,12 @@ latency or total runner-time saving. Record archive transfer and the cost of
 preparing each base alongside Cargo time when benchmarking a large image.
 [Paired job](https://github.com/whengas/padd/actions/runs/46328215618/job/141551796180)
 · [Seed writer](https://github.com/whengas/padd/actions/runs/46326243770/job/141545606226)
+
+After Padd adopted the parallel workspace check and removed its duplicate
+PR release compilation, a real padd-core edit took 8m 38s from PR creation
+through all checks (target 2m). The seeded image build/load took 456.7s,
+including 310s of Cargo and 32.3s sending the archive. Production smoke took
+8s. The concurrent workspace checks finished about 3m 42s after submission.
+The single-runner layout removed a duplicate build, but a seed hit still
+recompiled the edited core crate and its application consumer.
+[Combined CI benchmark](https://github.com/whengas/padd/actions/runs/46335758747/job/141575608949)
