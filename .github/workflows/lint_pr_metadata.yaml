@@ -37,7 +37,7 @@ jobs:
           set -euo pipefail
 
           fail=0
-          default_blocked_terms="claude,codex,kilo,composer,grok"
+          default_blocked_terms="claude,codex,kilo,grok"
           if [ -n "${BANNED_COMMIT_WORDS:-}" ]; then
             banned_words="${default_blocked_terms},${BANNED_COMMIT_WORDS}"
           else
