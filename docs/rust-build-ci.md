@@ -143,3 +143,13 @@ budget by final check. Treat both parallel paths as constraints. The base
 included a subsequent dependency update; these PR runs measure observed
 feedback, while the controlled compiler run isolates the profile change.
 [Post-rollout acceptance](https://github.com/whengas/padd/actions/runs/46348446722/job/141616178790)
+
+With immutable test and lint artifacts and builder-side smoke enabled, the
+same diagnostic edit took 173s to go green, down from 205s. Cargo spent
+86s on release compilation and 31.62s on test compilation in parallel.
+The image stayed on the builder. Its build took 88.9s, and the separate
+smoke invocation took 34.4s including setup. The check finished 36s after
+verification ended. Include queueing and final job cleanup in the feedback
+budget. Workspace artifact preparation cost 116.4s on this base.
+[Timed edit](https://github.com/whengas/padd/actions/runs/46356956326/job/141643167215)
+· [Workspace preparation](https://github.com/whengas/padd/actions/runs/46356614438/job/141642093856)
