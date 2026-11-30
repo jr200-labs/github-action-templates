@@ -103,6 +103,17 @@ sys.exit(23 if name == 'first' else 0)
         self.assertEqual(len(set(builds)), 2)
         self.assertCountEqual(builds, cleanups)
 
+    def test_workspace_check_overlaps_image_and_propagates_failure(self):
+        (self.root / '.github/images.yaml').write_text(json.dumps({
+            'ci-workspace-check': ['timeout', '7', 'sh', '-c', 'touch started; while ! test -f smoked; do sleep .1; done; exit 37'],
+            'images': [{'smoke-test': ['timeout', '5', 'sh', '-c',
+                       'while ! test -f started; do sleep .1; done; touch smoked']}],
+        }))
+        self.assertIn('exit status 37', self.run_verifier().stderr)
+        self.assertEqual(self.calls()[-1][:2], ['image', 'rm'])
+        self.env['GAT_DOCKER_SEED_MODE'] = 'write'
+        self.assertEqual(self.run_verifier().returncode, 0)
+
     def test_opt_in_caller_is_one_job_with_a_cold_build_budget(self):
         (self.root / '.github/.shared-config.yaml').write_text(
             'ref: fixture\nworkflows: [docker-ci, docker-ci-seed]\n'
