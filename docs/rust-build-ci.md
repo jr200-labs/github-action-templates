@@ -170,3 +170,19 @@ mount and synchronizes the source tree. Record timestamps around source
 synchronization before attributing the delay to the lock. A default-branch
 build overlapped this measurement and the base dependency manifests changed.
 [Single-invocation edit](https://github.com/whengas/padd/actions/runs/46360937896/job/141655709030)
+
+Combining seed preparation on one runner took 208s on a measured base.
+The repeated edit took 140s to final green. Release compilation started
+0.322s into the seeded instruction and took 83s. Image build and smoke took
+96.3s. Workspace test compilation took 99s in parallel after its seed missed.
+Check that a source archive has identical bytes when produced by separate
+jobs at different times. An explicit UTC date fixed locally reproduced
+timestamp drift in the archive. A same-second comparison can hide this bug.
+[Timed edit](https://github.com/whengas/padd/actions/runs/46369046401/job/141681381485)
+· [Combined seed preparation](https://github.com/whengas/padd/actions/runs/46368553087/job/141679828235)
+
+The paired image check loaded each image on the same runner and revision.
+Build/load plus smoke measured 77.8s + 20.2s with the seed and 340.0s + 8.3s
+on forced fallback. Both passed the changed-behavior assertion and all eight
+executable SHA-256 hashes matched.
+[Paired image verification](https://github.com/whengas/padd/actions/runs/46369469738/job/141682702068)
