@@ -80,6 +80,7 @@ jobs:
   unit:
     outputs:
       inline-integration: ${{ steps.ci-options.outputs.inline-integration }}
+      external-integration: ${{ steps.ci-options.outputs.external-integration }}
     runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
     steps:
       - name: Checkout
@@ -116,7 +117,10 @@ jobs:
         run: |
           node <<'NODE' >> "$GITHUB_OUTPUT"
           const { config } = require('./package.json');
-          console.log('inline-integration=' + (config?.ci_inline_integration === true));
+          // A repository-owned workflow can run the same integration script independently.
+          const externalIntegration = config?.ci_external_integration === true;
+          console.log('external-integration=' + externalIntegration);
+          console.log('inline-integration=' + (!externalIntegration && config?.ci_inline_integration === true));
           console.log('cache-nextjs=' + (config?.ci_cache_nextjs !== false));
           NODE
 
@@ -224,7 +228,7 @@ jobs:
           PNPM_CONFIG_MINIMUM_RELEASE_AGE: ${{ inputs.minimum-release-age }}
 
   integration:
-    if: inputs.run-integration && needs.unit.outputs.inline-integration != 'true'
+    if: inputs.run-integration && needs.unit.outputs.inline-integration != 'true' && needs.unit.outputs.external-integration != 'true'
     runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
     needs: unit
     steps:

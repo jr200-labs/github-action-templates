@@ -24,12 +24,19 @@ class ProjectCI(unittest.TestCase):
         self.assertEqual(cache['if'], "steps.ci-options.outputs.cache-nextjs == 'true'")
         self.assertEqual(inline['if'], "inputs.run-integration && steps.ci-options.outputs.inline-integration == 'true'")
         self.assertEqual(unit['outputs']['inline-integration'], '${{ steps.ci-options.outputs.inline-integration }}')
-        self.assertEqual(separate['if'], "inputs.run-integration && needs.unit.outputs.inline-integration != 'true'")
+        self.assertEqual(unit['outputs']['external-integration'], '${{ steps.ci-options.outputs.external-integration }}')
+        self.assertEqual(
+            separate['if'],
+            "inputs.run-integration && needs.unit.outputs.inline-integration != 'true' "
+            "&& needs.unit.outputs.external-integration != 'true'",
+        )
         self.assertEqual(inline['run'], separate['steps'][-1]['run'])
         for manifest, expected in (
-            ({}, 'inline-integration=false\ncache-nextjs=true\n'),
+            ({}, 'external-integration=false\ninline-integration=false\ncache-nextjs=true\n'),
             ({'config': {'ci_inline_integration': True, 'ci_cache_nextjs': False}},
-             'inline-integration=true\ncache-nextjs=false\n'),
+             'external-integration=false\ninline-integration=true\ncache-nextjs=false\n'),
+            ({'config': {'ci_external_integration': True, 'ci_inline_integration': True}},
+             'external-integration=true\ninline-integration=false\ncache-nextjs=true\n'),
         ):
             with self.subTest(manifest=manifest), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
