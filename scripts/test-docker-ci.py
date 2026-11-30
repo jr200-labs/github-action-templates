@@ -117,7 +117,8 @@ sys.exit(23 if name == 'first' else 0)
     def test_opt_in_caller_is_one_job_with_a_cold_build_budget(self):
         (self.root / '.github/.shared-config.yaml').write_text(
             'ref: fixture\nworkflows: [docker-ci, docker-ci-seed]\n'
-            'docker-ci-ghcr-read: true\ndocker-ci-timeout-minutes: 45\n')
+            'docker-ci-ghcr-read: true\ndocker-ci-timeout-minutes: 45\n'
+            'docker-ci-paths-ignore: ["docs/*.md"]\n')
         self.sync()
         self.sync('--check')
         def caller(name):
@@ -131,6 +132,11 @@ sys.exit(23 if name == 'first' else 0)
         seed = caller('ci-docker-seed')
         self.assertEqual(seed['jobs']['ci']['with']['timeout-minutes'], 45)
         self.assertNotIn('packages', seed['permissions'])
+        self.assertEqual(pr['on']['pull_request']['paths-ignore'], ['docs/*.md'])
+        self.assertEqual(seed['on']['push']['paths-ignore'], ['docs/*.md'])
+        self.assertEqual(seed['on']['push']['branches'], ['**'])
+        self.assertIn('workflow_dispatch', pr['on'])
+        self.assertIn('workflow_dispatch', seed['on'])
 
     def test_nested_default_dockerfile(self):
         result = self.run_verifier()
