@@ -158,21 +158,20 @@ def seed_build(entry, tag, builder, revision, write):
         definitions['image'] = image
         print(f'Building from immutable base seed {revision}.', flush=True)
         started = time.monotonic()
-        result = bake('image')
-        if result.returncode and bake('seed').returncode:
-            print('Base seed evicted during the build; using the ordinary image build.', flush=True)
-            return False
-        result.check_returncode()
         if smoke_stage:
-            print(f"Seeded image build on builder: {time.monotonic() - started:.1f}s", flush=True)
             smoke = target(Path.cwd(), smoke_stage)
             smoke.setdefault('contexts', {})['gat-image'] = 'target:image'
             smoke['no-cache-filter'] = [smoke_stage]
             smoke['output'] = ['type=cacheonly']
             definitions['smoke'] = smoke
-            started = time.monotonic()
-            bake('smoke').check_returncode()
-            print(f"Image smoke test on builder: {time.monotonic() - started:.1f}s", flush=True)
+        # Bake builds the image dependency as part of the smoke target.
+        result = bake('smoke' if smoke_stage else 'image')
+        if result.returncode and bake('seed').returncode:
+            print('Base seed evicted during the build; using the ordinary image build.', flush=True)
+            return False
+        result.check_returncode()
+        if smoke_stage:
+            print(f"Image build and smoke test on builder: {time.monotonic() - started:.1f}s", flush=True)
         return True
 
 
