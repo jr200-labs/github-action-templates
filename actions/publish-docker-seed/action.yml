@@ -1,0 +1,18 @@
+name: Publish from an immutable Docker build seed
+description: Try the compatible default-branch seed on the native release platform.
+outputs:
+  architecture:
+    value: ${{ steps.publish.outputs.architecture }}
+    description: Architecture published from the seed, if any.
+  digest:
+    value: ${{ steps.publish.outputs.digest }}
+    description: Published image digest.
+  metadata:
+    value: ${{ steps.publish.outputs.metadata }}
+    description: Buildx metadata for the published image.
+runs:
+  using: composite
+  steps:
+    - id: publish
+      shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/publish.py"

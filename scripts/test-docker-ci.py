@@ -208,8 +208,8 @@ sys.exit(23 if name == 'first' else 0)
         self.assertIn('--cache-from', self.calls()[0])
         self.assertNotIn('--cache-to', self.calls()[0])
 
-    def seed_fixture(self):
-        self.catalog([{'ci-seed-inputs': ['Cargo.lock'], 'smoke-test': ['/bin/true']}])
+    def seed_fixture(self, **entry):
+        self.catalog([{'ci-seed-inputs': ['Cargo.lock'], 'smoke-test': ['/bin/true'], **entry}])
         (self.root / 'Dockerfile').touch()
         (self.root / 'Cargo.lock').touch()
         subprocess.run(['git', 'add', '.'], cwd=self.root, check=True)
@@ -280,6 +280,53 @@ if sys.argv[1:3] == ['buildx', 'bake']:
         self.assertEqual(probe[-1], 'seed')
         self.assertEqual(build[:2], ['buildx', 'build'])
         self.assertEqual(cleanup[:2], ['image', 'rm'])
+
+    def test_release_seed_publishes_the_current_revision_and_falls_back_on_miss(self):
+        self.seed_fixture(name='service', **{'publish-seed': True, 'ci-revision-arg': 'APP_REVISION'})
+        subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                        '-c', 'core.hooksPath=/dev/null', 'commit', '--allow-empty', '-qm', 'release'],
+                       cwd=self.root, check=True)
+        revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'],
+                                           cwd=self.root, text=True).strip()
+        subprocess.run(['git', 'update-ref', 'refs/remotes/origin/main', revision],
+                       cwd=self.root, check=True)
+        digest = 'sha256:' + 'a' * 64
+        with (self.bin / 'docker').open('a') as tool:
+            tool.write("""
+if sys.argv[-1] == 'image':
+    from pathlib import Path
+    metadata = Path(sys.argv[sys.argv.index('--metadata-file') + 1])
+    metadata.write_text(json.dumps({'image': {'containerimage.digest': os.environ['IMAGE_DIGEST']}}))
+""")
+        output = self.root / 'outputs'
+        self.env.update(
+            RUNNER_ARCH='X64', PUBLISH_AMD64='true', PUBLISH_ARM64='false',
+            PUBLISH_BUILD_ARGS='', PUBLISH_SECRETS='ghcr_token=fixture', PUBLISH_TOKEN='fixture',
+            PUBLISH_IMAGE='example/service', PUBLISH_DOCKERFILE='Dockerfile',
+            PUBLISH_CONTEXT='.', PUBLISH_CONTEXTS='', PUBLISH_DIRTY='false',
+            PUBLISH_SOURCE_SHA=revision, PUBLISH_DEFAULT_BRANCH='main',
+            PUBLISH_BUILDER='managed', PUBLISH_LABELS='{"labels":{}}',
+            REGISTRY_IMAGE='ghcr.io/example/service', IMAGE_DIGEST=digest, GITHUB_OUTPUT=str(output),
+        )
+        command = ['python3', str(ROOT / 'actions/publish-docker-seed/publish.py')]
+        result = subprocess.run(command, cwd=self.root, env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f'digest={digest}', output.read_text())
+        self.assertEqual([command[-1] for command in self.calls()], ['seed', 'image'])
+        graph = json.loads((self.root / 'calls.bakes').read_text().splitlines()[-1])['target']
+        self.assertNotIn('secret', graph['seed'])
+        self.assertEqual(graph['image']['contexts']['gat-seed'], 'target:seed')
+        self.assertEqual(graph['image']['args']['APP_REVISION'], revision)
+        self.assertEqual(graph['image']['args']['SOURCE_REVISION'], revision)
+        self.assertIn('push-by-digest=true', graph['image']['output'][0])
+
+        output.unlink()
+        self.log.unlink()
+        result = subprocess.run(command, cwd=self.root, env={**self.env, 'MISS_SEED': '1'},
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([command[-1] for command in self.calls()], ['seed'])
+        self.assertFalse(output.exists())
 
     def test_failed_build_stops_before_smoke_and_cleans_up(self):
         self.catalog([{'smoke-test': ['./missing-smoke']}])

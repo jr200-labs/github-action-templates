@@ -7,8 +7,10 @@ def seed_inputs_match(revision, inputs):
     return subprocess.run(['git', 'diff', '--quiet', revision, 'HEAD', '--', *inputs]).returncode == 0
 
 
-def bake_target(builder, targets, name, read_paths):
+def bake_target(builder, targets, name, read_paths, metadata_file=None):
     command = ['docker', 'buildx', 'bake', '--builder', builder, '--progress=plain']
+    if metadata_file is not None:
+        command.extend(['--metadata-file', str(metadata_file)])
     for path in read_paths:
         command.extend(['--allow', f'fs.read={path}'])
     return subprocess.run([*command, '-f', '-', name], text=True,
