@@ -565,4 +565,4 @@ jobs:
         with:
           name: ${{ steps.build-timings.outputs.name }}
           path: ${{ steps.build-timings.outputs.path }}
-          retention-days: 7
+          retention-days: 5
