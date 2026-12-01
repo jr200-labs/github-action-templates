@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build local production images and run optional repository-owned assertions."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -86,7 +87,8 @@ def build_command(entry, tag, index):
     return command
 
 
-def seed_build(entry, tag, builder, revision, write):
+@contextmanager
+def seed_targets(entry, revision, write):
     """Use the base tree as a separate Bake target, leaving the PR checkout intact."""
     dockerfile = Path(entry.get('dockerfile', 'Dockerfile'))
     context = Path(entry.get('context', '.'))
@@ -96,7 +98,8 @@ def seed_build(entry, tag, builder, revision, write):
               '.github/images.yaml', *entry['ci-seed-inputs']]
     if not write and not seed_inputs_match(revision, inputs):
         print('Base seed unavailable or incompatible; using the ordinary image build.', flush=True)
-        return False
+        yield None
+        return
 
     def target(root, stage):
         definition = {
@@ -122,7 +125,8 @@ def seed_build(entry, tag, builder, revision, write):
         if result.returncode:
             if write:
                 result.check_returncode()
-            return False
+            yield None
+            return
         subprocess.run(['tar', '-xf', str(archive), '-C', str(base)], check=True)
         seed = target(base, 'ci-base-seed')
         read_paths = [base]
@@ -132,7 +136,14 @@ def seed_build(entry, tag, builder, revision, write):
             marker.write_text('default branch seed\n')
             seed['secret'] = [{'id': 'gat_seed_writer', 'src': str(marker)}]
             read_paths.append(marker)
-        definitions = {'seed': seed}
+        yield {'seed': seed, 'image': target(Path.cwd(), 'ci-seeded-image')}, read_paths, target
+
+
+def seed_build(entry, tag, builder, revision, write):
+    with seed_targets(entry, revision, write) as prepared:
+        if prepared is None:
+            return False
+        definitions, read_paths, target = prepared
 
         def bake(name):
             return bake_target(builder, definitions, name, read_paths)
@@ -143,7 +154,7 @@ def seed_build(entry, tag, builder, revision, write):
         if write:
             print(f'Prepared immutable base seed for {revision}.', flush=True)
             return True
-        image = target(Path.cwd(), 'ci-seeded-image')
+        image = definitions['image']
         if 'ci-revision-arg' in entry:
             image['args'] = {entry['ci-revision-arg']: checkout_revision()}
         image.setdefault('contexts', {})['gat-seed'] = 'target:seed'
@@ -152,7 +163,6 @@ def seed_build(entry, tag, builder, revision, write):
             image['output'] = ['type=cacheonly']
         else:
             image.update(tags=[tag], output=['type=docker'])
-        definitions['image'] = image
         print(f'Building from immutable base seed {revision}.', flush=True)
         started = time.monotonic()
         if smoke_stage:
