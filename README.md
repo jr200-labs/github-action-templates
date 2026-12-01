@@ -215,6 +215,16 @@ private writable layer from the seed, synchronize changed and deleted inputs,
 and build the PR executable. Both paths use the image's ordinary smoke test.
 Seed artifacts stay on the managed builder and may be garbage-collected.
 
+An image can opt into release-time reuse with `publish-seed: true` on its
+catalog entry. The shared publisher probes the release commit's first parent
+on managed BuildKit for the selected native platform. It checks the existing
+seed compatibility inputs, then builds `ci-seeded-image` with the exact
+release revision. A missing or incompatible seed uses the ordinary publisher.
+The publish job never writes a seed. The seeded target must produce the same
+runtime image as the ordinary target, accept the release revision, and pass
+the same revision check. Custom build arguments or secrets use the ordinary
+path.
+
 For mixed catalogs, mark an image `ci-external: true` only when a separate
 job builds and exercises it. Its release inventory entry stays active.
 An image can set `ci-revision-arg` to the Docker build argument that receives

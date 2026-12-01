@@ -327,9 +327,30 @@ jobs:
         if: steps.git-auth.outputs.token != ''
         run: printf 'machine github.com\nlogin x-access-token\npassword %s\n' "${{ steps.git-auth.outputs.token }}" > /tmp/.netrc
 
+      - name: Try immutable release build seed
+        id: seeded-build
+        if: steps.buildkit.outputs.mode == 'remote' && inputs.source-sha != ''
+        uses: jr200-labs/github-action-templates/actions/publish-docker-seed@master
+        env:
+          RUNNER_ARCH: ${{ runner.arch }}
+          PUBLISH_AMD64: ${{ steps.platforms.outputs.amd64 }}
+          PUBLISH_ARM64: ${{ steps.platforms.outputs.arm64 }}
+          PUBLISH_BUILDER: ${{ steps.remote_buildkit.outputs.name }}
+          PUBLISH_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PUBLISH_SOURCE_SHA: ${{ inputs.source-sha }}
+          PUBLISH_DIRTY: ${{ steps.source-provenance.outputs.dirty }}
+          PUBLISH_IMAGE: ${{ inputs.image_name }}
+          PUBLISH_DOCKERFILE: ${{ steps.detect-dockerfile.outputs.dockerfile }}
+          PUBLISH_CONTEXT: ${{ inputs.context }}
+          PUBLISH_CONTEXTS: ${{ inputs.build-contexts }}
+          PUBLISH_BUILD_ARGS: ${{ inputs.build-args }}
+          PUBLISH_LABELS: ${{ steps.meta.outputs.json }}
+          PUBLISH_SECRETS: ${{ secrets.build_secrets }}
+          PUBLISH_TOKEN: ${{ github.token }}
+
       - name: Build and push linux/amd64 image
         id: build-amd64
-        if: steps.platforms.outputs.amd64 == 'true'
+        if: steps.platforms.outputs.amd64 == 'true' && steps.seeded-build.outputs.architecture != 'amd64'
         continue-on-error: true
         uses: docker/build-push-action@v7
         with:
@@ -359,7 +380,7 @@ jobs:
 
       - name: Build and push linux/arm64 image
         id: build-arm64
-        if: steps.platforms.outputs.arm64 == 'true'
+        if: steps.platforms.outputs.arm64 == 'true' && steps.seeded-build.outputs.architecture != 'arm64'
         continue-on-error: true
         uses: docker/build-push-action@v7
         with:
@@ -391,9 +412,9 @@ jobs:
         if: always()
         env:
           AMD64_SELECTED: ${{ steps.platforms.outputs.amd64 }}
-          AMD64_OUTCOME: ${{ steps.build-amd64.outcome }}
+          AMD64_OUTCOME: ${{ steps.seeded-build.outputs.architecture == 'amd64' && 'success' || steps.build-amd64.outcome }}
           ARM64_SELECTED: ${{ steps.platforms.outputs.arm64 }}
-          ARM64_OUTCOME: ${{ steps.build-arm64.outcome }}
+          ARM64_OUTCOME: ${{ steps.seeded-build.outputs.architecture == 'arm64' && 'success' || steps.build-arm64.outcome }}
         run: |
           set -euo pipefail
           failed=()
@@ -412,9 +433,9 @@ jobs:
         env:
           IMAGE_TAG: ${{ inputs.tag }}
           AMD64_SELECTED: ${{ steps.platforms.outputs.amd64 }}
-          AMD64_DIGEST: ${{ steps.build-amd64.outputs.digest }}
+          AMD64_DIGEST: ${{ steps.seeded-build.outputs.architecture == 'amd64' && steps.seeded-build.outputs.digest || steps.build-amd64.outputs.digest }}
           ARM64_SELECTED: ${{ steps.platforms.outputs.arm64 }}
-          ARM64_DIGEST: ${{ steps.build-arm64.outputs.digest }}
+          ARM64_DIGEST: ${{ steps.seeded-build.outputs.architecture == 'arm64' && steps.seeded-build.outputs.digest || steps.build-arm64.outputs.digest }}
         run: |
           set -euo pipefail
           sources=()
@@ -504,11 +525,11 @@ jobs:
 
       - name: Collect Docker build timing reports
         id: build-timings
-        if: ${{ !cancelled() && (steps.build-amd64.outcome == 'success' || steps.build-arm64.outcome == 'success') }}
+        if: ${{ !cancelled() && (steps.seeded-build.outputs.architecture != '' || steps.build-amd64.outcome == 'success' || steps.build-arm64.outcome == 'success') }}
         continue-on-error: true
         env:
-          AMD64_METADATA: ${{ steps.build-amd64.outputs.metadata }}
-          ARM64_METADATA: ${{ steps.build-arm64.outputs.metadata }}
+          AMD64_METADATA: ${{ steps.seeded-build.outputs.architecture == 'amd64' && steps.seeded-build.outputs.metadata || steps.build-amd64.outputs.metadata }}
+          ARM64_METADATA: ${{ steps.seeded-build.outputs.architecture == 'arm64' && steps.seeded-build.outputs.metadata || steps.build-arm64.outputs.metadata }}
         run: |
           set -euo pipefail
           reports=$(mktemp -d "$RUNNER_TEMP/docker-build-timings.XXXXXXXX")
@@ -544,4 +565,4 @@ jobs:
         with:
           name: ${{ steps.build-timings.outputs.name }}
           path: ${{ steps.build-timings.outputs.path }}
-          retention-days: 7
+          retention-days: 5

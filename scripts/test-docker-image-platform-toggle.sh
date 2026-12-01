@@ -172,7 +172,7 @@ assert_build_step() {
     local step
     step=$(yq -o=json -I=0 ".jobs.publish.steps[] | select(.id == \"$id\")" "$reusable")
     jq -e --arg platform "$platform" --arg arch "$arch" '
-      .if == ("steps.platforms.outputs." + $arch + " == '\''true'\''") and
+      .if == ("steps.platforms.outputs." + $arch + " == '\''true'\'' && steps.seeded-build.outputs.architecture != '\''" + $arch + "'\''") and
       ."continue-on-error" == true and
       .with.platforms == $platform and
       (.with.outputs | contains("push-by-digest=true")) and
