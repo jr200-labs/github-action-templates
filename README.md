@@ -352,7 +352,11 @@ app workflow.
   over-budget evidence fail the check.
 - `retain-ios-evidence` is an explicit five-day diagnostic or review upload.
   Call it only for evidence that needs to be downloaded. Supply specific file
-  paths, including any files under the hidden `.build` directory.
+  checkout-relative paths, including files under the hidden `.build` directory.
+  The action totals the files before transfer and skips the upload with a warning
+  above 10 MiB. Set the repository Actions variable `ACTIONS_EVIDENCE_MAX_MIB`
+  to a positive whole number to override the limit. The limit uses uncompressed
+  bytes and applies to each upload through this action.
 
 ### Parallel image checks on one runner
 
