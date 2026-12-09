@@ -118,6 +118,28 @@ Dockerfiles may opt in with matching `ARG` declarations and embed the values in
 their application's build metadata. Missing metadata must remain unknown.
 No new labels, credentials or publication permissions are required.
 
+## Rust CI
+
+The `rust` group generates a CI workflow with Bazel enabled by default.
+Commit a pinned `.bazelversion`, `MODULE.bazel`, `MODULE.bazel.lock`, and
+`rules_rust` targets before syncing the group. The workflow runs formatting
+and uses Bazel for builds, Clippy, and tests. The default target pattern is
+`//...`. Set a narrower list or temporarily select Cargo in
+`.github/.shared-config.yaml`:
+
+```yaml
+workflows:
+  - rust
+rust-bazel: true
+rust-bazel-targets:
+  - //:tool
+  - //:tool_test
+```
+
+Set `rust-bazel: false` to retain the Cargo build, lint, and test steps.
+Existing generated workflows continue using Cargo until synced. Configure any
+shared Bazel cache on the runners or in the repository's Bazel settings.
+
 ## Docker CI
 
 Opt into `docker-ci` for production-image validation on pull requests. Sync the
