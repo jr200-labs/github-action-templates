@@ -17,7 +17,14 @@ runs:
         if [ -f .github/images.yaml ] && yq -e '.["ci-cache"] == true' .github/images.yaml >/dev/null; then
           echo 'enabled=true' >> "$GITHUB_OUTPUT"
         fi
-        if [ -f .github/images.yaml ] && yq -e '."ci-bazel-cache" == true' .github/images.yaml >/dev/null; then
+        if [ -f .github/images.yaml ] && { \
+          yq -e '."ci-bazel-cache" == true' .github/images.yaml >/dev/null || { \
+            ! yq -e 'has("ci-bazel-cache")' .github/images.yaml >/dev/null && \
+            yq -e '.workflows[] | select(. == "rust-release-image")' .github/.shared-config.yaml >/dev/null 2>&1 &&
+            yq -r '.images[] | select(."ci-external" != true) | .dockerfile // "Dockerfile"' .github/images.yaml |
+              xargs -r -d '\n' grep -lE '^ARG GAT_BAZEL_DISK_CACHE[[:blank:]]*$' -- | grep -q .
+          }
+        }; then
           if [ -r /etc/bazel-cache/remote.bazelrc ] && [ -r /etc/bazel-cache/ca.crt ]; then
             echo 'bazel=remote' >> "$GITHUB_OUTPUT"
           else

@@ -138,7 +138,9 @@ rust-bazel-targets:
 
 Set `rust-bazel: false` to retain the Cargo build, lint, and test steps.
 Existing generated workflows continue using Cargo until synced. Configure any
-shared Bazel cache on the runners or in the repository's Bazel settings.
+shared remote Bazel cache on the runners or in the repository's Bazel settings.
+The shared Rust workflow restores Bazel downloads and build outputs by default
+and saves them from the default branch.
 
 ## Rust release images
 
@@ -202,10 +204,43 @@ For other Bazel images, omit `ci-bazel-clippy`. Keep image-level
 image, declare the same arguments in the stage that runs the helper for the
 PR source. Publication runs the release build without the CI test arguments.
 
+### Test an image with executables from the workspace build
+
+Use a Bazel test suite to select the ordinary tests for all packages in a
+workspace. For checks that need the runtime image, put the fixture setup and
+test command in a Dockerfile stage based on that image.
+
+```yaml
+images:
+  - dockerfile: Dockerfile
+    ci-bazel-test-targets: ["//:workspace_tests"]
+    ci-bazel-clippy: true
+    ci-bazel-artifacts: true
+    ci-build-target: ci-runtime-tests
+```
+
+Declare `ARG GAT_BAZEL_CI_ARTIFACTS` in the Bazel builder and include
+`.bazel-ci-artifacts` in its sources. This manifest uses the same format as
+`.bazel-release`. List executable targets or filegroups containing test
+executables. A filegroup lets Bazel compile a test executable without running
+it in the builder. The helper builds the extra targets in the same invocation
+as the workspace and exports their executables under `/out/ci/` for an
+output directory of `/out`.
+
+Copy release binaries into the production stage and copy or mount the test
+executables only in the CI stage. The CI stage should inherit the production
+image so it exercises the packaged runtime. For immutable seeds, also select
+a `ci-seeded-smoke-target` that runs the same checks with artifacts from the
+seeded builder. Declare the same CI arguments in that builder. The release
+workflow leaves the CI arguments unset.
+
 ### Reuse Bazel outputs between image checks
 
-Set `ci-bazel-cache: true` at the top level of `.github/images.yaml`. In
-the Dockerfile's Bazel build stage, replace the build command with:
+Caching is enabled by default for the `rust-release-image` group when a
+checked Dockerfile declares `ARG GAT_BAZEL_DISK_CACHE`. Set
+`ci-bazel-cache: false` in `.github/images.yaml` to disable it. Other Bazel
+images can enable it with `ci-bazel-cache: true`. In the Dockerfile's Bazel
+build stage, use:
 
 ```dockerfile
 ARG GAT_BAZEL_DISK_CACHE
