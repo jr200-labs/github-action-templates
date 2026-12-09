@@ -202,6 +202,34 @@ For other Bazel images, omit `ci-bazel-clippy`. Keep image-level
 image, declare the same arguments in the stage that runs the helper for the
 PR source. Publication runs the release build without the CI test arguments.
 
+### Reuse Bazel outputs between image checks
+
+Set `ci-bazel-cache: true` at the top level of `.github/images.yaml`. In
+the Dockerfile's Bazel build stage, replace the build command with:
+
+```dockerfile
+ARG GAT_BAZEL_DISK_CACHE
+RUN --mount=type=cache,id=gat-bazel-disk-v1,target=/var/cache/gat-bazel \
+    --mount=type=secret,id=gat_bazel_cache_rc \
+    --mount=type=secret,id=gat_bazel_cache_ca,target=/etc/bazel-cache/ca.crt \
+    bash .shared/build-bazel-release.sh /out
+```
+
+For a runner with `/etc/bazel-cache/remote.bazelrc` and `ca.crt`, GAT
+passes that Bazel configuration and its CA into the image build. The
+builder must be able to reach the configured cache. Use a read-only
+configuration on runners that build pull requests. Cache writers can
+populate the same cache from trusted builds with the same Bazel and
+toolchain settings.
+
+For a per-job builder without the runner configuration, GAT loads Bazel's
+disk cache from GitHub Actions before the build and saves it after a successful
+default-branch run. Pull requests restore the cache. The cache key follows
+dependency and toolchain inputs, so app-only edits can use the same archive.
+Only cache outputs whose contents can be read by the repository's pull-request
+jobs. Check Bazel's process summary for cache hits after changing an app source
+file. The cache mount and the remote configuration stay in the builder stage.
+
 For images that already implement the immutable seed stages, set
 `ci-seed-preset: rust-bazel` on the image entry. GAT checks the standard Bazel
 and Cargo dependency inputs, the release manifest, and both synced helpers

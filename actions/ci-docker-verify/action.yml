@@ -17,15 +17,22 @@ runs:
         if [ -f .github/images.yaml ] && yq -e '.["ci-cache"] == true' .github/images.yaml >/dev/null; then
           echo 'enabled=true' >> "$GITHUB_OUTPUT"
         fi
+        if [ -f .github/images.yaml ] && yq -e '."ci-bazel-cache" == true' .github/images.yaml >/dev/null; then
+          if [ -r /etc/bazel-cache/remote.bazelrc ] && [ -r /etc/bazel-cache/ca.crt ]; then
+            echo 'bazel=remote' >> "$GITHUB_OUTPUT"
+          else
+            echo 'bazel=disk' >> "$GITHUB_OUTPUT"
+          fi
+        fi
 
     - name: Set up Buildx
-      if: ${{ inputs.prepare-base-seed != 'true' && steps.image-cache.outputs.enabled == 'true' && !inputs.managed-builder }}
+      if: ${{ inputs.prepare-base-seed != 'true' && (steps.image-cache.outputs.enabled == 'true' || steps.image-cache.outputs.bazel == 'disk') && !inputs.managed-builder }}
       id: buildx
       uses: docker/setup-buildx-action@v4
       continue-on-error: true
 
     - name: Restore image layers
-      if: steps.buildx.outcome == 'success'
+      if: steps.image-cache.outputs.enabled == 'true' && steps.buildx.outcome == 'success'
       id: restore
       uses: actions/cache/restore@v6
       continue-on-error: true
@@ -37,7 +44,7 @@ runs:
     # Cache versions are path-sensitive. Keep the restore and save paths
     # identical, then make the restored archive available to BuildKit.
     - name: Stage restored image layers
-      if: steps.buildx.outcome == 'success'
+      if: steps.image-cache.outputs.enabled == 'true' && steps.buildx.outcome == 'success'
       shell: bash
       run: |
         cache="$RUNNER_TEMP/gat-image-cache"
@@ -45,21 +52,65 @@ runs:
           mv "$cache/export" "$cache/import"
         fi
 
+    - name: Restore Bazel disk cache
+      if: steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success'
+      id: bazel-cache
+      uses: actions/cache/restore@v6
+      continue-on-error: true
+      with:
+        path: ${{ runner.temp }}/gat-bazel-cache
+        key: >-
+          gat-bazel-disk-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Dockerfile*',
+          '.bazelversion', '.bazelrc', 'MODULE.bazel', 'MODULE.bazel.lock', '**/BUILD', '**/BUILD.bazel',
+          '**/*.bzl', '**/Cargo.toml', '**/Cargo.lock', '**/rust-toolchain*') }}
+        restore-keys: gat-bazel-disk-v1-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Load restored Bazel outputs into BuildKit
+      if: steps.bazel-cache.outputs.cache-matched-key != ''
+      shell: bash
+      env:
+        BUILDER: ${{ steps.buildx.outputs.name }}
+      continue-on-error: true
+      run: bash "$GITHUB_ACTION_PATH/bazel-cache.sh" restore "$RUNNER_TEMP/gat-bazel-cache"
+
     - name: Build and smoke-test production images
       env:
+        GAT_BAZEL_DISK_CACHE: ${{ steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success' }}
+        GAT_BAZEL_REMOTE_CACHE: ${{ steps.image-cache.outputs.bazel == 'remote' }}
         GAT_DOCKER_SEED_MODE: ${{ inputs.prepare-base-seed == 'true' && 'write' || 'read' }}
         GAT_DOCKER_SEED_REVISION: ${{ inputs.prepare-base-seed == 'true' && github.sha || github.event.pull_request.base.sha }}
         GAT_DOCKER_SEED_BUILDER: ${{ inputs.managed-builder }}
         GAT_DOCKER_BUILDER: ${{ inputs.managed-builder || steps.buildx.outcome == 'success' && steps.buildx.outputs.name || '' }}
         GAT_DOCKER_CACHE_DIR: ${{ runner.temp }}/gat-image-cache
-        GAT_DOCKER_CACHE_EXPORT: ${{ steps.buildx.outcome == 'success' && github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && steps.restore.outputs.cache-hit != 'true' }}
+        GAT_DOCKER_CACHE_EXPORT: ${{ steps.image-cache.outputs.enabled == 'true' && steps.buildx.outcome == 'success' && github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && steps.restore.outputs.cache-hit != 'true' }}
       shell: bash
       run: python3 .shared/check-docker-images.py
 
     - name: Save image layers
-      if: steps.buildx.outcome == 'success' && github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && steps.restore.outputs.cache-hit != 'true'
+      if: steps.image-cache.outputs.enabled == 'true' && steps.buildx.outcome == 'success' && github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       continue-on-error: true
       with:
         path: ${{ runner.temp }}/gat-image-cache/export
         key: gat-docker-ci-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}
+
+    - name: Export Bazel outputs from BuildKit
+      if: >-
+        steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success' &&
+        (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+        github.ref_name == github.event.repository.default_branch && steps.bazel-cache.outputs.cache-hit != 'true' &&
+        steps.bazel-cache.outputs.cache-primary-key != ''
+      id: bazel-export
+      shell: bash
+      env:
+        BUILDER: ${{ steps.buildx.outputs.name }}
+      continue-on-error: true
+      run: bash "$GITHUB_ACTION_PATH/bazel-cache.sh" save "$RUNNER_TEMP/gat-bazel-cache"
+
+    - name: Save Bazel disk cache
+      if: steps.bazel-export.outcome == 'success'
+      uses: actions/cache/save@v6
+      continue-on-error: true
+      with:
+        path: ${{ runner.temp }}/gat-bazel-cache
+        key: ${{ steps.bazel-cache.outputs.cache-primary-key }}

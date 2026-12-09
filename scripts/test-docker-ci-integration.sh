@@ -94,3 +94,25 @@ YAML
   fi
   grep -q 'CalledProcessError' failed-smoke.log
 )
+
+# Exercise the cache transfer with two fresh builders and a changed source file.
+(
+  cd "$fixture"
+  transfer="$root/actions/ci-docker-verify/bazel-cache.sh"
+  mkdir -p cache-input
+  printf 'compiled dependencies\n' > cache-input/dependency
+  BUILDER="${builders[0]}" bash "$transfer" restore "$fixture/cache-input"
+  BUILDER="${builders[0]}" bash "$transfer" save "$fixture/cache-output"
+  cmp cache-input/dependency cache-output/dependency
+
+  BUILDER="${builders[1]}" bash "$transfer" restore "$fixture/cache-output"
+  printf 'changed application\n' > marker
+  docker buildx build --builder "${builders[1]}" --output type=cacheonly \
+    --file - . <<'DOCKER'
+FROM busybox:1.37
+COPY marker /marker
+RUN --mount=type=cache,id=gat-bazel-disk-v1,target=/var/cache/gat-bazel \
+    grep -qx 'compiled dependencies' /var/cache/gat-bazel/dependency \
+    && grep -qx 'changed application' /marker
+DOCKER
+)
