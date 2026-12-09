@@ -33,12 +33,22 @@ while IFS= read -r remote_ref; do
   git checkout -B "$branch" "$remote_ref"
   if git rebase -X theirs "$base_sha"; then
     if [[ "${RENOVATE_REPAIR_LOCKFILES:-false}" == true ]] && git cat-file -e "${base_sha}:pnpm-lock.yaml" 2>/dev/null; then
-      git checkout "$base_sha" -- pnpm-lock.yaml
-      git add pnpm-lock.yaml
-      git commit --amend --no-edit
+      git restore --source="$base_sha" --staged --worktree -- pnpm-lock.yaml
+      if ! git diff --cached --quiet; then
+        if git diff --cached --quiet HEAD^ --; then
+          # Restoring the lockfile removed the last commit's entire change.
+          git reset --soft HEAD^
+        else
+          git commit --amend --no-edit
+        fi
+      fi
     fi
-    git push --force-with-lease origin "HEAD:${branch}"
-    rebased=$((rebased + 1))
+    if git diff --quiet "$base_sha" HEAD --; then
+      echo "repair-renovate-rebase: ${branch} has no changes left to push" >&2
+    else
+      git push --force-with-lease origin "HEAD:${branch}"
+      rebased=$((rebased + 1))
+    fi
   else
     git rebase --abort || true
     echo "repair-renovate-rebase: ${branch} could not be rebased" >&2
