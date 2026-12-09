@@ -170,6 +170,38 @@ Docker build supplies `SOURCE_REVISION`, the helper forwards it as a Bazel
 define. The repository owns the target that consumes it and any revision
 smoke check.
 
+### Build and test once in Docker CI
+
+To run Bazel tests in the same build that supplies the production binary, declare
+these arguments in the Dockerfile stage that invokes the shared build helper:
+
+```dockerfile
+ARG GAT_BAZEL_TEST_TARGETS
+ARG GAT_BAZEL_CLIPPY
+RUN bash .shared/build-bazel-release.sh /out
+```
+
+Add the test patterns to the corresponding entry in `.github/images.yaml`:
+
+```yaml
+images:
+  - dockerfile: Dockerfile
+    ci-bazel-test-targets: ["//:service_test"]
+    ci-bazel-clippy: true
+```
+
+Docker CI runs a single optimized Bazel invocation for the release and test
+targets and copies the resulting executable into the runtime image. The
+patterns must select tests. Enable `ci-bazel-clippy` for a Rust image that
+also owns Clippy. When that image is configured in a repo using the `rust`
+group, syncing keeps formatting in Rust CI and enables Docker CI on default
+branch pushes as well as pull requests. Include all required Rust test targets
+in the image's list and remove Docker CI path exclusions so every PR is tested.
+For other Bazel images, omit `ci-bazel-clippy`. Keep image-level
+`smoke-test` configured for checks that need the packaged image. For a seeded
+image, declare the same arguments in the stage that runs the helper for the
+PR source. Publication runs the release build without the CI test arguments.
+
 For images that already implement the immutable seed stages, set
 `ci-seed-preset: rust-bazel` on the image entry. GAT checks the standard Bazel
 and Cargo dependency inputs, the release manifest, and both synced helpers
