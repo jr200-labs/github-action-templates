@@ -14,6 +14,27 @@ import uuid
 from gat_seed import bake_target, build_with_seed, probe_seed, seed_inputs_match
 
 
+RUST_BAZEL_SEED_INPUTS = (
+    '.bazel-checksums',
+    '.bazel-release',
+    '.bazelignore',
+    '.bazelrc',
+    '.bazelversion',
+    'MODULE.bazel',
+    'MODULE.bazel.lock',
+    ':(glob)**/BUILD',
+    ':(glob)**/BUILD.bazel',
+    ':(glob)**/*.bzl',
+    ':(glob)**/Cargo.toml',
+    'Cargo.lock',
+    'rust-toolchain',
+    'rust-toolchain.toml',
+    '.cargo',
+    '.shared/install-ci-bazel.sh',
+    '.shared/build-bazel-release.sh',
+)
+
+
 def read_catalog():
     catalog = Path('.github/images.yaml')
     if catalog.exists():
@@ -31,6 +52,7 @@ def image_plan(data=None):
     entries = data['images']
     if not isinstance(entries, list) or not entries:
         raise ValueError('images must be a nonempty list')
+    plan = []
     for entry in entries:
         if not isinstance(entry, dict):
             raise ValueError('each image must be an object')
@@ -45,6 +67,11 @@ def image_plan(data=None):
             inputs = entry['ci-seed-inputs']
             if not isinstance(inputs, list) or not inputs or not all(isinstance(item, str) and item for item in inputs):
                 raise ValueError('ci-seed-inputs must be a nonempty list of compatibility paths')
+        if 'ci-seed-preset' in entry:
+            if entry['ci-seed-preset'] != 'rust-bazel':
+                raise ValueError('ci-seed-preset must be rust-bazel')
+            inputs = (*RUST_BAZEL_SEED_INPUTS, *entry.get('ci-seed-inputs', []))
+            entry = {**entry, 'ci-seed-inputs': list(dict.fromkeys(inputs))}
         if not isinstance(entry.get('ci-external', False), bool):
             raise ValueError('ci-external must be a boolean')
         if entry.get('ci-external') and 'ci-seed-inputs' in entry:
@@ -66,7 +93,8 @@ def image_plan(data=None):
                 raise ValueError('ci-seeded-smoke-target must name a Dockerfile stage')
             if not smoke or 'ci-seed-inputs' not in entry:
                 raise ValueError('builder smoke requires ci-seed-inputs and a fallback smoke-test')
-    return entries, parallelism
+        plan.append(entry)
+    return plan, parallelism
 
 
 def build_command(entry, tag, index):

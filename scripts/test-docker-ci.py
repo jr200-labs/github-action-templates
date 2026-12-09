@@ -1,7 +1,9 @@
 """Exercise the distributed verifier through real sync and fake Docker."""
+import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import subprocess
 import tempfile
 import unittest
@@ -54,6 +56,74 @@ if sys.argv[1] == 'build' and os.environ.get('FAIL_BUILD'):
                                  ('.shared/check-docker-images.py', 'consumers/files/.shared/check-docker-images.py')]:
             self.assertEqual((self.root / relative).read_bytes(), (ROOT / source).read_bytes())
         self.assertFalse(list((self.root / '.github/workflows').glob('bespoke*')))
+
+    def test_rust_release_group_installs_helpers_and_exports_declared_binaries(self):
+        (self.root / '.github/.shared-config.yaml').write_text(
+            'ref: fixture\nworkflows: [docker-ci, rust-release-image]\n')
+        self.sync()
+        self.sync('--check')
+        for name in ['install-ci-bazel.sh', 'build-bazel-release.sh']:
+            relative = Path('.shared') / name
+            self.assertEqual((self.root / relative).read_bytes(),
+                             (ROOT / 'consumers/files' / relative).read_bytes())
+
+        bazel = self.bin / 'bazel'
+        bazel.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > bazel-args\n')
+        bazel.chmod(0o755)
+        manifest = self.root / '.bazel-release'
+        manifest.write_text('# Executable artifacts\n//:app app service\n//tools:probe tools/probe probe')
+        command = ['bash', '.shared/build-bazel-release.sh', 'out']
+        env = dict(self.env, SOURCE_REVISION='fixture-sha')
+        (self.root / 'bazel-bin/tools').mkdir(parents=True)
+        for binary in ['app', 'tools/probe']:
+            path = self.root / 'bazel-bin' / binary
+            path.write_text(binary)
+            path.chmod(0o755)
+        result = subprocess.run(command, cwd=self.root, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / 'bazel-args').read_text().splitlines(), [
+            '--batch', 'build', '--compilation_mode=opt', '--lockfile_mode=error',
+            '--define=SOURCE_REVISION=fixture-sha', '//:app', '//tools:probe',
+        ])
+        self.assertEqual((self.root / 'out/service').read_text(), 'app')
+        self.assertEqual((self.root / 'out/probe').read_text(), 'tools/probe')
+        self.assertEqual((self.root / 'out/probe').stat().st_mode & 0o777, 0o755)
+
+        for line, message in [
+            ('//tools:probe ../probe service', 'Invalid release artifact declaration'),
+            ('//tools:probe tools/probe service', 'Duplicate release output name'),
+            ('//tools:probe tools/missing probe', 'Bazel did not produce the expected executable'),
+        ]:
+            with self.subTest(line=line):
+                manifest.write_text(f'//:app app service\n{line}\n')
+                result = subprocess.run([*command[:-1], 'invalid-export'], cwd=self.root,
+                                        env=env, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
+                self.assertFalse((self.root / 'invalid-export').exists())
+
+    def test_rust_release_installer_verifies_the_pinned_checksum(self):
+        architecture = {'x86_64': 'x86_64', 'aarch64': 'arm64'}.get(platform.machine())
+        if architecture is None:
+            self.skipTest('installer supports Linux on amd64 and arm64')
+        source = ROOT / 'consumers/files/.shared/install-ci-bazel.sh'
+        asset = 'bazel-9.3.3-linux-' + architecture
+        payload = b'#!/bin/sh\n'
+        (self.root / '.bazelversion').write_text('9.3.3\n')
+        (self.root / 'payload').write_bytes(payload)
+        curl = self.bin / 'curl'
+        curl.write_text('#!/bin/sh\ncp payload "$5"\n')
+        curl.chmod(0o755)
+        checksums = self.root / '.bazel-checksums'
+        command = ['bash', str(source), 'installed-bazel']
+        checksums.write_text(f'{"0" * 64}  {asset}\n')
+        rejected = subprocess.run(command, cwd=self.root, env=self.env, capture_output=True)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertFalse((self.root / 'installed-bazel').exists())
+        checksums.write_text(f'{hashlib.sha256(payload).hexdigest()}  {asset}\n')
+        installed = subprocess.run(command, cwd=self.root, env=self.env, capture_output=True)
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        self.assertEqual((self.root / 'installed-bazel').read_bytes(), payload)
 
     def test_default_build_and_cleanup_without_publication(self):
         (self.root / 'Dockerfile').touch()
@@ -208,8 +278,9 @@ sys.exit(23 if name == 'first' else 0)
         self.assertIn('--cache-from', self.calls()[0])
         self.assertNotIn('--cache-to', self.calls()[0])
 
-    def seed_fixture(self, **entry):
-        self.catalog([{'ci-seed-inputs': ['Cargo.lock'], 'smoke-test': ['/bin/true'], **entry}])
+    def seed_fixture(self, *, explicit_inputs=True, **entry):
+        seed = {'ci-seed-inputs': ['Cargo.lock']} if explicit_inputs else {}
+        self.catalog([{**seed, 'smoke-test': ['/bin/true'], **entry}])
         (self.root / 'Dockerfile').touch()
         (self.root / 'Cargo.lock').touch()
         subprocess.run(['git', 'add', '.'], cwd=self.root, check=True)
@@ -246,6 +317,24 @@ if sys.argv[1:3] == ['buildx', 'bake']:
         self.assertNotIn('secret', hit['seed'])
         self.assertEqual(hit['image']['contexts']['gat-seed'], 'target:seed')
         self.assertEqual(hit['image']['target'], 'ci-seeded-image')
+
+    def test_rust_bazel_seed_preset_detects_release_manifest_drift(self):
+        manifest = self.root / '.bazel-release'
+        manifest.write_text('//:app app service\n')
+        self.seed_fixture(explicit_inputs=False, **{'ci-seed-preset': 'rust-bazel'})
+        self.env['GAT_DOCKER_SEED_MODE'] = 'read'
+        result = self.run_verifier()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Building from immutable base seed', result.stdout)
+
+        manifest.write_text('//:app app renamed\n')
+        subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                        '-c', 'core.hooksPath=/dev/null', 'commit', '-qam', 'change manifest'],
+                       cwd=self.root, check=True)
+        result = self.run_verifier()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Base seed unavailable or incompatible', result.stdout)
+        self.assertEqual(self.calls()[-2][:3], ['buildx', 'build', '--builder'])
 
     def test_builder_smoke_checks_the_seeded_image_without_export(self):
         self.seed_fixture()

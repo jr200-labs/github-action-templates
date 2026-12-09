@@ -68,6 +68,7 @@ Current groups:
 | `npm-package` | publish-npm-package | repo publishes a Node package to npmjs.com on release (needs `secrets.NPMJS_API_TOKEN`) |
 | `go` | ci-go | repo has `go.mod` |
 | `rust` | ci-rust | repo has `Cargo.toml`; format, lint, test and build |
+| `rust-release-image` | shared Bazel installer and release build helper | repo builds a Linux Rust image. See [Rust release images](README.md#rust-release-images) |
 | `swift-package` | ci-swift-package | repo has `Package.swift`; retains provisioned verification helpers |
 | `ios-app` | ci-ios-app | XcodeGen iOS app using the provisioned runner verifier |
 | `swift` | ci-swift | repo is a native Swift/Xcode app, including macOS app development |

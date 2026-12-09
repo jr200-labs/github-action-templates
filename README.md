@@ -140,6 +140,42 @@ Set `rust-bazel: false` to retain the Cargo build, lint, and test steps.
 Existing generated workflows continue using Cargo until synced. Configure any
 shared Bazel cache on the runners or in the repository's Bazel settings.
 
+## Rust release images
+
+Add `rust-release-image` to the repository's `.github/.shared-config.yaml` and
+run `./scripts/sync-shared` with a released GAT ref. The group installs
+`.shared/install-ci-bazel.sh` and `.shared/build-bazel-release.sh`. The existing
+`docker` and `docker-ci` groups handle publication and PR checks.
+
+Keep `.bazelversion` and `.bazel-checksums` beside the Bazel workspace files.
+The installer verifies the selected Linux amd64 or arm64 download against
+its pinned SHA-256. Include both synced scripts and the pins in the Docker
+build context, and install Bazel from the workspace root with
+`bash .shared/install-ci-bazel.sh /usr/local/bin/bazel`.
+
+Declare the executables in `.bazel-release`, one Bazel label, path relative to
+`bazel-bin`, and exported filename per line.
+
+```text
+//:service service service
+//tools:probe tools/probe probe
+```
+
+Run `bash .shared/build-bazel-release.sh /out` from the workspace root. It
+builds all declared targets in one optimized invocation with strict lockfile
+handling and exports the executable files to the new output directory.
+For a seeded build, use a fresh output directory such as `/seeded-out` so
+the final image cannot inherit exports from the base revision. If the
+Docker build supplies `SOURCE_REVISION`, the helper forwards it as a Bazel
+define. The repository owns the target that consumes it and any revision
+smoke check.
+
+For images that already implement the immutable seed stages, set
+`ci-seed-preset: rust-bazel` on the image entry. GAT checks the standard Bazel
+and Cargo dependency inputs, the release manifest, and both synced helpers
+before reusing the seed in PR checks or publication. Use `ci-seed-inputs` for
+additional repository-specific inputs such as a native dependency patch.
+
 ## Docker CI
 
 Opt into `docker-ci` for production-image validation on pull requests. Sync the
