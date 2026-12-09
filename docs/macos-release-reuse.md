@@ -20,6 +20,11 @@ budgets are unchanged. Verification inputs come from the argv in
 from `.github/macos-package-inputs.json`. Packaging checks the same source/run
 receipt and build inputs without repeating verification.
 
+Verification input declarations accept an argument array with a 60-second
+timeout. A command that prepares a tool before reporting the inputs can use
+`{"argv": ["python3", "scripts/verification-inputs.py"], "timeout-seconds": 480}`.
+The maximum is 600 seconds. The packaging input probe keeps its 60-second limit.
+
 After successful full verification and packaging, the provider retains the
 archive, checksum and `candidate.json` as an immutable workflow artifact for five
 days. Its name includes the complete Git tree, run and attempt. The receipt binds

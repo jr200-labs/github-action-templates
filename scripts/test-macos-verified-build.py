@@ -43,8 +43,8 @@ class VerifiedBuildTest(unittest.TestCase):
     def test_input_changes_and_dirty_sources_change_verification_identity(self):
         self.assertEqual(reuse.identity(self.config, 'v1.2.3', self.env), self.key)
         original = reuse.command
-        def changed(command):
-            return '{"compiler":"fixture-v2"}' if command[0] == sys.executable else original(command)
+        def changed(command, **kwargs):
+            return '{"compiler":"fixture-v2"}' if command[0] == sys.executable else original(command, **kwargs)
         with patch.object(reuse, 'command', side_effect=changed):
             self.assertNotEqual(reuse.identity(self.config, 'v1.2.3', self.env), self.key)
         Path('source').write_text('edited')
@@ -56,6 +56,22 @@ class VerifiedBuildTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'exact release tag'):
             reuse.identity(self.config, 'v1.2.3', self.env)
 
+
+    def test_verification_input_declaration_can_bound_cold_preparation(self):
+        declaration = Path('.github/macos-verification-inputs.json')
+        argv = json.loads(declaration.read_text())
+        declaration.write_text(json.dumps({'argv': argv, 'timeout-seconds': 480}))
+        subprocess.run(['git', 'add', str(declaration)], check=True)
+        subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                        'commit', '-qm', 'test: declare preparation timeout'], check=True)
+        with patch.object(reuse, 'command', wraps=reuse.command) as command:
+            reuse.identity(self.config, '', self.env)
+            command.assert_any_call(argv, timeout=480)
+        for timeout in (0, True, 601, '480'):
+            with self.subTest(timeout=timeout):
+                declaration.write_text(json.dumps({'argv': argv, 'timeout-seconds': timeout}))
+                with self.assertRaisesRegex(ValueError, 'timeout'):
+                    reuse.identity(self.config, '', self.env)
 
     def test_stage_receipt_binds_source_inputs_run_and_execution_budget(self):
         env = dict(self.env, GITHUB_RUN_ID='123', REUSE_SPENT='45')

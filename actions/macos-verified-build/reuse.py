@@ -17,8 +17,8 @@ def digest(path):
         return result.hexdigest()
 
 
-def command(argv):
-    return subprocess.check_output(argv, text=True, timeout=60).strip()
+def command(argv, *, timeout=60):
+    return subprocess.check_output(argv, text=True, timeout=timeout).strip()
 
 
 def identity(config, tag, environment):
@@ -32,8 +32,18 @@ def identity(config, tag, environment):
     if declaration.is_symlink() or declaration.exists() and declaration.stat().st_size > 65536:
         raise ValueError('Invalid verification input declaration')
     inputs = json.loads(declaration.read_text()) if declaration.exists() else None
-    if inputs is not None and (not isinstance(inputs, list) or not inputs or any(not isinstance(arg, str) or not arg or '\0' in arg for arg in inputs)):
-        raise ValueError('Verification inputs must be an argv array')
+    argv = inputs
+    timeout = 60
+    if isinstance(inputs, dict):
+        if set(inputs) != {'argv', 'timeout-seconds'}:
+            raise ValueError('Verification inputs object requires argv and timeout-seconds')
+        argv = inputs['argv']
+        timeout = inputs['timeout-seconds']
+        if type(timeout) is not int or not 1 <= timeout <= 600:
+            raise ValueError('Verification input timeout must be an integer from 1 to 600 seconds')
+    if inputs is not None and (not isinstance(argv, list) or not argv or
+                               any(not isinstance(arg, str) or not arg or '\0' in arg for arg in argv)):
+        raise ValueError('Verification inputs must declare an argv array')
     source = command(['git', 'rev-parse', 'HEAD'])
     if tag and source != command(['git', 'rev-parse', f'refs/tags/{tag}^{{commit}}']):
         raise ValueError('Checkout must match the exact release tag')
@@ -41,7 +51,7 @@ def identity(config, tag, environment):
         raise ValueError('Release reuse requires a clean source tree')
     # The repository declares actual runtime, compiler, SDK, simulator and signing
     # inputs; locked dependencies and the generator itself are bound by source.
-    declared = json.loads(command(inputs)) if inputs is not None else {"declared": False}
+    declared = json.loads(command(argv, timeout=timeout)) if inputs is not None else {"declared": False}
     if not isinstance(declared, dict) or not declared:
         raise ValueError('Verification input command must return a nonempty JSON object')
     if command(['git', 'status', '--porcelain', '--untracked-files=normal']):
