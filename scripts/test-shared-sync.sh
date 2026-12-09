@@ -374,3 +374,35 @@ YAML
     grep -qx "packages:" pnpm-workspace.yaml
     grep -qx "minimumReleaseAge: 0" pnpm-workspace.yaml
 )
+
+rust_repo="$TMPDIR/rust-consumer"
+mkdir -p "$rust_repo/.github" "$rust_repo/scripts"
+cp "$ROOT/consumers/scripts/sync-shared" "$rust_repo/scripts/sync-shared"
+cat > "$rust_repo/.github/.shared-config.yaml" <<'YAML'
+ref: shared-v0.1.0
+workflows:
+  - rust
+YAML
+(
+    cd "$rust_repo"
+    export GITHUB_REPOSITORY=example/rust-consumer
+    export STRICT=1 SYNC_BASE_URL="file://$ROOT/consumers"
+    git init -q
+    ./scripts/sync-shared
+    caller=.github/workflows/ci-rust.yaml
+    yq -e '.jobs.ci.with.bazel == true' "$caller" >/dev/null
+    ./scripts/sync-shared --check
+
+    yq -i '.["rust-bazel"] = false | .["rust-bazel-targets"] = ["//:tool", "//:tool_test"]' .github/.shared-config.yaml
+    ./scripts/sync-shared
+    yq -e '.jobs.ci.with.bazel == false' "$caller" >/dev/null
+    test "$(yq -r '.jobs.ci.with.["bazel-targets"]' "$caller")" = '["//:tool","//:tool_test"]'
+    ./scripts/sync-shared --check
+
+    yq -i '.["rust-bazel-targets"] = ["--remote_cache="]' .github/.shared-config.yaml
+    if ./scripts/sync-shared --check >rust-drift.log 2>&1; then
+        echo "expected sync to reject a flag in the Rust target list" >&2
+        exit 1
+    fi
+    grep -Fq 'rust-bazel-targets must be' rust-drift.log
+)
