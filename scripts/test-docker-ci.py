@@ -54,10 +54,14 @@ if sys.argv[1] == 'build' and os.environ.get('FAIL_BUILD'):
         (self.root / '.github/.shared-config.yaml').write_text(
             'ref: fixture\nworkflows: [rust, docker-ci, rust-release-image]\n'
         )
-        (self.root / 'Dockerfile').write_text('ARG GAT_BAZEL_TEST_TARGETS\nARG GAT_BAZEL_CLIPPY\n')
+        (self.root / 'Dockerfile').write_text(
+            'ARG GAT_BAZEL_TEST_TARGETS\nARG GAT_BAZEL_CLIPPY\nARG GAT_BAZEL_CI_ARTIFACTS\n'
+        )
         self.catalog([{
             'ci-bazel-test-targets': ['//:service_test', '//lib:all'],
             'ci-bazel-clippy': True,
+            'ci-bazel-artifacts': True,
+            'ci-build-target': 'ci-runtime-tests',
         }])
         self.sync()
         self.sync('--check')
@@ -69,10 +73,13 @@ if sys.argv[1] == 'build' and os.environ.get('FAIL_BUILD'):
         self.assertEqual(build[0], 'build')
         self.assertIn('GAT_BAZEL_TEST_TARGETS=//:service_test //lib:all', build)
         self.assertIn('GAT_BAZEL_CLIPPY=1', build)
+        self.assertIn('GAT_BAZEL_CI_ARTIFACTS=1', build)
+        self.assertEqual(build[build.index('--target') + 1], 'ci-runtime-tests')
         self.assertEqual(cleanup[:2], ['image', 'rm'])
 
     def test_bazel_build_helper_tests_and_exports_in_one_invocation(self):
         (self.root / '.bazel-release').write_text('//:service service service\n')
+        (self.root / '.bazel-ci-artifacts').write_text('//:runtime_suite runtime_test runtime-test\n')
         tool = self.bin / 'bazel'
         tool.write_text(
             '#!/bin/bash\n'
@@ -80,22 +87,26 @@ if sys.argv[1] == 'build' and os.environ.get('FAIL_BUILD'):
             'if [[ "${FAIL_TEST:-}" ]]; then exit 3; fi\n'
             'mkdir -p bazel-bin\n'
             'printf "optimized binary" > bazel-bin/service\n'
-            'chmod +x bazel-bin/service\n'
+            'cp bazel-bin/service bazel-bin/runtime_test\n'
+            'chmod +x bazel-bin/{service,runtime_test}\n'
         )
         tool.chmod(0o755)
         helper = ROOT / 'consumers/files/.shared/build-bazel-release.sh'
         command = ['bash', str(helper)]
         env = dict(self.env, GAT_BAZEL_TEST_TARGETS='//:service_test', GAT_BAZEL_CLIPPY='1',
-                   GAT_BAZEL_DISK_CACHE='/var/cache/gat-bazel')
+                   GAT_BAZEL_DISK_CACHE='/var/cache/gat-bazel', GAT_BAZEL_CI_ARTIFACTS='1')
         subprocess.run([*command, 'out'], cwd=self.root, env=env, check=True)
         self.assertEqual(self.log.read_text().splitlines(), [
             '--batch', 'test', '--compilation_mode=opt', '--lockfile_mode=error',
             '--disk_cache=/var/cache/gat-bazel',
             '--aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect',
             '--output_groups=+clippy_checks', '--@rules_rust//rust/settings:clippy_flag=-Dwarnings',
-            '--nobuild_tests_only', '--test_output=errors', '--', '//:service', '//:service_test',
+            '--nobuild_tests_only', '--test_output=errors', '--', '//:service', '//:runtime_suite', '//:service_test',
         ])
         self.assertEqual((self.root / 'out/service').read_text(), 'optimized binary')
+        self.assertTrue((self.root / 'out/ci/runtime-test').is_file())
+        subprocess.run([*command, 'release'], cwd=self.root, env=self.env, check=True)
+        self.assertFalse((self.root / 'release/ci').exists())
         failed = subprocess.run([*command, 'failed'], cwd=self.root, env=dict(env, FAIL_TEST='1'))
         self.assertEqual(failed.returncode, 3)
         self.assertFalse((self.root / 'failed').exists())
