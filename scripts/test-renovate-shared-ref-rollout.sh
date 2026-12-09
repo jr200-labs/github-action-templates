@@ -49,6 +49,60 @@ if ! grep -q 'repair-renovate-pnpm-lock-branches.sh' "$renovate_workflow" || [ !
     exit 1
 fi
 
+(
+    git init -q --bare "$TMPDIR/remote.git"
+    git init -q -b master "$TMPDIR/rebase"
+    cd "$TMPDIR/rebase"
+    git config user.name "Fixture bot"
+    git config user.email "fixture@example.invalid"
+    git remote add origin "$TMPDIR/remote.git"
+    echo 'lockfileVersion: 9' > pnpm-lock.yaml
+    git add pnpm-lock.yaml
+    git commit -qm base
+
+    git switch -qc renovate/a-absorbed
+    echo updated > absorbed.txt
+    git add absorbed.txt
+    git commit -qm absorbed
+    absorbed_tip=$(git rev-parse HEAD)
+
+    git switch -qc renovate/b-lock-only master
+    echo 'lockfileVersion: 8' > pnpm-lock.yaml
+    git commit -qam 'update lockfile only'
+    lock_tip=$(git rev-parse HEAD)
+
+    git switch -qc renovate/c-keep-change master
+    echo updated > dependency.txt
+    git add dependency.txt
+    git commit -qm 'update dependency'
+    echo 'lockfileVersion: 8' > pnpm-lock.yaml
+    git commit -qam 'update lockfile'
+
+    git switch -qc renovate/d-mixed-change master
+    echo updated > action.txt
+    echo 'lockfileVersion: 8' > pnpm-lock.yaml
+    git add action.txt pnpm-lock.yaml
+    git commit -qm 'update action and lockfile'
+
+    git switch -q master
+    echo newer > base.txt
+    git add base.txt
+    git commit -qm 'advance base'
+    git cherry-pick "$absorbed_tip" >/dev/null
+    git push -q origin --all
+
+    RENOVATE_REPAIR_TOKEN= RENOVATE_REPAIR_LOCKFILES=true "$ROOT/scripts/repair-renovate-rebase-branches.sh" origin/master
+    test "$(git --git-dir="$TMPDIR/remote.git" rev-parse renovate/a-absorbed)" = "$absorbed_tip"
+    test "$(git --git-dir="$TMPDIR/remote.git" rev-parse renovate/b-lock-only)" = "$lock_tip"
+    git fetch -q origin
+    git merge-base --is-ancestor origin/master origin/renovate/c-keep-change
+    test "$(git diff --name-only origin/master origin/renovate/c-keep-change)" = dependency.txt
+    test "$(git rev-list --count origin/master..origin/renovate/c-keep-change)" = 1
+    git merge-base --is-ancestor origin/master origin/renovate/d-mixed-change
+    test "$(git diff --name-only origin/master origin/renovate/d-mixed-change)" = action.txt
+    test "$(git rev-parse HEAD)" = "$(git rev-parse origin/master)"
+)
+
 if jq -e '
   .packageRules[]?
   | select((.matchPackageNames // []) | index("jr200-labs/github-action-templates"))
