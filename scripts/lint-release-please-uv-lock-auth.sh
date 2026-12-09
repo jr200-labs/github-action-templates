@@ -11,7 +11,7 @@ if [ ! -f "$workflow" ]; then
   exit 2
 fi
 
-refresh_line="$(grep -n 'name: Refresh uv.lock on release PR' "$workflow" | head -n1 | cut -d: -f1 || true)"
+refresh_line="$(grep -n 'name: Refresh lockfiles on release PR' "$workflow" | head -n1 | cut -d: -f1 || true)"
 uv_lock_line="$(grep -n '^[[:space:]]*uv lock$' "$workflow" | head -n1 | cut -d: -f1 || true)"
 auth_line="$(grep -n "machine github.com" "$workflow" | head -n1 | cut -d: -f1 || true)"
 cog_install_line="$(grep -n 'name: Install Cocogitto' "$workflow" | head -n1 | cut -d: -f1 || true)"
