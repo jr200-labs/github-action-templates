@@ -42,6 +42,10 @@ jobs:
         if: inputs.bazel && !inputs.format-only
         with:
           bazelisk-version: 1.31.0
+          bazelisk-cache: true
+          repository-cache: true
+          disk-cache: true
+          cache-save: ${{ github.ref_name == github.event.repository.default_branch && github.event_name != 'pull_request' }}
       - name: Build, lint, and test with Bazel
         if: inputs.bazel && !inputs.format-only
         shell: bash

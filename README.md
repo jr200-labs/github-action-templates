@@ -138,7 +138,9 @@ rust-bazel-targets:
 
 Set `rust-bazel: false` to retain the Cargo build, lint, and test steps.
 Existing generated workflows continue using Cargo until synced. Configure any
-shared Bazel cache on the runners or in the repository's Bazel settings.
+shared remote Bazel cache on the runners or in the repository's Bazel settings.
+The shared Rust workflow restores Bazel downloads and build outputs by default
+and saves them from the default branch.
 
 ## Rust release images
 
