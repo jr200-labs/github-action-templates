@@ -50,6 +50,54 @@ if sys.argv[1] == 'build' and os.environ.get('FAIL_BUILD'):
     def catalog(self, entries):
         (self.root / '.github/images.yaml').write_text(json.dumps({'images': entries}))
 
+    def test_bazel_image_ci_keeps_formatting_and_passes_build_arguments(self):
+        (self.root / '.github/.shared-config.yaml').write_text(
+            'ref: fixture\nworkflows: [rust, docker-ci, rust-release-image]\n'
+        )
+        (self.root / 'Dockerfile').write_text('ARG GAT_BAZEL_TEST_TARGETS\nARG GAT_BAZEL_CLIPPY\n')
+        self.catalog([{
+            'ci-bazel-test-targets': ['//:service_test', '//lib:all'],
+            'ci-bazel-clippy': True,
+        }])
+        self.sync()
+        self.sync('--check')
+        self.assertIn('format-only: true', (self.root / '.github/workflows/ci-rust.yaml').read_text())
+        self.assertIn('push:', (self.root / '.github/workflows/ci-docker.yaml').read_text())
+        result = self.run_verifier()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        build, cleanup = self.calls()
+        self.assertEqual(build[0], 'build')
+        self.assertIn('GAT_BAZEL_TEST_TARGETS=//:service_test //lib:all', build)
+        self.assertIn('GAT_BAZEL_CLIPPY=1', build)
+        self.assertEqual(cleanup[:2], ['image', 'rm'])
+
+    def test_bazel_build_helper_tests_and_exports_in_one_invocation(self):
+        (self.root / '.bazel-release').write_text('//:service service service\n')
+        tool = self.bin / 'bazel'
+        tool.write_text(
+            '#!/bin/bash\n'
+            'printf "%s\\n" "$@" >> "$CALLS"\n'
+            'if [[ "${FAIL_TEST:-}" ]]; then exit 3; fi\n'
+            'mkdir -p bazel-bin\n'
+            'printf "optimized binary" > bazel-bin/service\n'
+            'chmod +x bazel-bin/service\n'
+        )
+        tool.chmod(0o755)
+        helper = ROOT / 'consumers/files/.shared/build-bazel-release.sh'
+        command = ['bash', str(helper)]
+        env = dict(self.env, GAT_BAZEL_TEST_TARGETS='//:service_test', GAT_BAZEL_CLIPPY='1')
+        subprocess.run([*command, 'out'], cwd=self.root, env=env, check=True)
+        self.assertEqual(self.log.read_text().splitlines(), [
+            '--batch', 'test', '--compilation_mode=opt', '--lockfile_mode=error',
+            '--aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect',
+            '--output_groups=+clippy_checks', '--@rules_rust//rust/settings:clippy_flag=-Dwarnings',
+            '--nobuild_tests_only', '--test_output=errors', '--', '//:service', '//:service_test',
+        ])
+        self.assertEqual((self.root / 'out/service').read_text(), 'optimized binary')
+        failed = subprocess.run([*command, 'failed'], cwd=self.root, env=dict(env, FAIL_TEST='1'))
+        self.assertEqual(failed.returncode, 3)
+        self.assertFalse((self.root / 'failed').exists())
+
     def test_group_sync_and_check_install_canonical_files(self):
         self.sync('--check')
         for relative, source in [('.github/workflows/ci-docker.yaml', 'consumers/workflows/ci-docker.yaml'),
