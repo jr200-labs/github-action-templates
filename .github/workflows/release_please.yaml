@@ -378,8 +378,25 @@ jobs:
         if: (steps.release.outcome == 'success' || steps.release-retry.outcome == 'success') && steps.uv-lockfiles.outputs.present == 'true'
         uses: astral-sh/setup-uv@v10.4.2
 
-      - name: Refresh uv.lock on release PR
-        if: (steps.release.outcome == 'success' || steps.release-retry.outcome == 'success') && steps.uv-lockfiles.outputs.present == 'true'
+      - name: Detect Bazel lockfile
+        id: bazel-lockfile
+        if: steps.release.outcome == 'success' || steps.release-retry.outcome == 'success'
+        shell: bash
+        run: |
+          present=false
+          if [[ -f .bazelversion && -f Cargo.lock && -f MODULE.bazel && -f MODULE.bazel.lock ]]; then
+            present=true
+          fi
+          echo "present=${present}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Bazel for release PR lockfiles
+        if: steps.bazel-lockfile.outputs.present == 'true'
+        uses: bazel-contrib/setup-bazel@0.19.2
+        with:
+          bazelisk-version: 1.31.0
+
+      - name: Refresh lockfiles on release PR
+        if: (steps.release.outcome == 'success' || steps.release-retry.outcome == 'success') && (steps.uv-lockfiles.outputs.present == 'true' || steps.bazel-lockfile.outputs.present == 'true')
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           TARGET_BRANCH: ${{ inputs.target-branch }}
@@ -426,6 +443,10 @@ jobs:
               )
               git add -- "$lock"
             done <<<"$locks"
+            if [[ -f .bazelversion && -f Cargo.lock && -f MODULE.bazel && -f MODULE.bazel.lock ]]; then
+              bazel mod deps --lockfile_mode=update
+              git add -- MODULE.bazel.lock
+            fi
             if git diff --cached --quiet; then
               echo "Release PR #${pr_number}: lockfiles already up to date or not applicable."
               continue

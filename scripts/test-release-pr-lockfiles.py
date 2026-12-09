@@ -12,7 +12,7 @@ DETECTION_STEP = subprocess.check_output([
     str(ROOT / ".github/workflows/release_please.yaml"),
 ], text=True)
 STEP = subprocess.check_output([
-    "yq", "-r", '.jobs."release-please".steps[] | select(.name == "Refresh uv.lock on release PR") | .run',
+    "yq", "-r", '.jobs."release-please".steps[] | select(.name == "Refresh lockfiles on release PR") | .run',
     str(ROOT / ".github/workflows/release_please.yaml"),
 ], text=True)
 # Credentials are covered by lint-release-please-uv-lock-auth.sh. Never touch
@@ -30,6 +30,10 @@ gh() {
   if [ "$1 $2" = 'pr view' ]; then
     jq -c --argjson number "$3" '.[] | select(.number == $number)' <<< "$LIVE_PRS"
   fi
+}
+bazel() {
+  printf 'bazel %s\n' "$*" >> "$TEST_CALLS"
+  return "${BAZEL_FAILURE:-0}"
 }
 uv() {
   printf 'uv %s\n' "$*" >> "$TEST_CALLS"
@@ -83,7 +87,7 @@ class LockfileRefreshTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(output, "present=true\n")
 
-    def run_refresh(self, first, retry=(), *, missing=False, uv_failure=0):
+    def run_refresh(self, first, retry=(), *, missing=False, uv_failure=0, bazel=False, bazel_failure=0):
         live = [dict(number=p["number"], headRefName=p["headBranchName"],
                      baseRefName="master", state="OPEN", isCrossRepository=False)
                 for p in [*first, *retry]]
@@ -93,7 +97,10 @@ class LockfileRefreshTest(unittest.TestCase):
                 prefix.mkdir(parents=True, exist_ok=True)
                 (prefix / "pyproject.toml").touch()
                 (prefix / "uv.lock").touch()
-            env = dict(os.environ, FIRST_PRS=json.dumps(first), RETRY_PRS=json.dumps(retry),
+            if bazel:
+                for file in (".bazelversion", "MODULE.bazel", "MODULE.bazel.lock", "Cargo.lock"):
+                    (root / file).touch()
+            env = dict(os.environ, BAZEL_FAILURE=str(bazel_failure), FIRST_PRS=json.dumps(first), RETRY_PRS=json.dumps(retry),
                        TARGET_BRANCH="master", GITHUB_REPOSITORY="example/library", GH_TOKEN="fixture",
                        LIVE_PRS=json.dumps([] if missing else live), TEST_CALLS=str(root / "calls"),
                        UV_FAILURE=str(uv_failure))
@@ -116,6 +123,19 @@ class LockfileRefreshTest(unittest.TestCase):
                 result, calls = self.run_refresh([pr(2, "example")], **options)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn("git push", calls)
+
+    def test_bazel_lockfile_is_staged_before_the_release_branch_push(self):
+        result, calls = self.run_refresh([pr(2, "example")], bazel=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertLess(calls.index("bazel mod deps --lockfile_mode=update"),
+                        calls.index("git add -- MODULE.bazel.lock"))
+        self.assertLess(calls.index("git add -- MODULE.bazel.lock"),
+                        calls.index("git push"))
+
+    def test_bazel_failure_does_not_push_a_partial_refresh(self):
+        result, calls = self.run_refresh([pr(2, "example")], bazel=True, bazel_failure=1)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("git push", calls)
 
     def test_no_returned_prs_is_a_legitimate_noop(self):
         result, calls = self.run_refresh([])
