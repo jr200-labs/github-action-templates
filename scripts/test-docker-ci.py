@@ -85,10 +85,12 @@ if sys.argv[1] == 'build' and os.environ.get('FAIL_BUILD'):
         tool.chmod(0o755)
         helper = ROOT / 'consumers/files/.shared/build-bazel-release.sh'
         command = ['bash', str(helper)]
-        env = dict(self.env, GAT_BAZEL_TEST_TARGETS='//:service_test', GAT_BAZEL_CLIPPY='1')
+        env = dict(self.env, GAT_BAZEL_TEST_TARGETS='//:service_test', GAT_BAZEL_CLIPPY='1',
+                   GAT_BAZEL_DISK_CACHE='/var/cache/gat-bazel')
         subprocess.run([*command, 'out'], cwd=self.root, env=env, check=True)
         self.assertEqual(self.log.read_text().splitlines(), [
             '--batch', 'test', '--compilation_mode=opt', '--lockfile_mode=error',
+            '--disk_cache=/var/cache/gat-bazel',
             '--aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect',
             '--output_groups=+clippy_checks', '--@rules_rust//rust/settings:clippy_flag=-Dwarnings',
             '--nobuild_tests_only', '--test_output=errors', '--', '//:service', '//:service_test',
@@ -97,6 +99,21 @@ if sys.argv[1] == 'build' and os.environ.get('FAIL_BUILD'):
         failed = subprocess.run([*command, 'failed'], cwd=self.root, env=dict(env, FAIL_TEST='1'))
         self.assertEqual(failed.returncode, 3)
         self.assertFalse((self.root / 'failed').exists())
+
+    def test_bazel_cache_arguments_are_forwarded_to_docker(self):
+        self.env['GAT_BAZEL_DISK_CACHE'] = 'true'
+        result = self.run_verifier()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('GAT_BAZEL_DISK_CACHE=/var/cache/gat-bazel', self.calls()[0])
+        self.log.unlink()
+        self.env.pop('GAT_BAZEL_DISK_CACHE')
+        self.env['GAT_BAZEL_REMOTE_CACHE'] = 'true'
+        result = self.run_verifier()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        build = self.calls()[0]
+        self.assertIn('id=gat_bazel_cache_rc,src=/etc/bazel-cache/remote.bazelrc', build)
+        self.assertIn('id=gat_bazel_cache_ca,src=/etc/bazel-cache/ca.crt', build)
+        self.assertNotIn('GAT_BAZEL_DISK_CACHE=/var/cache/gat-bazel', build)
 
     def test_group_sync_and_check_install_canonical_files(self):
         self.sync('--check')
