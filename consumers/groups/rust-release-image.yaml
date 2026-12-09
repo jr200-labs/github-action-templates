@@ -1,0 +1,5 @@
+# Release build helpers for consumers that publish Linux Rust images.
+includes: []
+files:
+  - .shared/install-ci-bazel.sh
+  - .shared/build-bazel-release.sh
