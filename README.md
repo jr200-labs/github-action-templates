@@ -196,8 +196,10 @@ Docker CI runs a single optimized Bazel invocation for the release and test
 targets and copies the resulting executable into the runtime image. The
 patterns must select tests. Enable `ci-bazel-clippy` for a Rust image that
 also owns Clippy. When that image is configured in a repo using the `rust`
-group, syncing keeps formatting in Rust CI and enables Docker CI on default
-branch pushes as well as pull requests. Include all required Rust test targets
+group, syncing moves `cargo fmt --all --check` into Docker CI, removes the
+generated standalone Rust workflow, and enables Docker CI on default branch
+pushes as well as pull requests. Repositories without that image coverage keep
+standalone Rust CI. Include all required Rust test targets
 in the image's list and remove Docker CI path exclusions so every PR is tested.
 For other Bazel images, omit `ci-bazel-clippy`. Keep image-level
 `smoke-test` configured for checks that need the packaged image. For a seeded

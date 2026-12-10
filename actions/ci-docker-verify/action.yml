@@ -7,9 +7,21 @@ inputs:
   managed-builder:
     description: Connected managed builder, when available.
     default: ''
+  rust-format:
+    description: Check workspace formatting for a Rust image built and tested in this job.
+    default: 'false'
 runs:
   using: composite
   steps:
+    - uses: dtolnay/rust-toolchain@stable
+      if: inputs.rust-format == 'true'
+      with:
+        components: rustfmt
+    - name: Check Rust formatting
+      if: inputs.rust-format == 'true'
+      shell: bash
+      run: cargo fmt --all --check
+
     - name: Read image cache settings
       id: image-cache
       shell: bash

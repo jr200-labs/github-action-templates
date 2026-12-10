@@ -6,6 +6,9 @@ on:
       prepare-base-seed:
         type: boolean
         default: false
+      rust-format:
+        type: boolean
+        default: false
       timeout-minutes:
         type: number
         default: 0
@@ -49,3 +52,4 @@ jobs:
         with:
           prepare-base-seed: ${{ inputs.prepare-base-seed }}
           managed-builder: ${{ steps.managed.outcome == 'success' && steps.managed.outputs.builder || '' }}
+          rust-format: ${{ inputs.rust-format }}

@@ -54,6 +54,11 @@ if sys.argv[1] == 'build' and os.environ.get('FAIL_BUILD'):
         (self.root / '.github/.shared-config.yaml').write_text(
             'ref: fixture\nworkflows: [rust, docker-ci, rust-release-image]\n'
         )
+        rust_workflow = self.root / '.github/workflows/ci-rust.yaml'
+        docker_workflow = self.root / '.github/workflows/ci-docker.yaml'
+        self.sync()
+        self.assertTrue(rust_workflow.is_file())
+        self.assertNotIn('rust-format:', docker_workflow.read_text())
         (self.root / 'Dockerfile').write_text(
             'ARG GAT_BAZEL_TEST_TARGETS\nARG GAT_BAZEL_CLIPPY\nARG GAT_BAZEL_CI_ARTIFACTS\n'
         )
@@ -65,8 +70,9 @@ if sys.argv[1] == 'build' and os.environ.get('FAIL_BUILD'):
         }])
         self.sync()
         self.sync('--check')
-        self.assertIn('format-only: true', (self.root / '.github/workflows/ci-rust.yaml').read_text())
-        self.assertIn('push:', (self.root / '.github/workflows/ci-docker.yaml').read_text())
+        self.assertFalse(rust_workflow.exists())
+        self.assertIn('rust-format: true', docker_workflow.read_text())
+        self.assertIn('push:', docker_workflow.read_text())
         result = self.run_verifier()
         self.assertEqual(result.returncode, 0, result.stderr)
         build, cleanup = self.calls()
