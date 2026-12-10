@@ -177,7 +177,7 @@ def producer(api, repository, artifact, tree):
         raise ValueError('Candidate producer is not a successful repository workflow')
     source = preparation_source(api, repository, run, tree)
     jobs = api(f'/actions/runs/{run_id}/jobs?per_page=100&filter=latest')['jobs']
-    for stage in ('portable', 'verify', 'package'):
+    for stage in ('portable', 'package'):
         matches = [job for job in jobs if job.get('name', '').endswith(' / ' + stage)]
         if len(matches) != 1 or matches[0].get('conclusion') != 'success':
             raise ValueError('Candidate has no successful preparation jobs')

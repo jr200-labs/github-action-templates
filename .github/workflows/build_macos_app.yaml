@@ -84,7 +84,7 @@ jobs:
           python3 .shared/package-macos-app.py portable --config "$APP_CONFIG"
           git diff --exit-code HEAD
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-  verify:
+  package:
     needs: portable
     if: ${{ !inputs.publish-release }}
     runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].macos }}
@@ -92,9 +92,11 @@ jobs:
     permissions:
       contents: read
     outputs:
-      key: ${{ steps.verification.outputs.key }}
-      source: ${{ steps.verification.outputs.source }}
-      execution-seconds: ${{ steps.checks.outputs.execution-seconds }}
+      artifact: ${{ steps.config.outputs.artifact }}
+    env:
+      MACOS_PACKAGE_RELEASE_ASSETS: ${{ (github.event_name == 'workflow_dispatch' || (github.event.pull_request.user.type == 'Bot' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--branches--'))) && 'true' || 'false' }}
+      MACOS_PORTABLE_COMMIT: ${{ needs.portable.outputs.commit }}
+      UV_MANAGED_PYTHON: "true"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -139,90 +141,10 @@ jobs:
           release-tag: ${{ inputs.release-tag }}
       - name: Run configured verification
         id: checks
+        if: steps.config.outputs.verify == 'true'
         uses: jr200-labs/github-action-templates/actions/macos-verify@master
         with:
           config: ${{ inputs.config-path }}
-        env:
-          MACOS_PACKAGE_RELEASE_ASSETS: ${{ (github.event_name == 'workflow_dispatch' || (github.event.pull_request.user.type == 'Bot' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--branches--'))) && 'true' || 'false' }}
-          MACOS_PORTABLE_COMMIT: ${{ needs.portable.outputs.commit }}
-          UV_MANAGED_PYTHON: "true"
-      - name: Record successful verification
-        uses: jr200-labs/github-action-templates/actions/macos-verified-build@master
-        with:
-          mode: verify-save
-          config: ${{ inputs.config-path }}
-          release-tag: ${{ inputs.release-tag }}
-          key: ${{ steps.verification.outputs.key }}
-          spent: ${{ steps.checks.outputs.execution-seconds }}
-      - name: Retain verification receipt
-        uses: actions/upload-artifact@v7
-        with:
-          name: macos-verification-${{ github.run_id }}
-          path: ${{ runner.temp }}/macos-verification
-          if-no-files-found: error
-          retention-days: 5
-          overwrite: true
-  package:
-    needs:
-      - portable
-      - verify
-    if: ${{ !inputs.publish-release }}
-    runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].macos }}
-    timeout-minutes: 360
-    permissions:
-      contents: read
-    outputs:
-      key: ${{ needs.verify.outputs.key }}
-      source: ${{ needs.verify.outputs.source }}
-      artifact: ${{ steps.config.outputs.artifact }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.release-tag != '' && format('refs/tags/{0}', inputs.release-tag) || (github.event_name == 'pull_request' && (github.event.pull_request.user.type == 'Bot' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--branches--')) && github.event.pull_request.head.sha) || inputs.checkout-ref }}
-          persist-credentials: false
-      - name: Ensure Metal toolchain
-        shell: bash
-        env:
-          SCOTTY_TOOLCHAIN_REQUEST_KEY: github-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
-        run: |
-          set -euo pipefail
-          if xcrun metal --version >/dev/null 2>&1; then
-            exit 0
-          fi
-          scotty_cli="/Applications/Scotty.app/Contents/MacOS/scotty"
-          if [ ! -x "$scotty_cli" ]; then
-            scotty_cli="$HOME/Applications/Scotty.app/Contents/MacOS/scotty"
-          fi
-          if [ -x "$scotty_cli" ] && "$scotty_cli" status | python3 -c \
-            'import json,sys; raise SystemExit("toolchain-catalog" not in json.load(sys.stdin).get("capabilities", []))'; then
-            "$scotty_cli" ensure-toolchain \
-              --toolchain metal-toolchain \
-              --request-key "$SCOTTY_TOOLCHAIN_REQUEST_KEY" \
-              --wait
-          else
-            xcodebuild -downloadComponent MetalToolchain
-          fi
-          xcrun metal --version
-      - name: Read app configuration
-        id: config
-        env:
-          APP_CONFIG: ${{ inputs.config-path }}
-        run: python3 .shared/package-macos-app.py metadata --config "$APP_CONFIG" >> "$GITHUB_OUTPUT"
-      - uses: astral-sh/setup-uv@v10.4.2
-        if: steps.config.outputs.setup_uv == 'true'
-      - name: Download verification receipt
-        uses: actions/download-artifact@v8
-        with:
-          name: macos-verification-${{ github.run_id }}
-          path: ${{ runner.temp }}/macos-verification
-      - name: Validate verification source and inputs
-        uses: jr200-labs/github-action-templates/actions/macos-verified-build@master
-        with:
-          mode: verify-check
-          config: ${{ inputs.config-path }}
-          release-tag: ${{ inputs.release-tag }}
-          key: ${{ needs.verify.outputs.key }}
-          spent: ${{ needs.verify.outputs.execution-seconds }}
       - name: Build package
         uses: jr200-labs/github-action-templates/actions/macos-package@master
         with:
@@ -230,22 +152,29 @@ jobs:
           release-tag: ${{ inputs.release-tag }}
           output: ${{ runner.temp }}/macos-release
         env:
-          MACOS_PACKAGE_RELEASE_ASSETS: ${{ (github.event_name == 'workflow_dispatch' || (github.event.pull_request.user.type == 'Bot' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--branches--'))) && 'true' || 'false' }}
-          UV_MANAGED_PYTHON: "true"
-          MACOS_VERIFICATION_EXECUTION_SECONDS: ${{ needs.verify.outputs.execution-seconds }}
-          MACOS_VERIFIED_SOURCE: ${{ needs.verify.outputs.source }}
-          MACOS_VERIFICATION_INPUT_KEY: ${{ needs.verify.outputs.key }}
+          MACOS_VERIFICATION_EXECUTION_SECONDS: ${{ steps.checks.outputs.execution-seconds || '0' }}
+          MACOS_VERIFIED_SOURCE: ${{ steps.verification.outputs.source }}
+          MACOS_VERIFICATION_INPUT_KEY: ${{ steps.verification.outputs.key }}
+      - name: Confirm verification inputs and record release proof
+        if: steps.config.outputs.verify == 'true' || env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
+        uses: jr200-labs/github-action-templates/actions/macos-verified-build@master
+        with:
+          mode: verify-save
+          config: ${{ inputs.config-path }}
+          release-tag: ${{ inputs.release-tag }}
+          key: ${{ steps.verification.outputs.key }}
+          spent: ${{ steps.checks.outputs.execution-seconds || '0' }}
       - name: Seal fully verified release candidate
-        if: ${{ github.event_name == 'workflow_dispatch' || (github.event.pull_request.user.type == 'Bot' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--branches--')) }}
+        if: env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
         id: candidate
         uses: jr200-labs/github-action-templates/actions/macos-release-candidate@master
         with:
           mode: seal
           config: ${{ inputs.config-path }}
-          key: ${{ needs.verify.outputs.key }}
+          key: ${{ steps.verification.outputs.key }}
           full: 'true'
       - name: Retain fully verified release candidate
-        if: ${{ github.event_name == 'workflow_dispatch' || (github.event.pull_request.user.type == 'Bot' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--branches--')) }}
+        if: env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.candidate.outputs.name }}

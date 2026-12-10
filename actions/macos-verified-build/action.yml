@@ -1,8 +1,8 @@
-name: Bind macOS verification to packaging
-description: Match source, toolchain inputs and execution budget between preparation jobs
+name: Record macOS preparation inputs
+description: Bind the release proof to source, toolchain inputs and execution budget
 inputs:
   mode:
-    description: stage-identity, verify-save or verify-check
+    description: stage-identity or verify-save
     required: true
   config:
     description: Repository app configuration

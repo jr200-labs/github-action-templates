@@ -60,7 +60,7 @@ class CandidateTest(unittest.TestCase):
         self.output = self.root / 'output'
         self.calls = []
         self.jobs = [dict(name='app / ' + stage, conclusion='success', run_attempt=1)
-                     for stage in ('portable', 'verify', 'package')]
+                     for stage in ('portable', 'package')]
         self.attempt_jobs = copy.deepcopy(self.jobs)
 
     def command(self, *args):
@@ -344,7 +344,7 @@ class CandidateTest(unittest.TestCase):
     def test_manual_publication_does_not_wait_for_itself(self):
         self.run.update(status='in_progress', conclusion=None, event='workflow_dispatch')
         self.jobs = [dict(name='release / ' + stage, conclusion='skipped')
-                     for stage in ('portable', 'verify', 'package')]
+                     for stage in ('portable', 'package')]
         with patch.object(candidate.time, 'sleep') as slept:
             with self.assertRaisesRegex(ValueError, 'No successful'):
                 candidate.resolve(self.api, 'example/app', self.tree)
@@ -355,8 +355,8 @@ class CandidateTest(unittest.TestCase):
         self.jobs = [dict(name='release / publish', conclusion='success', run_attempt=1)]
         with self.assertRaisesRegex(ValueError, 'preparation jobs'):
             candidate.producer(self.api, 'example/app', self.artifact, self.tree)
-        self.jobs = [dict(name='app / ' + stage, conclusion='skipped' if stage == 'verify' else 'success', run_attempt=1)
-                     for stage in ('portable', 'verify', 'package')]
+        self.jobs = [dict(name='app / ' + stage, conclusion='skipped' if stage == 'package' else 'success', run_attempt=1)
+                     for stage in ('portable', 'package')]
         with self.assertRaisesRegex(ValueError, 'preparation jobs'):
             candidate.producer(self.api, 'example/app', self.artifact, self.tree)
 
@@ -391,7 +391,7 @@ class WorkflowTest(unittest.TestCase):
         build = self.workflow('build_macos_app.yaml')
         publish = self.workflow('publish_macos_app.yaml')
         self.assertEqual(build['jobs']['release']['if'], 'inputs.publish-release')
-        for name in ('portable', 'verify', 'package'):
+        for name in ('portable', 'package'):
             self.assertEqual(build['jobs'][name]['if'], '${{ !inputs.publish-release }}')
         text = json.dumps(publish)
         for forbidden in ('macos-verify@', 'macos-package@', 'stage-identity', 'xcodebuild', 'simctl', 'native_work', 'build-macos-app', 'build_macos_app.yaml'):
@@ -404,10 +404,10 @@ class WorkflowTest(unittest.TestCase):
 
     def test_release_pr_uses_head_tree_and_full_preparation_without_signing_secrets(self):
         build = self.workflow('build_macos_app.yaml')
-        for name in ('portable', 'verify', 'package'):
+        for name in ('portable', 'package'):
             checkout = build['jobs'][name]['steps'][0]
             self.assertIn('github.event.pull_request.head.sha', checkout['with']['ref'])
-        for name in ('verify', 'package'):
+        for name in ('package',):
             payload = json.dumps(build['jobs'][name])
             self.assertIn('MACOS_PACKAGE_RELEASE_ASSETS', payload)
             self.assertIn('release-please--branches--', payload)
