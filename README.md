@@ -531,3 +531,33 @@ path patterns for files that neither the image nor the workspace checks consume.
 PR image checks and push seed preparation skip events whose changed files
 all match. Mixed edits and manual dispatch still run. Use event-level filters
 when branch protection permits the image check to be absent.
+
+### Standalone Node integration CI
+
+Add `node-integration` to `workflows` in `.github/.shared-config.yaml` and
+run `scripts/sync-shared`. Pin Node in `.node-version` and pnpm in
+`package.json`'s `packageManager`. The workflow installs the frozen lockfile
+once on the default runner profile and runs on pull requests, pushes to
+`main` or `master`, and manual dispatch. Set `node-integration-push-paths` to
+a nonempty list of GitHub Actions path patterns to narrow push coverage.
+If the repository also opts into `node` or `node-size-limit`, shared sync
+turns off the integration job in that caller.
+
+Define these package scripts:
+
+| Script | When it runs |
+| --- | --- |
+| `test:integration` | Required. Runs after setup, even when the smoke step failed. |
+| `test:integration:prepare` | Optional. Prepares fixtures and builds any shared test inputs once. |
+| `test:integration:smoke` | Optional. Runs first on pull requests. |
+| `test:integration:fixture-key` | Optional with `prepare`. Prints one lowercase SHA-256 covering all inputs that affect the cached bundle. |
+
+Build or validate the immutable cache bundle at `GAT_INTEGRATION_FIXTURES`.
+The prepare script sees `GAT_INTEGRATION_FIXTURES_HIT=true` on an exact hit
+and still runs. Keep databases, logs and credentials out of the bundle.
+The main script sees `GAT_INTEGRATION_SMOKE_PASSED=true` when the smoke
+script succeeds and can omit those same cases. `GAT_INTEGRATION_EVENT` identifies the
+trigger, and `GAT_INTEGRATION_SELECTION` carries the optional manual
+selection as data. Write failure evidence to `GAT_INTEGRATION_ARTIFACTS`;
+CI retains that directory for five days on failure. The job has a 25-minute
+timeout.

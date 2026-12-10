@@ -1,0 +1,112 @@
+name: template-ci-node-integration
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: Runner label
+        type: string
+        required: true
+      selection:
+        description: Optional test selection interpreted by the repository
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 25
+    env:
+      GAT_INTEGRATION_EVENT: ${{ github.event_name }}
+      GAT_INTEGRATION_SELECTION: ${{ inputs.selection }}
+      PNPM_CONFIG_MINIMUM_RELEASE_AGE: '0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Read integration scripts and check pnpm
+        id: scripts
+        shell: bash
+        run: |
+          node >> "$GITHUB_OUTPUT" <<'NODE'
+          const { packageManager, scripts } = require('./package.json');
+          if (!scripts?.['test:integration']) throw new Error('test:integration is required');
+          const version = /^pnpm@([0-9]+\.[0-9]+\.[0-9]+)(?:\+.*)?$/.exec(packageManager);
+          if (!version) throw new Error('packageManager must pin pnpm');
+          console.log('pnpm=' + version[1]);
+          for (const script of ['prepare', 'smoke', 'fixture-key']) {
+            console.log(script + '=' + Boolean(scripts['test:integration:' + script]));
+          }
+          if (scripts['test:integration:fixture-key'] && !scripts['test:integration:prepare']) {
+            throw new Error('A fixture key requires test:integration:prepare');
+          }
+          NODE
+          printf 'pnpm-ready=%s\n' "$(pnpm --version 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
+          printf 'GAT_INTEGRATION_FIXTURES=%s\nGAT_INTEGRATION_ARTIFACTS=%s\n' \
+            "$RUNNER_TEMP/node-integration-fixtures" "$RUNNER_TEMP/node-integration-artifacts" >> "$GITHUB_ENV"
+
+      - uses: pnpm/action-setup@v6
+        if: steps.scripts.outputs.pnpm-ready != steps.scripts.outputs.pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Compute executable fixture key
+        id: fixture-key
+        if: steps.scripts.outputs.fixture-key == 'true'
+        shell: bash
+        run: |
+          key=$(pnpm --silent run test:integration:fixture-key)
+          if [[ ! "$key" =~ ^[a-f0-9]{64}$ ]]; then
+            echo 'test:integration:fixture-key must print one lowercase SHA-256 digest' >&2
+            exit 1
+          fi
+          printf 'digest=%s\n' "$key" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v6
+        id: fixtures
+        if: steps.fixture-key.outputs.digest != ''
+        with:
+          path: ${{ env.GAT_INTEGRATION_FIXTURES }}
+          key: node-integration-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.fixture-key.outputs.digest }}
+
+      - name: Prepare integration fixtures
+        id: prepare
+        if: steps.scripts.outputs.prepare == 'true'
+        env:
+          GAT_INTEGRATION_FIXTURES_HIT: ${{ steps.fixtures.outputs.cache-hit }}
+        run: pnpm run test:integration:prepare
+
+      - name: Run integration smoke tests
+        id: smoke
+        if: github.event_name == 'pull_request' && steps.scripts.outputs.smoke == 'true'
+        run: pnpm run test:integration:smoke
+
+      - name: Run integration tests
+        if: ${{ !cancelled() && (steps.smoke.outcome == 'failure' || success()) }}
+        env:
+          GAT_INTEGRATION_SMOKE_PASSED: ${{ steps.smoke.outcome == 'success' }}
+        run: pnpm run test:integration
+
+      - uses: actions/cache/save@v6
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.fixtures.outputs.cache-primary-key != '' && steps.fixtures.outputs.cache-hit != 'true' }}
+        with:
+          path: ${{ env.GAT_INTEGRATION_FIXTURES }}
+          key: ${{ steps.fixtures.outputs.cache-primary-key }}
+
+      - name: Retain integration failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: node-integration-failures
+          path: ${{ env.GAT_INTEGRATION_ARTIFACTS }}
+          if-no-files-found: ignore
+          retention-days: 5

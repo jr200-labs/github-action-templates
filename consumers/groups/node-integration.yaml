@@ -1,0 +1,3 @@
+# Opt in to independent integration CI for a pnpm workspace.
+includes:
+  - ci-node-integration
