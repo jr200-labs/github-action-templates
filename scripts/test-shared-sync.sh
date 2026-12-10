@@ -297,7 +297,7 @@ YAML
     mv .github/workflows/ci.yaml .github/workflows/bespoke_ci.yaml
     export STRICT=1 SYNC_BASE_URL="file://$ROOT/consumers"
     ./scripts/sync-shared
-    yq -e '.on.push.paths == ["**/*.spec.ts", "pnpm-lock.yaml"]' .github/workflows/ci-node-integration.yaml >/dev/null
+    yq -o=json '.on.push.paths' .github/workflows/ci-node-integration.yaml | jq -e '. == ["**/*.spec.ts", "pnpm-lock.yaml"]' >/dev/null
     yq -e '.jobs.ci.with."run-integration" == false' .github/workflows/ci-node.yaml >/dev/null
     yq -e '.jobs.ci.with."run-integration" == false' .github/workflows/ci-node-size-limit.yaml >/dev/null
     ./scripts/sync-shared --check
