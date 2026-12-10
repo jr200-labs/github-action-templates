@@ -279,6 +279,36 @@ YAML
     STRICT=1 SYNC_BASE_URL="file://$ROOT/consumers" ./scripts/sync-shared --check
 )
 
+node_integration_repo="$TMPDIR/node-integration-consumer"
+make_consumer_repo "$node_integration_repo"
+cat > "$node_integration_repo/.github/.shared-config.yaml" <<'YAML'
+ref: shared-v0.1.0
+workflows:
+  - node
+  - node-size-limit
+  - node-integration
+node-integration-push-paths:
+  - '**/*.spec.ts'
+  - pnpm-lock.yaml
+YAML
+(
+    cd "$node_integration_repo"
+    git init -q
+    mv .github/workflows/ci.yaml .github/workflows/bespoke_ci.yaml
+    export STRICT=1 SYNC_BASE_URL="file://$ROOT/consumers"
+    ./scripts/sync-shared
+    yq -e '.on.push.paths == ["**/*.spec.ts", "pnpm-lock.yaml"]' .github/workflows/ci-node-integration.yaml >/dev/null
+    yq -e '.jobs.ci.with."run-integration" == false' .github/workflows/ci-node.yaml >/dev/null
+    yq -e '.jobs.ci.with."run-integration" == false' .github/workflows/ci-node-size-limit.yaml >/dev/null
+    ./scripts/sync-shared --check
+    yq -i '."node-integration-push-paths" = "src/**"' .github/.shared-config.yaml
+    if ./scripts/sync-shared --check >invalid-paths.log 2>&1; then
+        echo "expected sync-shared to reject malformed integration push paths" >&2
+        exit 1
+    fi
+    grep -q 'node-integration-push-paths must be a nonempty list' invalid-paths.log
+)
+
 metadata_repo="$TMPDIR/metadata-consumer"
 make_consumer_repo "$metadata_repo"
 # Bad consumer input: a repository-specific ci.yaml must not keep a duplicate

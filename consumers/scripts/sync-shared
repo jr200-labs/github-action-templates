@@ -151,6 +151,19 @@ fetch_workflow() {
             yq -i '.permissions.packages = "read" | .jobs.ci.uses = "jr200-labs/github-action-templates/.github/workflows/ci_docker_ghcr.yaml@master"' "$staged" || return 1
         fi
     fi
+    if [[ "$workflow" = ci-node-integration ]] && yq -e 'has("node-integration-push-paths")' "$CONFIG" >/dev/null; then
+        local paths
+        paths=$(yq -o=json -I=0 '."node-integration-push-paths"' "$CONFIG") || return 1
+        if ! printf '%s\n' "$paths" | yq -p=json -e 'tag == "!!seq" and length > 0 and (map(select(tag != "!!str" or . == "")) | length == 0)' >/dev/null; then
+            warn "node-integration-push-paths must be a nonempty list of path patterns"
+            rm -f "$staged"
+            return 1
+        fi
+        PATHS_JSON="$paths" yq -i '.on.push.paths = (strenv(PATHS_JSON) | from_json)' "$staged" || return 1
+    fi
+    if [[ "$workflow" = ci-node || "$workflow" = ci-node-size-limit ]] && has_resolved_workflow ci-node-integration; then
+        yq -i '.jobs.ci.with."run-integration" = false' "$staged" || return 1
+    fi
     if [[ "$workflow" = ci-rust ]]; then
         local bazel targets
         if yq -e 'has("rust-bazel")' "$CONFIG" >/dev/null 2>&1; then
