@@ -1,9 +1,8 @@
-"""Source and input receipts shared by verification and packaging jobs."""
+"""Source and input receipts for release preparation."""
 import importlib.util
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,7 +29,6 @@ class VerifiedBuildTest(unittest.TestCase):
         Path('source').write_text('original')
         Path('.github').mkdir(exist_ok=True)
         Path('.github/macos-verification-inputs.json').write_text(json.dumps([sys.executable, '-c', 'print(\'{"compiler":"fixture-v1"}\')']))
-        Path('.github/macos-package-inputs.json').write_text(json.dumps([sys.executable, '-c', 'import json; print(json.dumps(dict(compiler="fixture-mac")))']))
         subprocess.run(['git', 'add', 'source', '.github'], check=True)
         subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
                         'commit', '-qm', 'test: fixture'], check=True)
@@ -73,35 +71,21 @@ class VerifiedBuildTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'timeout'):
                     reuse.identity(self.config, '', self.env)
 
-    def test_stage_receipt_binds_source_inputs_run_and_execution_budget(self):
+    def test_receipt_binds_source_inputs_run_and_execution_budget(self):
         env = dict(self.env, GITHUB_RUN_ID='123', REUSE_SPENT='45')
-        receipt = self.root / 'validation'
-        reuse.validation(self.config, receipt, self.key, 'v1.2.3', env, save=True)
-        reuse.validation(self.config, receipt, self.key, 'v1.2.3', env)
-        with patch.object(reuse, 'identity', side_effect=AssertionError('verification/simulator probe in packaging')):
-            reuse.validation(self.config, receipt, self.key, 'v1.2.3', env)
-        with patch.object(reuse, 'package_identity', return_value='different-toolchain'):
-            with self.assertRaisesRegex(ValueError, 'build inputs'):
-                reuse.validation(self.config, receipt, self.key, 'v1.2.3', env)
-        for changed in ({'GITHUB_RUN_ID':'999'}, {'REUSE_SPENT':'60'}):
-            with self.assertRaisesRegex(ValueError, 'receipt'):
-                reuse.validation(self.config, receipt, self.key, 'v1.2.3', dict(env, **changed))
+        directory = self.root / 'validation'
+        reuse.save_validation(self.config, directory, self.key, 'v1.2.3', env)
+        receipt = json.loads((directory / 'validation.json').read_text())
+        self.assertEqual(receipt['verification_run'], '123')
+        self.assertEqual(receipt['key'], self.key)
+        self.assertEqual(receipt['execution_seconds'], 45)
+        self.assertEqual(receipt['source'], reuse.command(['git', 'rev-parse', 'HEAD']))
+        with patch.object(reuse, 'identity', return_value='different-toolchain'):
+            with self.assertRaisesRegex(ValueError, 'inputs changed'):
+                reuse.save_validation(self.config, directory, self.key, 'v1.2.3', env)
         for spent in ('-1', 'nan', '1200'):
             with self.assertRaisesRegex(ValueError, 'execution'):
-                reuse.validation(self.config, receipt, self.key, 'v1.2.3', dict(env, REUSE_SPENT=spent))
-
-    def test_verification_receipt_can_cross_clean_job_workspaces(self):
-        env = dict(self.env, GITHUB_RUN_ID='123', REUSE_SPENT='30')
-        receipt = self.root / 'validation'
-        reuse.validation(self.config, receipt, self.key, 'v1.2.3', env, save=True)
-        second = self.root / 'second-checkout'
-        shutil.copytree(self.repo, second)
-        try:
-            os.chdir(second)
-            with patch.object(reuse, 'identity', side_effect=AssertionError('native/simulator verification repeated')):
-                reuse.validation(self.config, receipt, self.key, 'v1.2.3', env)
-        finally:
-            os.chdir(self.repo)
+                reuse.save_validation(self.config, directory, self.key, 'v1.2.3', dict(env, REUSE_SPENT=spent))
 
 
 if __name__ == '__main__':

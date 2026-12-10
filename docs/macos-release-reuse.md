@@ -9,21 +9,19 @@ exact tag when its proof is missing or expired.
 
 The canonical caller recognizes a same-repository Release Please branch owned by
 a bot. Preparation checks out that PR's head commit, runs portable checks on the
-default fleet, then native verification and packaging on macOS. Native jobs have
-contents-read permission and receive no release signing secret. Separate `verify`
-and `build` argv in `.github/macos-app.json` keep tests out of packaging.
+default fleet, then verifies and packages on a single Mac runner with one checkout and setup.
+The native job has contents-read permission. Apps can use a combined `build`
+command or supply a separate `verify` command in `.github/macos-app.json`.
 
 Verification and packaging share the existing 1200-second execution budget;
 cooperative capacity waits remain outside execution time. Consumer fast-lane
-budgets are unchanged. Verification inputs come from the argv in
-`.github/macos-verification-inputs.json`. Simulator-free packaging inputs come
-from `.github/macos-package-inputs.json`. Packaging checks the same source/run
-receipt and build inputs without repeating verification.
+budgets are unchanged. The native job records a local receipt after confirming source and verification
+inputs. Apps declare those inputs in `.github/macos-verification-inputs.json`.
 
 Verification input declarations accept an argument array with a 60-second
 timeout. A command that prepares a tool before reporting the inputs can use
 `{"argv": ["python3", "scripts/verification-inputs.py"], "timeout-seconds": 480}`.
-The maximum is 600 seconds. The packaging input probe keeps its 60-second limit.
+The maximum is 600 seconds.
 
 After successful full verification and packaging, the provider retains the
 archive, checksum and `candidate.json` as an immutable workflow artifact for five
@@ -64,8 +62,8 @@ expired artifacts and altered bytes fail validation. API permission failures are
 reported directly. Publication never falls back to a build or a new test run.
 
 The resolver passes the original candidate's artifact ID, producer run and file
-digests to the publisher. When Sparkle signing is enabled, the resolver also
-stages a same-run copy for the signing job, which has contents-read permission.
+digests to the publisher. When Sparkle signing is enabled, the resolver stages a same-run copy for the
+contents-read signing job.
 The signing job retains only the signed appcast and publication proof. The
 publisher downloads the original candidate and, when applicable, the signed
 feed and proof. It validates their provenance and file hashes before attaching

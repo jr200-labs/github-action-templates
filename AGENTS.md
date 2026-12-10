@@ -90,17 +90,16 @@ Current groups:
 ## macOS app release bundles
 
 Before changing macOS verification, packaging, artifact promotion or publication,
-read [the release contract](docs/macos-release-reuse.md). Keep verification,
-packaging and publication as separate jobs. Full release preparation produces an
-immutable archive on the release PR; publication promotes exact-tree proof and
-the same bytes. Missing proof fails explicitly without starting verification.
+read [the release contract](docs/macos-release-reuse.md). Run native verification
+and packaging in one contents-read job. Full preparation produces an immutable
+archive on the release PR. Publication promotes exact-tree proof and the same
+bytes, and reports missing proof without starting verification.
 
-Consumer `.github/macos-app.json` supplies `app`, `artifact`, and `build` argv;
-use a separate `verify` argv for tests. Separate verifiers declare native inputs
-in `.github/macos-verification-inputs.json` and simulator-free build inputs in
-`.github/macos-package-inputs.json`. Consumer commands own signing policy; the
-provider validates version/codesign and shares a 1200-second execution budget
-between verification and packaging, excluding cooperative queue time.
+Consumer `.github/macos-app.json` supplies `app`, `artifact`, and `build` argv.
+Use `verify` argv for apps with separate test and build commands and declare
+native inputs in `.github/macos-verification-inputs.json`. Consumer commands own
+signing policy. The provider validates version and codesigning and shares a
+1200-second execution budget, excluding cooperative queue time.
 
 Canonical `macos-app` callers use configured runner profiles and create draft,
 force-tagged releases. Native jobs have contents-read permission. Sparkle signing

@@ -1,4 +1,4 @@
-"""Bind verification and packaging jobs to the same source and build inputs."""
+"""Bind release preparation to the source and verification inputs."""
 import hashlib
 import json
 import math
@@ -63,48 +63,19 @@ def identity(config, tag, environment):
     return 'macos-verified-v1-' + hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 
-def package_identity(config):
-    declaration = Path('.github/macos-package-inputs.json')
-    if not declaration.exists():
-        if config.get('verify'):
-            raise ValueError('Separate verification requires declared packaging inputs')
-        return None
-    if declaration.is_symlink() or declaration.stat().st_size > 65536:
-        raise ValueError('Invalid packaging input declaration')
-    argv = json.loads(declaration.read_text())
-    if not isinstance(argv, list) or not argv or any(not isinstance(arg, str) or not arg or '\0' in arg for arg in argv):
-        raise ValueError('Packaging inputs must be an argv array')
-    value = json.loads(command(argv))
-    if not isinstance(value, dict) or not value:
-        raise ValueError('Packaging inputs must be a nonempty JSON object')
-    if command(['git', 'status', '--porcelain', '--untracked-files=normal']):
-        raise ValueError('Packaging probe changed the source tree')
-    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
-
-
-def validation(config, directory, key, tag, environment, *, save=False):
-    # Native/simulator probes run only in verification. Packaging checks its
-    # own compiler/runtime declaration and the upstream receipt, never a device.
-    if save and identity(config, tag, environment) != key:
-        raise ValueError('Verification inputs changed during verification')
+def save_validation(config, directory, key, tag, environment):
+    if identity(config, tag, environment) != key:
+        raise ValueError('Verification inputs changed during preparation')
     source = command(['git', 'rev-parse', 'HEAD'])
     if command(['git', 'status', '--porcelain', '--untracked-files=normal']):
         raise ValueError('Verification handoff requires a clean source tree')
     spent = float(environment.get('REUSE_SPENT', '0'))
     if not math.isfinite(spent) or not 0 <= spent < 1200:
         raise ValueError('Invalid verification execution time')
-    expected = dict(schema=1, key=key, repository=environment['GITHUB_REPOSITORY'], source=source,
-                    tag=tag, verification_run=environment['GITHUB_RUN_ID'], execution_seconds=spent,
-                    package_inputs=package_identity(config))
-    if save:
-        directory.mkdir(parents=True, exist_ok=False)
-        (directory / 'validation.json').write_text(json.dumps(expected))
-    else:
-        path = directory / 'validation.json'
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > 4096:
-            raise ValueError('Missing bounded verification receipt')
-        if json.loads(path.read_text()) != expected:
-            raise ValueError('Verification receipt does not match this source/run/build inputs')
+    receipt = dict(schema=1, key=key, repository=environment['GITHUB_REPOSITORY'], source=source,
+                   tag=tag, verification_run=environment['GITHUB_RUN_ID'], execution_seconds=spent)
+    directory.mkdir(parents=True, exist_ok=False)
+    (directory / 'validation.json').write_text(json.dumps(receipt))
 
 
 def main():
@@ -115,8 +86,8 @@ def main():
     result = {}
     if mode == 'stage-identity':
         result = dict(key=identity(config, tag, os.environ), source=command(['git', 'rev-parse', 'HEAD']))
-    elif mode in ('verify-save', 'verify-check'):
-        validation(config, root / 'macos-verification', os.environ['REUSE_KEY'], tag, os.environ, save=mode == 'verify-save')
+    elif mode == 'verify-save':
+        save_validation(config, root / 'macos-verification', os.environ['REUSE_KEY'], tag, os.environ)
     else:
         raise ValueError('Unknown verification handoff operation')
     with Path(os.environ['GITHUB_OUTPUT']).open('a') as stream:

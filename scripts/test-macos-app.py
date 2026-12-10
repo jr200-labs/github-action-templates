@@ -55,12 +55,11 @@ class PackagingTest(unittest.TestCase):
     def test_portable_checks_gate_native_allocation_at_the_same_source(self):
         workflow = json.loads(subprocess.check_output(['yq', '-o=json', str(ROOT / '.github/workflows/build_macos_app.yaml')], text=True))
         portable, native = workflow['jobs']['portable'], workflow['jobs']['package']
-        self.assertEqual(native['needs'], ['portable', 'verify'])
+        self.assertEqual(native['needs'], 'portable')
         self.assertEqual(portable['runs-on'], '${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}')
         checkout = lambda job: next(step for step in job['steps'] if step.get('uses') == 'actions/checkout@v7')['with']['ref']
         self.assertEqual(checkout(portable), checkout(native))
-        verify = next(step for step in workflow['jobs']['verify']['steps'] if step.get('name') == 'Run configured verification')
-        self.assertEqual(verify['env']['MACOS_PORTABLE_COMMIT'], '${{ needs.portable.outputs.commit }}')
+        self.assertEqual(native['env']['MACOS_PORTABLE_COMMIT'], '${{ needs.portable.outputs.commit }}')
         self.config['portable'] = ['python3', 'scripts/check.py']
         Path('config.json').write_text(json.dumps(self.config))
         self.assertEqual(module.configuration('config.json')['portable'], self.config['portable'])
@@ -420,16 +419,16 @@ class PackagingTest(unittest.TestCase):
         self.assertEqual(publisher['with']['release-id'], '${{ needs.resolve.outputs.release-id }}')
         self.assertIn('resolve', workflow['jobs']['publish']['needs'])
         preparation = json.loads(subprocess.check_output(['yq', '-o=json', str(ROOT / '.github/workflows/build_macos_app.yaml')], text=True))
-        for name in ('portable', 'verify', 'package'):
+        for name in ('portable', 'package'):
             self.assertEqual(preparation['jobs'][name]['permissions'], {'contents': 'read'})
             self.assertNotIn('macos-release@', json.dumps(preparation['jobs'][name]))
 
     def test_publish_only_consumes_verified_artifacts_without_native_work(self):
         workflow = json.loads(subprocess.check_output(['yq', '-o=json', str(ROOT / '.github/workflows/build_macos_app.yaml')], text=True))
-        verify, package = (workflow['jobs'][key] for key in ('verify', 'package'))
+        package = workflow['jobs']['package']
         publication = json.loads(subprocess.check_output(['yq', '-o=json', str(ROOT / '.github/workflows/publish_macos_app.yaml')], text=True))
         publish = publication['jobs']['publish']
-        self.assertIn('verify', package['needs'])
+        self.assertEqual(package['needs'], 'portable')
         self.assertEqual(publish['needs'], ['resolve', 'sign'])
         self.assertEqual(publish['runs-on'], '${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}')
         text = json.dumps(publish)
@@ -439,11 +438,12 @@ class PackagingTest(unittest.TestCase):
         self.assertIn('check-publication', text)
         self.assertNotIn('SPARKLE_EDDSA_PRIVATE_KEY', text)
         self.assertNotIn('permissions', publish)
-        self.assertEqual(verify['permissions'], {'contents': 'read'})
         self.assertEqual(package['permissions'], {'contents': 'read'})
         self.assertIn('MACOS_VERIFICATION_EXECUTION_SECONDS', json.dumps(package))
-        self.assertIn('Run configured verification', json.dumps(verify))
-        self.assertNotIn('Run configured verification', json.dumps(package))
+        names = [step.get('name') for step in package['steps']]
+        self.assertLess(names.index('Run configured verification'), names.index('Build package'))
+        self.assertNotIn('actions/download-artifact', json.dumps(package))
+        self.assertEqual(sum('actions/checkout@' in step.get('uses', '') for step in package['steps']), 1)
 
     def test_single_macos_workflow_routes_validation_and_publication(self):
         caller = ROOT / "consumers/workflows/macos-app.yaml"
@@ -468,7 +468,7 @@ class PackagingTest(unittest.TestCase):
         build = ROOT / ".github/workflows/build_macos_app.yaml"
         shared = json.loads(subprocess.check_output(["yq", "-o=json", str(build)], text=True))
         self.assertEqual(shared['jobs']['package']['if'], '${{ !inputs.publish-release }}')
-        release_assets = json.dumps(shared['jobs']['verify'])
+        release_assets = json.dumps(shared['jobs']['package'])
         self.assertIn('release-please--branches--', release_assets)
         self.assertIn("github.event.pull_request.user.type == 'Bot'", release_assets)
         self.assertIn('github.event.pull_request.head.repo.full_name == github.repository', release_assets)
