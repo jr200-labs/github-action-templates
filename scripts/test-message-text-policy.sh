@@ -29,6 +29,16 @@ if BANNED_COMMIT_WORDS=forbidden "$policy" "commit message" "$custom" >/tmp/mess
 fi
 grep -q "blocked attribution term" /tmp/message-policy-custom.err
 
+configured_terms=" CaRgO ,cargos"
+printf '%s\n' 'ci: run cargo fmt' > "$good"
+BANNED_COMMIT_WORDS="$configured_terms" "$policy" "commit message" "$good"
+printf '%s\n' 'fix: update cargos' > "$bad"
+if BANNED_COMMIT_WORDS="$configured_terms" "$policy" "commit message" "$bad" 2>"$TMPDIR/blocked-cargos"; then
+    echo "expected cargos to remain blocked in commit text" >&2
+    exit 1
+fi
+grep -Fq "blocked attribution term(s): cargos" "$TMPDIR/blocked-cargos"
+
 for message in \
     "fix(openhands-standard): refresh codex-acp patch" \
     "fix(deps): update @openai/codex" \
@@ -45,6 +55,17 @@ fi
 
 metadata_workflow="$ROOT/.github/workflows/lint_pr_metadata.yaml"
 commit_workflow="$ROOT/.github/workflows/lint_commits.yaml"
+
+scan_metadata="$TMPDIR/scan-metadata.sh"
+yq -r '.jobs."banned-words".steps[0].run' "$metadata_workflow" > "$scan_metadata"
+PR_TITLE='ci: run cargo fmt' PR_BODY='Verified with Cargo.' \
+    BANNED_COMMIT_WORDS="$configured_terms" bash "$scan_metadata" > "$TMPDIR/metadata-allowed"
+if PR_TITLE='fix: update cargos' BANNED_COMMIT_WORDS="$configured_terms" \
+    bash "$scan_metadata" > "$TMPDIR/metadata-blocked"; then
+    echo "expected cargos to remain blocked in PR metadata" >&2
+    exit 1
+fi
+grep -Fq "PR title contains banned word(s): cargos" "$TMPDIR/metadata-blocked"
 
 # Renovate derives generated metadata and commit subjects from dependency
 # names. Both workflows must recognize the same trusted generated-PR shape and

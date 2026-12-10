@@ -53,6 +53,8 @@ jobs:
               local w
               w="$(echo "$raw" | xargs)"
               [ -z "$w" ] && continue
+              # Allow the Rust tool name even when a legacy CSV lists it.
+              case "$w" in [Cc][Aa][Rr][Gg][Oo]) continue ;; esac
               if printf '%s' "$text" | grep -iEqw -- "$w"; then
                 hits+=("$w")
               fi
