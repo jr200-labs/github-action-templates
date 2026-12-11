@@ -386,6 +386,7 @@ if sys.argv[1:3] == ['buildx', 'bake']:
 
     def test_seed_writer_and_reader_use_distinct_permissions(self):
         self.seed_fixture()
+        self.env['GAT_BAZEL_REMOTE_CACHE'] = 'true'
         self.env['GAT_DOCKER_SEED_MODE'] = 'write'
         result = self.run_verifier()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -394,7 +395,8 @@ if sys.argv[1:3] == ['buildx', 'bake']:
         self.assertEqual(result.returncode, 0, result.stderr)
         writer, probe, hit = [json.loads(line)['target'] for line in
                               (self.root / 'calls.bakes').read_text().splitlines()]
-        self.assertEqual(writer['seed']['secret'][0]['id'], 'gat_seed_writer')
+        self.assertEqual([secret['id'] for secret in writer['seed']['secret']],
+                         ['gat_seed_writer', 'gat_bazel_cache_rc', 'gat_bazel_cache_ca'])
         self.assertNotIn('secret', probe['seed'])
         self.assertNotIn('secret', hit['seed'])
         self.assertEqual(hit['image']['contexts']['gat-seed'], 'target:seed')

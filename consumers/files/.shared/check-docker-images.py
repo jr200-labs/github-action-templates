@@ -197,8 +197,10 @@ def seed_targets(entry, revision, write):
             # Presence authorizes an uncached compile. Its value is unused.
             marker = base.parent / 'writer'
             marker.write_text('default branch seed\n')
-            seed['secret'] = [{'id': 'gat_seed_writer', 'src': str(marker)}]
+            cache_secrets = bazel_cache_secrets()
+            seed['secret'] = [{'id': 'gat_seed_writer', 'src': str(marker)}, *cache_secrets]
             read_paths.append(marker)
+            read_paths.extend(Path(secret['src']) for secret in cache_secrets)
         yield {'seed': seed, 'image': target(Path.cwd(), 'ci-seeded-image')}, read_paths, target
 
 
