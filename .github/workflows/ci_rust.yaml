@@ -38,14 +38,27 @@ jobs:
             echo "::error::Add .bazelversion, MODULE.bazel, and MODULE.bazel.lock, or set rust-bazel: false in .github/.shared-config.yaml."
             exit 1
           }
+      - name: Select Bazel cache
+        id: bazel-cache
+        if: inputs.bazel && !inputs.format-only
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux && -r /etc/bazel.bazelrc && \
+                -r /etc/bazel-cache/remote.bazelrc && -r /etc/bazel-cache/ca.crt ]] &&
+             mountpoint -q "$HOME/.cache/bazel-repository/content_addressable"; then
+            echo 'archives=false' >> "$GITHUB_OUTPUT"
+            echo "Using the runner's mounted Bazel repository cache and remote action cache."
+          else
+            echo 'archives=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: bazel-contrib/setup-bazel@0.19.2
         if: inputs.bazel && !inputs.format-only
         with:
           bazelisk-version: 1.31.0
-          bazelisk-cache: true
-          repository-cache: true
-          disk-cache: true
-          cache-save: ${{ github.ref_name == github.event.repository.default_branch && github.event_name != 'pull_request' }}
+          bazelisk-cache: ${{ steps.bazel-cache.outputs.archives }}
+          repository-cache: ${{ steps.bazel-cache.outputs.archives }}
+          disk-cache: ${{ steps.bazel-cache.outputs.archives }}
+          cache-save: ${{ steps.bazel-cache.outputs.archives == 'true' && github.ref_name == github.event.repository.default_branch && github.event_name != 'pull_request' }}
       - name: Build, lint, and test with Bazel
         if: inputs.bazel && !inputs.format-only
         shell: bash
