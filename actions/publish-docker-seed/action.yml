@@ -15,4 +15,9 @@ runs:
   steps:
     - id: publish
       shell: bash
-      run: python3 "$GITHUB_ACTION_PATH/publish.py"
+      run: |
+        export GAT_BAZEL_REMOTE_CACHE=false
+        if [ -r /etc/bazel-cache/remote.bazelrc ] && [ -r /etc/bazel-cache/ca.crt ]; then
+          export GAT_BAZEL_REMOTE_CACHE=true
+        fi
+        python3 "$GITHUB_ACTION_PATH/publish.py"

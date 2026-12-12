@@ -86,6 +86,11 @@ def publish():
         if revision_arg and revision_arg not in image['args']:
             image['args'][revision_arg] = revision
         image['secret'] = ['id=ghcr_token,env=PUBLISH_TOKEN'] if secrets else []
+        if catalog.get('ci-bazel-cache', entry.get('ci-seed-preset') == 'rust-bazel') is True:
+            for cache_secret in ci['bazel_cache_secrets']():
+                source = cache_secret['src']
+                read_paths.append(Path(source))
+                image['secret'].append(f"id={cache_secret['id']},src={source}")
         netrc = Path('/tmp/.netrc')
         if netrc.is_file():
             read_paths.append(netrc)
