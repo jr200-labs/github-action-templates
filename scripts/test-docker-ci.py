@@ -455,7 +455,9 @@ if sys.argv[1:3] == ['buildx', 'bake']:
         self.assertEqual(cleanup[:2], ['image', 'rm'])
 
     def test_release_seed_publishes_the_current_revision_and_falls_back_on_miss(self):
-        self.seed_fixture(name='service', **{'publish-seed': True, 'ci-revision-arg': 'APP_REVISION'})
+        self.seed_fixture(name='service', **{
+            'publish-seed': True, 'ci-seed-preset': 'rust-bazel', 'ci-revision-arg': 'APP_REVISION',
+        })
         subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
                         '-c', 'core.hooksPath=/dev/null', 'commit', '--allow-empty', '-qm', 'release'],
                        cwd=self.root, check=True)
@@ -480,18 +482,34 @@ if sys.argv[-1] == 'image':
             PUBLISH_SOURCE_SHA=revision, PUBLISH_DEFAULT_BRANCH='main',
             PUBLISH_BUILDER='managed', PUBLISH_LABELS='{"labels":{}}',
             REGISTRY_IMAGE='ghcr.io/example/service', IMAGE_DIGEST=digest, GITHUB_OUTPUT=str(output),
+            GAT_BAZEL_REMOTE_CACHE='true',
         )
         command = ['python3', str(ROOT / 'actions/publish-docker-seed/publish.py')]
         result = subprocess.run(command, cwd=self.root, env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f'digest={digest}', output.read_text())
         self.assertEqual([command[-1] for command in self.calls()], ['seed', 'image'])
+        probe, image = self.calls()
+        cache_sources = ['/etc/bazel-cache/remote.bazelrc', '/etc/bazel-cache/ca.crt']
+        for source in cache_sources:
+            self.assertNotIn(f'fs.read={source}', probe)
+            self.assertIn(f'fs.read={source}', image)
         graph = json.loads((self.root / 'calls.bakes').read_text().splitlines()[-1])['target']
         self.assertNotIn('secret', graph['seed'])
         self.assertEqual(graph['image']['contexts']['gat-seed'], 'target:seed')
         self.assertEqual(graph['image']['args']['APP_REVISION'], revision)
         self.assertEqual(graph['image']['args']['SOURCE_REVISION'], revision)
+        self.assertIn('id=ghcr_token,env=PUBLISH_TOKEN', graph['image']['secret'])
+        self.assertIn(f'id=gat_bazel_cache_rc,src={cache_sources[0]}', graph['image']['secret'])
+        self.assertIn(f'id=gat_bazel_cache_ca,src={cache_sources[1]}', graph['image']['secret'])
         self.assertIn('push-by-digest=true', graph['image']['output'][0])
+
+        (self.root / 'calls.bakes').unlink()
+        result = subprocess.run(command, cwd=self.root, env={**self.env, 'GAT_BAZEL_REMOTE_CACHE': 'false'},
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        graph = json.loads((self.root / 'calls.bakes').read_text().splitlines()[-1])['target']
+        self.assertFalse(any('gat_bazel_cache_' in secret for secret in graph['image']['secret']))
 
         output.unlink()
         self.log.unlink()
