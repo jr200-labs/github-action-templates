@@ -27,7 +27,7 @@ class Loader(yaml.BaseLoader):
         return result
 
 
-PROFILE = r"fromJSON\(vars\.RUNNER_PROFILES\)\[vars\.RUNNER_PROFILE\]\.(?:default|heavy|publish|macos)"
+PROFILE = r"fromJSON\(vars\.RUNNER_PROFILES\)\[vars\.RUNNER_PROFILE\]\.(?:default|heavy|macos)"
 SELECTOR = re.compile(r"\$\{\{\s*(.*?)\s*\}\}", re.DOTALL)
 
 
