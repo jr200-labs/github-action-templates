@@ -16,4 +16,4 @@ jobs:
     uses: jr200-labs/github-action-templates/.github/workflows/ci_docker.yaml@master
     with:
       prepare-base-seed: true
-      runner: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
+      runner: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].heavy || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
