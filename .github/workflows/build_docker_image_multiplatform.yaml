@@ -327,11 +327,18 @@ jobs:
         if: steps.git-auth.outputs.token != ''
         run: printf 'machine github.com\nlogin x-access-token\npassword %s\n' "${{ steps.git-auth.outputs.token }}" > /tmp/.netrc
 
+      - name: Select the runner Bazel cache
+        id: runner-bazel
+        uses: jr200-labs/github-action-templates/actions/docker-bazel-cache@master
+        with:
+          context: ${{ inputs.context }}
+
       - name: Try immutable release build seed
         id: seeded-build
         if: steps.buildkit.outputs.mode == 'remote' && inputs.source-sha != ''
         uses: jr200-labs/github-action-templates/actions/publish-docker-seed@master
         env:
+          GAT_BAZEL_REMOTE_CACHE: ${{ steps.runner-bazel.outputs.mode == 'remote' }}
           RUNNER_ARCH: ${{ runner.arch }}
           PUBLISH_AMD64: ${{ steps.platforms.outputs.amd64 }}
           PUBLISH_ARM64: ${{ steps.platforms.outputs.arm64 }}
@@ -373,6 +380,7 @@ jobs:
             SOURCE_DIRTY=${{ steps.source-provenance.outputs.dirty }}
           secret-files: |
             netrc=/tmp/.netrc
+            ${{ steps.runner-bazel.outputs.secret-files }}
           secrets: |
             ${{ secrets.build_secrets }}
           build-contexts: |
@@ -403,6 +411,7 @@ jobs:
             SOURCE_DIRTY=${{ steps.source-provenance.outputs.dirty }}
           secret-files: |
             netrc=/tmp/.netrc
+            ${{ steps.runner-bazel.outputs.secret-files }}
           secrets: |
             ${{ secrets.build_secrets }}
           build-contexts: |

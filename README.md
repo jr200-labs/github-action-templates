@@ -238,11 +238,11 @@ workflow leaves the CI arguments unset.
 
 ### Reuse Bazel outputs between image checks
 
-Caching is enabled by default for the `rust-release-image` group when a
-checked Dockerfile declares `ARG GAT_BAZEL_DISK_CACHE`. Set
-`ci-bazel-cache: false` in `.github/images.yaml` to disable it. Other Bazel
-images can enable it with `ci-bazel-cache: true`. In the Dockerfile's Bazel
-build stage, use:
+Docker CI and publication supply the runner's remote Bazel cache by default
+for local builds when the runner provides its configuration. Set
+`ci-bazel-cache: false` in `.github/images.yaml` to opt out. No immutable
+build seed is required. To use the cache, declare these mounts in the
+Dockerfile's Bazel build stage:
 
 ```dockerfile
 ARG GAT_BAZEL_DISK_CACHE
@@ -259,9 +259,10 @@ configuration on runners that build pull requests. Cache writers can
 populate the same cache from trusted builds with the same Bazel and
 toolchain settings.
 
-For a per-job builder without the runner configuration, GAT loads Bazel's
-disk cache from GitHub Actions before the build and saves it after a successful
-default-branch run. Pull requests restore the cache. The cache key follows
+For a per-job CI builder without the runner configuration, a Dockerfile with
+`ARG GAT_BAZEL_DISK_CACHE` uses the GitHub Actions disk cache. Default-branch
+CI saves that cache after a successful run and pull requests can restore it.
+The cache key follows
 dependency and toolchain inputs, so app-only edits can use the same archive.
 Only cache outputs whose contents can be read by the repository's pull-request
 jobs. Check Bazel's process summary for cache hits after changing an app source

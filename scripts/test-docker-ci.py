@@ -360,6 +360,41 @@ sys.exit(23 if name == 'first' else 0)
         self.assertIn('--cache-from', self.calls()[0])
         self.assertNotIn('--cache-to', self.calls()[0])
 
+    def test_docker_runner_bazel_cache_defaults_and_opt_out(self):
+        cache = self.root / 'runner-cache'
+        cache.mkdir()
+        (cache / 'remote.bazelrc').touch()
+        (cache / 'ca.crt').touch()
+        script = subprocess.check_output(
+            ['yq', '.runs.steps[] | select(.id == "cache").run',
+             str(ROOT / 'actions/docker-bazel-cache/action.yml')],
+            text=True,
+        ).replace('/etc/bazel-cache', str(cache))
+        output = self.root / 'outputs'
+        env = dict(self.env, GITHUB_OUTPUT=str(output), BUILD_CONTEXT='.')
+        catalog = self.root / '.github/images.yaml'
+        subprocess.run(['bash', '-e', '-c', script], cwd=self.root, env=env, check=True)
+        self.assertIn('mode=remote', output.read_text())
+        output.unlink()
+
+        self.catalog([{}])
+        subprocess.run(['bash', '-e', '-c', script], cwd=self.root, env=env, check=True)
+        self.assertIn(f'gat_bazel_cache_rc={cache}/remote.bazelrc', output.read_text())
+        self.assertIn(f'gat_bazel_cache_ca={cache}/ca.crt', output.read_text())
+        catalog.write_text('ci-bazel-cache: false\n')
+        output.unlink()
+        subprocess.run(['bash', '-e', '-c', script], cwd=self.root, env=env, check=True)
+        self.assertEqual(output.read_text().strip(), 'mode=disabled')
+
+        output.unlink()
+        catalog.unlink()
+        subprocess.run(['bash', '-e', '-c', script], cwd=self.root,
+                       env={**env, 'BUILD_CONTEXT': 'https://example.invalid/repo.git'}, check=True)
+        self.assertFalse(output.exists())
+        (cache / 'ca.crt').unlink()
+        subprocess.run(['bash', '-e', '-c', script], cwd=self.root, env=env, check=True)
+        self.assertFalse(output.exists())
+
     def test_push_seed_uses_the_first_parent_without_changing_checkout(self):
         script = subprocess.check_output(
             ['yq', '.runs.steps[] | select(.id == "push-seed").run',
@@ -480,7 +515,7 @@ if sys.argv[1:3] == ['buildx', 'bake']:
 
     def test_release_seed_publishes_the_current_revision_and_falls_back_on_miss(self):
         self.seed_fixture(name='service', **{
-            'publish-seed': True, 'ci-seed-preset': 'rust-bazel', 'ci-revision-arg': 'APP_REVISION',
+            'publish-seed': True, 'ci-revision-arg': 'APP_REVISION',
         })
         subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
                         '-c', 'core.hooksPath=/dev/null', 'commit', '--allow-empty', '-qm', 'release'],
