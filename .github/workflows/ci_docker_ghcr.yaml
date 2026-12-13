@@ -23,12 +23,15 @@ permissions:
 jobs:
   image:
     if: >-
-      !inputs.prepare-base-seed ||
-      ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == github.event.repository.default_branch)
+      (!inputs.prepare-base-seed ||
+       ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == github.event.repository.default_branch)) &&
+      !(vars.BAZEL_CACHE_WRITE == 'true' && !inputs.prepare-base-seed &&
+        (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+        github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     runs-on: ${{ inputs.runner }}
     # A manual default-branch run can populate the cache from a cold builder.
     timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.DOCKER_CI_TIMEOUT_MINUTES || '0') || ((inputs.prepare-base-seed || (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch)) && 30 || 10) }}
-    steps:
+    steps: &image_steps
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -53,3 +56,15 @@ jobs:
           prepare-base-seed: ${{ inputs.prepare-base-seed }}
           managed-builder: ${{ steps.managed.outcome == 'success' && steps.managed.outputs.builder || '' }}
           rust-format: ${{ inputs.rust-format }}
+          bazel-cache-authorization: ${{ github.job == 'image-cache-writer' && secrets.BAZEL_CACHE_AUTHORIZATION || '' }}
+
+  image-cache-writer:
+    if: >-
+      vars.BAZEL_CACHE_WRITE == 'true' && !inputs.prepare-base-seed &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.DOCKER_CI_TIMEOUT_MINUTES || '0') || (github.event_name == 'workflow_dispatch' && 30 || 10) }}
+    environment:
+      name: bazel-cache-writer
+    steps: *image_steps

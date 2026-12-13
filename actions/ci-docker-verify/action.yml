@@ -10,6 +10,9 @@ inputs:
   rust-format:
     description: Check workspace formatting for a Rust image built and tested in this job.
     default: 'false'
+  bazel-cache-authorization:
+    description: Optional authorization from the protected cache writer environment.
+    default: ''
 runs:
   using: composite
   steps:
@@ -108,6 +111,8 @@ runs:
       env:
         GAT_BAZEL_DISK_CACHE: ${{ steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success' }}
         GAT_BAZEL_REMOTE_CACHE: ${{ steps.runner-bazel.outputs.mode == 'remote' }}
+        GAT_DEFAULT_BRANCH_REF: refs/heads/${{ github.event.repository.default_branch }}
+        BAZEL_CACHE_AUTHORIZATION: ${{ inputs.bazel-cache-authorization }}
         GAT_DOCKER_SEED_MODE: ${{ inputs.prepare-base-seed == 'true' && 'write' || 'read' }}
         GAT_DOCKER_SEED_REVISION: ${{ inputs.prepare-base-seed == 'true' && github.sha || github.event.pull_request.base.sha || steps.push-seed.outputs.revision }}
         GAT_DOCKER_SEED_BUILDER: ${{ inputs.managed-builder }}
@@ -115,7 +120,7 @@ runs:
         GAT_DOCKER_CACHE_DIR: ${{ runner.temp }}/gat-image-cache
         GAT_DOCKER_CACHE_EXPORT: ${{ steps.image-cache.outputs.enabled == 'true' && steps.buildx.outcome == 'success' && github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && steps.restore.outputs.cache-hit != 'true' }}
       shell: bash
-      run: python3 .shared/check-docker-images.py
+      run: bash "$GITHUB_ACTION_PATH/run-verifier.sh"
 
     - name: Save image layers
       if: steps.image-cache.outputs.enabled == 'true' && steps.buildx.outcome == 'success' && github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && steps.restore.outputs.cache-hit != 'true'
