@@ -137,6 +137,8 @@ rust-bazel-targets:
 ```
 
 Set `rust-bazel: false` to retain the Cargo build, lint, and test steps.
+Shared Cargo CI sets `debug = "line-tables-only"` for the dev and test
+profiles. On Linux and macOS it also sets `split-debuginfo = "unpacked"`.
 Existing generated workflows continue using Cargo until synced. Configure any
 shared remote Bazel cache on the runners or in the repository's Bazel settings.
 The shared Rust workflow restores Bazel downloads and build outputs by default

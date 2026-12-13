@@ -82,6 +82,19 @@ jobs:
             -- "${targets[@]}" || status=$?
           # Bazel returns 4 after a successful build when there are no tests.
           if [[ "$status" != 4 ]]; then exit "$status"; fi
+      - name: Configure Cargo CI debug information
+        if: ${{ !inputs.bazel && !inputs.format-only }}
+        shell: bash
+        run: |
+          {
+            echo 'CARGO_PROFILE_DEV_DEBUG=line-tables-only'
+            echo 'CARGO_PROFILE_TEST_DEBUG=line-tables-only'
+            # Unpacked debug information is supported on Linux and macOS.
+            if [[ "$RUNNER_OS" == Linux || "$RUNNER_OS" == macOS ]]; then
+              echo 'CARGO_PROFILE_DEV_SPLIT_DEBUGINFO=unpacked'
+              echo 'CARGO_PROFILE_TEST_SPLIT_DEBUGINFO=unpacked'
+            fi
+          } >> "$GITHUB_ENV"
       - name: Prepare lockfile for new crates
         if: ${{ !inputs.bazel && !inputs.format-only }}
         run: test -f Cargo.lock || cargo generate-lockfile
