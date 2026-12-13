@@ -270,6 +270,17 @@ configuration on runners that build pull requests. Cache writers can
 populate the same cache from trusted builds with the same Bazel and
 toolchain settings.
 
+To enable uploads, provision the repository's `bazel-cache-writer` GitHub
+environment with the `BAZEL_CACHE_AUTHORIZATION` secret, restrict the
+environment to the default branch, and set the repository variable
+`BAZEL_CACHE_WRITE` to `true`. The normal default-branch Docker
+verification job then mounts a temporary writer configuration through the
+existing Bazel BuildKit secret. This works with or without image seeds.
+Pull requests and separate seed preparation use the runner's read-only
+configuration. Only results executed by the authorized Bazel build can be
+uploaded. A manual run of the normal Docker CI workflow from the default branch
+uses the ordinary image build and can warm a cold cache.
+
 For a per-job CI builder without the runner configuration, a Dockerfile with
 `ARG GAT_BAZEL_DISK_CACHE` uses the GitHub Actions disk cache. Default-branch
 CI saves that cache after a successful run and pull requests can restore it.

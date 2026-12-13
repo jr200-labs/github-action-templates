@@ -131,6 +131,65 @@ if sys.argv[1] == 'build' and os.environ.get('FAIL_BUILD'):
         self.assertIn('id=gat_bazel_cache_rc,src=/etc/bazel-cache/remote.bazelrc', build)
         self.assertIn('id=gat_bazel_cache_ca,src=/etc/bazel-cache/ca.crt', build)
         self.assertNotIn('GAT_BAZEL_DISK_CACHE=/var/cache/gat-bazel', build)
+        self.log.unlink()
+        writer_rc = self.root / 'writer.bazelrc'
+        self.env['GAT_BAZEL_CACHE_WRITE_RC'] = str(writer_rc)
+        result = self.run_verifier()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f'id=gat_bazel_cache_rc,src={writer_rc}', self.calls()[0])
+
+    def test_cache_writer_is_scoped_to_default_branch_verification(self):
+        reader = self.root / 'reader.bazelrc'
+        reader.write_text('build --remote_upload_local_results=false\n')
+        wrapper = ((ROOT / 'actions/ci-docker-verify/run-verifier.sh').read_text()
+                   .replace('/etc/bazel-cache/remote.bazelrc', str(reader)))
+        (self.root / '.shared/check-docker-images.py').write_text("""
+import json
+import os
+from pathlib import Path
+
+config = os.environ.get('GAT_BAZEL_CACHE_WRITE_RC')
+path = Path(config) if config else None
+print(json.dumps({
+    'authorization_exported': 'BAZEL_CACHE_AUTHORIZATION' in os.environ,
+    'path': config,
+    'config': path.read_text() if path else None,
+    'mode': path.stat().st_mode & 0o777 if path else None,
+}))
+""")
+        env = dict(self.env, GITHUB_EVENT_NAME='push', GITHUB_REF='refs/heads/main',
+                   GAT_DEFAULT_BRANCH_REF='refs/heads/main', GAT_BAZEL_REMOTE_CACHE='true',
+                   GAT_DOCKER_SEED_MODE='read', RUNNER_TEMP=str(self.root),
+                   BAZEL_CACHE_AUTHORIZATION='Basic dGVzdA==')
+        for event in ['push', 'workflow_dispatch']:
+            with self.subTest(event=event):
+                result = subprocess.run(['bash', '-c', wrapper], cwd=self.root,
+                                        env={**env, 'GITHUB_EVENT_NAME': event},
+                                        text=True, capture_output=True, check=True)
+                output = json.loads(result.stdout)
+                self.assertFalse(output['authorization_exported'])
+                self.assertEqual(output['mode'], 0o600)
+                self.assertIn('build --remote_cache_header="Authorization=Basic dGVzdA=="', output['config'])
+                self.assertTrue(output['config'].endswith('build --remote_upload_local_results=true\n'))
+                self.assertFalse(Path(output['path']).exists())
+
+        for overrides in [{'GITHUB_EVENT_NAME': 'pull_request'},
+                          {'GITHUB_REF': 'refs/heads/Main'},
+                          {'GAT_DOCKER_SEED_MODE': 'write'},
+                          {'GAT_BAZEL_REMOTE_CACHE': 'false'},
+                          {'BAZEL_CACHE_AUTHORIZATION': ''}]:
+            with self.subTest(overrides=overrides):
+                result = subprocess.run(['bash', '-c', wrapper], cwd=self.root,
+                                        env={**env, **overrides}, text=True, capture_output=True, check=True)
+                output = json.loads(result.stdout)
+                self.assertFalse(output['authorization_exported'])
+                self.assertIsNone(output['path'])
+
+        result = subprocess.run(['bash', '-c', wrapper], cwd=self.root,
+                                env={**env, 'BAZEL_CACHE_AUTHORIZATION': 'invalid\noption'},
+                                text=True, capture_output=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout.strip(), '::error::Invalid Bazel cache authorization header')
 
     def test_group_sync_and_check_install_canonical_files(self):
         self.sync('--check')
@@ -447,6 +506,8 @@ if sys.argv[1:3] == ['buildx', 'bake']:
     def test_seed_writer_and_reader_use_distinct_permissions(self):
         self.seed_fixture()
         self.env['GAT_BAZEL_REMOTE_CACHE'] = 'true'
+        writer_rc = self.root / 'writer.bazelrc'
+        self.env['GAT_BAZEL_CACHE_WRITE_RC'] = str(writer_rc)
         self.env['GAT_DOCKER_SEED_MODE'] = 'write'
         result = self.run_verifier()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -457,10 +518,12 @@ if sys.argv[1:3] == ['buildx', 'bake']:
                               (self.root / 'calls.bakes').read_text().splitlines()]
         self.assertEqual([secret['id'] for secret in writer['seed']['secret']],
                          ['gat_seed_writer', 'gat_bazel_cache_rc', 'gat_bazel_cache_ca'])
+        self.assertEqual(writer['seed']['secret'][1]['src'], '/etc/bazel-cache/remote.bazelrc')
         self.assertNotIn('secret', probe['seed'])
         self.assertNotIn('secret', hit['seed'])
         self.assertEqual(hit['image']['contexts']['gat-seed'], 'target:seed')
         self.assertEqual(hit['image']['target'], 'ci-seeded-image')
+        self.assertIn({'id': 'gat_bazel_cache_rc', 'src': str(writer_rc)}, hit['image']['secret'])
 
     def test_rust_bazel_seed_preset_detects_release_manifest_drift(self):
         manifest = self.root / '.bazel-release'
