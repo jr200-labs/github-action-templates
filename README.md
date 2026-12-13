@@ -324,7 +324,8 @@ Buildx setup failures fall back to the local Docker build. Cache misses build
 normally.
 
 Set `ci-managed-buildkit: true` alongside `ci-cache: true` to prefer the
-runner-provided BuildKit service for same-repository pull requests. The image
+runner-provided BuildKit service for same-repository pull requests and
+default-branch pushes. The image
 is loaded into local Docker for the same smoke test. If the managed builder
 cannot be configured or connected, the job uses the per-job builder and
 restores the archive. Manual default-branch dispatches seed the archive.
@@ -362,8 +363,9 @@ Use the Docker-based check for assertions that require container-engine APIs.
 The default-branch push job builds the `ci-base-seed` Dockerfile target from
 the merged revision on the managed builder. The instruction that compiles
 first-party sources must use `RUN --mount=type=secret,id=gat_seed_writer,required=true`.
-Only the writer supplies this presence marker. On same-repository PRs, CI
-archives the PR's base SHA and probes that target without the marker. A miss
+Only the writer supplies this presence marker. CI uses the PR base on
+same-repository PRs and the checked-out commit's first parent on default-branch
+pushes. It probes that revision without the marker. A miss
 uses the regular production build. On a hit, Bake supplies the seed as the
 named context `gat-seed` to `ci-seeded-image`. This target should inherit a
 private writable layer from the seed, synchronize changed and deleted inputs,

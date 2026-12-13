@@ -360,6 +360,30 @@ sys.exit(23 if name == 'first' else 0)
         self.assertIn('--cache-from', self.calls()[0])
         self.assertNotIn('--cache-to', self.calls()[0])
 
+    def test_push_seed_uses_the_first_parent_without_changing_checkout(self):
+        script = subprocess.check_output(
+            ['yq', '.runs.steps[] | select(.id == "push-seed").run',
+             str(ROOT / 'actions/ci-docker-verify/action.yml')],
+            text=True,
+        )
+        output = self.root / 'outputs'
+        env = dict(self.env, GITHUB_OUTPUT=str(output))
+        git = ['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+               '-c', 'core.hooksPath=/dev/null']
+
+        subprocess.run([*git, 'commit', '--allow-empty', '-qm', 'test: base'], cwd=self.root, check=True)
+        base = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=self.root, text=True).strip()
+        subprocess.run(['bash', '-e', '-c', script], cwd=self.root, env=env, check=True)
+        self.assertFalse(output.exists())
+
+        subprocess.run([*git, 'commit', '--allow-empty', '-qm', 'test: merged revision'],
+                       cwd=self.root, check=True)
+        merged = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=self.root, text=True).strip()
+        subprocess.run(['bash', '-e', '-c', script], cwd=self.root, env=env, check=True)
+        self.assertEqual(output.read_text().strip(), f'revision={base}')
+        self.assertEqual(subprocess.check_output(['git', 'rev-parse', 'HEAD'],
+                                                 cwd=self.root, text=True).strip(), merged)
+
     def seed_fixture(self, *, explicit_inputs=True, **entry):
         seed = {'ci-seed-inputs': ['Cargo.lock']} if explicit_inputs else {}
         self.catalog([{**seed, 'smoke-test': ['/bin/true'], **entry}])

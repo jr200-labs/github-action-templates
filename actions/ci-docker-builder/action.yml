@@ -21,9 +21,19 @@ runs:
 
     - name: Detect runner-provided BuildKit
       id: managed-config
-      if: steps.image-cache.outputs.managed == 'true' && (inputs.prepare-base-seed == 'true' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
+      if: >-
+        steps.image-cache.outputs.managed == 'true' &&
+        (inputs.prepare-base-seed == 'true' ||
+         (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+         (github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
       shell: bash
+      env:
+        DEFAULT_BRANCH_REF: refs/heads/${{ github.event.repository.default_branch }}
       run: |
+        # GitHub expressions compare strings case-insensitively. Git refs do not.
+        if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" != "$DEFAULT_BRANCH_REF" ]]; then
+          exit 0
+        fi
         if [ -z "${BUILDKIT_ENDPOINT:-}" ] || [ -z "${BUILDKIT_SERVER_NAME:-}" ] || [ -z "${BUILDKIT_TLS_DIR:-}" ]; then
           echo "::notice::Runner-provided BuildKit is unavailable. Using the per-job builder."
           exit 0
