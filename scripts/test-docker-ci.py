@@ -348,8 +348,12 @@ sys.exit(23 if name == 'first' else 0)
             'ref: fixture\nworkflows: [docker-ci, docker-ci-seed]\n'
             'docker-ci-ghcr-read: true\ndocker-ci-timeout-minutes: 45\n'
             'docker-ci-paths-ignore: ["docs/*.md"]\n')
+        old_caller = self.root / '.github/workflows/ci-docker-seed.yaml'
+        old_caller.write_text('# GENERATED/SHARED WORKFLOW: copied into consuming repos by sync-shared.\n')
         self.sync()
         self.sync('--check')
+        self.assertFalse(old_caller.exists())
+
         def caller(name):
             return json.loads(subprocess.check_output(
                 ['yq', '-o=json', str(self.root / f'.github/workflows/{name}.yaml')], text=True))
@@ -358,14 +362,12 @@ sys.exit(23 if name == 'first' else 0)
         self.assertEqual(pr['jobs']['ci']['with']['timeout-minutes'], 45)
         self.assertEqual(pr['permissions']['packages'], 'read')
         self.assertIn('ci_docker_ghcr.yaml', pr['jobs']['ci']['uses'])
-        seed = caller('ci-docker-seed')
-        self.assertEqual(seed['jobs']['ci']['with']['timeout-minutes'], 45)
-        self.assertNotIn('packages', seed['permissions'])
+        self.assertTrue(pr['jobs']['ci']['with']['seed-before-verify'])
+        self.assertIn('github.event.repository.default_branch', pr['jobs']['ci']['if'])
         self.assertEqual(pr['on']['pull_request']['paths-ignore'], ['docs/*.md'])
-        self.assertEqual(seed['on']['push']['paths-ignore'], ['docs/*.md'])
-        self.assertEqual(seed['on']['push']['branches'], ['**'])
+        self.assertEqual(pr['on']['push']['paths-ignore'], ['docs/*.md'])
+        self.assertEqual(pr['on']['push']['branches'], ['**'])
         self.assertIn('workflow_dispatch', pr['on'])
-        self.assertIn('workflow_dispatch', seed['on'])
 
     def test_nested_default_dockerfile(self):
         result = self.run_verifier()
@@ -462,7 +464,8 @@ sys.exit(23 if name == 'first' else 0)
             text=True,
         )
         output = self.root / 'outputs'
-        env = dict(self.env, GITHUB_OUTPUT=str(output))
+        env = dict(self.env, GITHUB_OUTPUT=str(output), GITHUB_REF='refs/heads/main',
+                   DEFAULT_BRANCH_REF='refs/heads/main', SEED_BEFORE_VERIFY='false')
         git = ['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
                '-c', 'core.hooksPath=/dev/null']
 
@@ -478,6 +481,16 @@ sys.exit(23 if name == 'first' else 0)
         self.assertEqual(output.read_text().strip(), f'revision={base}')
         self.assertEqual(subprocess.check_output(['git', 'rev-parse', 'HEAD'],
                                                  cwd=self.root, text=True).strip(), merged)
+
+        output.unlink()
+        env['SEED_BEFORE_VERIFY'] = 'true'
+        subprocess.run(['bash', '-e', '-c', script], cwd=self.root, env=env, check=True)
+        self.assertEqual(output.read_text().splitlines(), [f'revision={merged}', 'prepare=true'])
+
+        output.unlink()
+        env['GITHUB_REF'] = 'refs/heads/MAIN'
+        subprocess.run(['bash', '-e', '-c', script], cwd=self.root, env=env, check=True)
+        self.assertFalse(output.exists())
 
     def seed_fixture(self, *, explicit_inputs=True, **entry):
         seed = {'ci-seed-inputs': ['Cargo.lock']} if explicit_inputs else {}

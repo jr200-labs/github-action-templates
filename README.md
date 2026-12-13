@@ -304,7 +304,8 @@ The canonical caller uses the shared `ci_docker.yaml` reusable with contents-rea
 permission and the configured default runner. It builds and smoke-tests images
 without registry login, publication or artifact uploads. The ten-minute PR job limit includes smoke
 tests. Manual runs on the default branch have a 30-minute limit for cold cache
-seeding. Docker, Python 3 and yq must be installed on the runner.
+seeding. The combined seed and image verification job has a 45-minute
+default limit on the default branch. Docker, Python 3 and yq must be installed on the runner.
 
 The verifier uses `.github/images.yaml`, the same catalog as publication. Without
 a catalog, it builds `Dockerfile` or `docker/Dockerfile` with the repository root
@@ -364,13 +365,17 @@ in `.github/.shared-config.yaml` at a shared release containing the seed group
 (first released in `shared-v0.1.105`). Run `./scripts/sync-shared` and
 `./scripts/sync-shared --check`. The pin selects the distributed callers and
 verifier. The generated Rust and Docker callers invoke GAT reusable workflows
-at `@master`. Make shared changes in GAT and sync the consumer copies.
+at `@master`. Make shared changes in GAT and sync the consumer copies. The
+`docker-ci-seed` group adds seed preparation to `ci-docker`. Sync removes the
+older generated `ci-docker-seed.yaml` caller.
 
 Set `ci-cache: true` and `ci-managed-buildkit: true` at the top level of
 `.github/images.yaml`. The selected runner must have the managed BuildKit
 endpoint, server name and client TLS files. A PR can fall back to an ordinary
 build if the managed builder is unavailable. An opted-in seed writer requires
-that builder. Declare the image's smoke command and compatibility inputs under
+that builder. If the managed builder is unavailable, the combined job skips
+seed preparation and verifies the ordinary build. Declare the image's smoke
+command and compatibility inputs under
 `images[]`. Spindle lists `Cargo.lock`, `Cargo.toml`, `:(glob)**/Cargo.toml`,
 `rust-toolchain.toml`, and `.cargo` in `ci-seed-inputs`. Changes to the
 Dockerfile or image catalog also select the ordinary build.
@@ -383,12 +388,13 @@ the image. On a miss, the verifier loads the production image and runs the
 required `smoke-test` command. Both paths should exercise the same behavior.
 Use the Docker-based check for assertions that require container-engine APIs.
 
-The default-branch push job builds the `ci-base-seed` Dockerfile target from
-the merged revision on the managed builder. The instruction that compiles
+On default-branch pushes and manual runs, the Docker CI job builds the
+`ci-base-seed` Dockerfile target from the checked-out revision on the managed
+builder, then verifies the image from that seed in the same job. The instruction that compiles
 first-party sources must use `RUN --mount=type=secret,id=gat_seed_writer,required=true`.
-Only the writer supplies this presence marker. CI uses the PR base on
-same-repository PRs and the checked-out commit's first parent on default-branch
-pushes. It probes that revision without the marker. A miss
+Only the seed preparation step supplies this presence marker. Same-repository
+PRs probe the PR base without the marker. Default-branch image verification
+probes the seed prepared for the current commit. A miss
 uses the regular production build. On a hit, Bake supplies the seed as the
 named context `gat-seed` to `ci-seeded-image`. This target should inherit a
 private writable layer from the seed, synchronize changed and deleted inputs,
@@ -553,8 +559,8 @@ budget. Sync the callers after changing either setting.
 
 Set `docker-ci-paths-ignore` in the shared config to a list of GitHub Actions
 path patterns for files that neither the image nor the workspace checks consume.
-PR image checks and push seed preparation skip events whose changed files
-all match. Mixed edits and manual dispatch still run. Use event-level filters
+PR image checks and combined default-branch push jobs skip events whose
+changed files all match. Mixed edits and manual dispatch still run. Use event-level filters
 when branch protection permits the image check to be absent.
 
 ### Standalone Node integration CI

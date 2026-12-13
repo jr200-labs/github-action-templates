@@ -6,6 +6,9 @@ on:
       prepare-base-seed:
         type: boolean
         default: false
+      seed-before-verify:
+        type: boolean
+        default: false
       rust-format:
         type: boolean
         default: false
@@ -31,8 +34,12 @@ jobs:
       group: ${{ format('image-ci:{0}:{1}', github.workflow_ref, github.event.pull_request.number || github.run_id) }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ${{ inputs.runner }}
-    # A manual default-branch run can populate the cache from a cold builder.
-    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.DOCKER_CI_TIMEOUT_MINUTES || '0') || ((inputs.prepare-base-seed || (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch)) && 30 || 10) }}
+    timeout-minutes: >-
+      ${{ inputs.timeout-minutes || fromJSON(vars.DOCKER_CI_TIMEOUT_MINUTES || '0') ||
+          (inputs.seed-before-verify && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+            github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && 45) ||
+          ((inputs.prepare-base-seed || (github.event_name == 'workflow_dispatch' &&
+            github.ref_name == github.event.repository.default_branch)) && 30 || 10) }}
     steps: &image_steps
       - uses: actions/checkout@v7
         with:
@@ -45,9 +52,11 @@ jobs:
         uses: jr200-labs/github-action-templates/actions/ci-docker-builder@master
         with:
           prepare-base-seed: ${{ inputs.prepare-base-seed }}
+          seed-before-verify: ${{ inputs.seed-before-verify }}
       - uses: jr200-labs/github-action-templates/actions/ci-docker-verify@master
         with:
           prepare-base-seed: ${{ inputs.prepare-base-seed }}
+          seed-before-verify: ${{ inputs.seed-before-verify }}
           managed-builder: ${{ steps.managed.outcome == 'success' && steps.managed.outputs.builder || '' }}
           rust-format: ${{ inputs.rust-format }}
           bazel-cache-authorization: ${{ github.job == 'image-cache-writer' && secrets.BAZEL_CACHE_AUTHORIZATION || '' }}
@@ -58,7 +67,7 @@ jobs:
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.DOCKER_CI_TIMEOUT_MINUTES || '0') || (github.event_name == 'workflow_dispatch' && 30 || 10) }}
+    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.DOCKER_CI_TIMEOUT_MINUTES || '0') || (inputs.seed-before-verify && 45) || (github.event_name == 'workflow_dispatch' && 30 || 10) }}
     environment:
       name: bazel-cache-writer
     steps: *image_steps
