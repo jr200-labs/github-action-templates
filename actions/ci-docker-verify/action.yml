@@ -131,12 +131,26 @@ runs:
       shell: bash
       run: bash "$GITHUB_ACTION_PATH/run-verifier.sh"
 
+    - name: Select release image handoff
+      id: release-candidate
+      if: github.event_name == 'push' && steps.push-seed.outputs.prepare == 'true'
+      shell: bash
+      run: |
+        if git cat-file -e HEAD:.release-please-manifest.json 2>/dev/null &&
+           git rev-parse --verify HEAD^1 >/dev/null 2>&1 &&
+           ! git diff --quiet HEAD^1 HEAD -- .release-please-manifest.json &&
+           yq -e '.images[] | select(."publish-verified" == true)' .github/images.yaml >/dev/null; then
+          echo "path=$(mktemp -d "$RUNNER_TEMP/docker-verified.XXXXXXXX")" >> "$GITHUB_OUTPUT"
+        fi
+
     - name: Build and smoke-test production images
       env:
         GAT_BAZEL_DISK_CACHE: ${{ steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success' }}
         GAT_BAZEL_REMOTE_CACHE: ${{ steps.runner-bazel.outputs.mode == 'remote' }}
         GAT_DEFAULT_BRANCH_REF: refs/heads/${{ github.event.repository.default_branch }}
         BAZEL_CACHE_AUTHORIZATION: ${{ inputs.bazel-cache-authorization }}
+        GAT_DOCKER_RELEASE_CANDIDATES: ${{ steps.release-candidate.outputs.path }}
+        RUNNER_ARCH: ${{ runner.arch }}
         GAT_DOCKER_SEED_MODE: ${{ inputs.prepare-base-seed == 'true' && 'write' || 'read' }}
         GAT_DOCKER_SEED_REVISION: ${{ inputs.prepare-base-seed == 'true' && github.sha || github.event.pull_request.base.sha || steps.push-seed.outputs.revision }}
         GAT_DOCKER_SEED_BUILDER: ${{ inputs.managed-builder }}
@@ -145,6 +159,17 @@ runs:
         GAT_DOCKER_CACHE_EXPORT: ${{ steps.image-cache.outputs.enabled == 'true' && steps.buildx.outcome == 'success' && github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && steps.restore.outputs.cache-hit != 'true' }}
       shell: bash
       run: bash "$GITHUB_ACTION_PATH/run-verifier.sh"
+
+    - name: Upload verified release images
+      if: steps.release-candidate.outputs.path != ''
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        name: docker-verified-v1-${{ github.sha }}
+        path: ${{ steps.release-candidate.outputs.path }}
+        retention-days: 5
+        compression-level: 0
+        if-no-files-found: ignore
 
     - name: Save image layers
       if: steps.image-cache.outputs.enabled == 'true' && steps.buildx.outcome == 'success' && github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && steps.restore.outputs.cache-hit != 'true'

@@ -4,9 +4,11 @@ import json
 import os
 from pathlib import Path
 import platform
+import runpy
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -579,6 +581,81 @@ if sys.argv[1:3] == ['buildx', 'bake']:
         self.assertNotEqual(failure.returncode, 0)
         self.env['MISS_SEED'] = '1'
         self.assertNotEqual(self.run_verifier().returncode, 0)  # fallback /bin/false ran
+
+    def test_release_candidate_exports_image_and_smoke_in_one_bake(self):
+        self.seed_fixture(name='service', **{
+            'publish-seed': True, 'publish-verified': True, 'ci-seeded-smoke-target': 'ci-smoke',
+        })
+        with (self.bin / 'docker').open('a') as tool:
+            tool.write("""
+if sys.argv[-2:] == ['image', 'smoke']:
+    from pathlib import Path
+    metadata = Path(sys.argv[sys.argv.index('--metadata-file') + 1])
+    metadata.write_text(json.dumps({'image': {'containerimage.digest': os.environ['IMAGE_DIGEST']}}))
+    (metadata.parent / 'image.tar').touch()
+""")
+        archive = self.root / 'candidates'
+        digest = 'sha256:' + 'a' * 64
+        self.env.update(GAT_DOCKER_RELEASE_CANDIDATES=str(archive), RUNNER_ARCH='X64',
+                        GITHUB_SERVER_URL='https://github.com', GITHUB_REPOSITORY='example/service',
+                        IMAGE_DIGEST=digest)
+        result = self.run_verifier()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        probe, bake = self.calls()
+        self.assertEqual(probe[-1], 'seed')
+        self.assertEqual(bake[-2:], ['image', 'smoke'])
+        graph = json.loads((self.root / 'calls.bakes').read_text().splitlines()[-1])['target']
+        self.assertEqual(graph['smoke']['contexts']['gat-image'], 'target:image')
+        self.assertEqual(graph['image']['platforms'], ['linux/amd64'])
+        self.assertEqual(list(archive.glob('*/image.tar'))[0].name, 'image.tar')
+        proof = json.loads(next(archive.glob('*/proof.json')).read_text())
+        self.assertEqual(proof, dict(revision=self.env['GAT_DOCKER_SEED_REVISION'],
+                                     name='service', architecture='amd64', digest=digest))
+
+    def test_promoter_requires_a_successful_ci_push_at_the_exact_revision(self):
+        helper = runpy.run_path(str(ROOT / 'actions/promote-docker-candidate/promote.py'))
+        revision = 'a' * 40
+        valid = dict(event='push', head_branch='main', head_sha=revision, status='completed',
+                     conclusion='success', head_repository={'full_name': 'example/service'},
+                     path='.github/workflows/ci-docker.yaml', id=9)
+        invalid = [
+            dict(valid, event='pull_request', id=1),
+            dict(valid, head_sha='b' * 40, id=2),
+            dict(valid, head_branch='topic', id=3),
+            dict(valid, head_repository={'full_name': 'other/service'}, id=4),
+            dict(valid, conclusion='failure', id=5),
+            dict(valid, path='.github/workflows/other.yaml', id=6),
+        ]
+        with patch.dict(helper['find_archive'].__globals__, {
+            'gh_json': lambda _: {'workflow_runs': invalid + [valid]},
+        }), patch('subprocess.run') as run:
+            run.return_value.returncode = 0
+            self.assertTrue(helper['find_archive']('example/service', 'main', revision, str(self.root)))
+            self.assertEqual(run.call_args.args[0][:4], ['gh', 'run', 'download', '9'])
+            run.assert_called_once()
+
+    def test_promoter_copies_the_verified_digest_only_for_a_requested_platform(self):
+        helper = runpy.run_path(str(ROOT / 'actions/promote-docker-candidate/promote.py'))
+        revision, digest = 'a' * 40, 'sha256:' + 'b' * 64
+        archive = self.root / hashlib.sha256(b'service').hexdigest()
+        archive.mkdir()
+        (archive / 'image.tar').touch()
+        (archive / 'proof.json').write_text(json.dumps(dict(
+            revision=revision, name='service', architecture='amd64', digest=digest,
+        )))
+        entry = {'name': 'service'}
+        promote = helper['publish_candidate']
+        with patch('subprocess.run') as run, patch('subprocess.check_output') as inspect:
+            inspect.return_value = json.dumps({'digest': digest})
+            promote(entry, self.root, 'example', 'c' * 40, ['linux/amd64'])
+            promote(entry, self.root, 'example', revision, ['linux/arm64'])
+            run.assert_not_called()
+            promote(entry, self.root, 'example', revision, ['linux/amd64'])
+            self.assertEqual(run.call_args.args[0][-2], f'{archive / "image.tar"}@{digest}')
+            self.assertEqual(entry['verified-digest'], digest)
+            inspect.return_value = json.dumps({'digest': 'sha256:' + 'c' * 64})
+            with self.assertRaisesRegex(ValueError, 'Registry digest differs'):
+                promote({'name': 'service'}, self.root, 'example', revision, ['linux/amd64'])
 
     def test_seed_miss_falls_back_to_the_regular_image(self):
         self.seed_fixture()

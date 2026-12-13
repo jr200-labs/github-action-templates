@@ -26,6 +26,14 @@ on:
         required: false
         type: string
         default: ''
+      verified-architecture:
+        description: Native platform prepared and verified on the release commit.
+        type: string
+        required: false
+      verified-digest:
+        description: Registry digest of the verified native image.
+        type: string
+        required: false
       success-tag-prefix:
         description: 'Git tag prefix published after the image manifest succeeds. Defaults to the image name.'
         required: false
@@ -196,17 +204,41 @@ jobs:
             echo "dirty=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Resolve verified release digest
+        id: verified
+        if: github.event_name == 'repository_dispatch' && inputs.source-sha != '' && inputs.build-args == '' && inputs.verified-digest != ''
+        env:
+          ARCHITECTURE: ${{ inputs.verified-architecture }}
+          DIGEST: ${{ inputs.verified-digest }}
+          SOURCE_SHA: ${{ inputs.source-sha }}
+          REVISION: ${{ steps.source-provenance.outputs.revision }}
+          DIRTY: ${{ steps.source-provenance.outputs.dirty }}
+          AMD64_SELECTED: ${{ steps.platforms.outputs.amd64 }}
+          ARM64_SELECTED: ${{ steps.platforms.outputs.arm64 }}
+        run: |
+          if [[ "$SOURCE_SHA" == "$REVISION" && "$DIRTY" == false &&
+                "$ARCHITECTURE" =~ ^(amd64|arm64)$ && "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "architecture=$ARCHITECTURE" >> "$GITHUB_OUTPUT"
+            echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+            if [[ ( "$ARCHITECTURE" == amd64 && "$ARM64_SELECTED" == false ) ||
+                  ( "$ARCHITECTURE" == arm64 && "$AMD64_SELECTED" == false ) ]]; then
+              echo "complete=true" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
       - name: Set up QEMU
-        if: steps.platforms.outputs.needs_qemu == 'true'
+        if: steps.verified.outputs.complete != 'true' && steps.platforms.outputs.needs_qemu == 'true'
         uses: docker/setup-qemu-action@v4
 
       - name: Extract Docker metadata
+        if: steps.verified.outputs.complete != 'true'
         id: meta
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY_IMAGE }}
 
       - name: Detect runner-provided BuildKit
+        if: steps.verified.outputs.complete != 'true'
         id: buildkit_config
         run: |
           set -euo pipefail
@@ -249,6 +281,7 @@ jobs:
             servername=${{ steps.buildkit_config.outputs.server_name }}
 
       - name: Finalize BuildKit backend
+        if: steps.verified.outputs.complete != 'true'
         id: buildkit
         env:
           REMOTE_REQUESTED: ${{ steps.buildkit_config.outputs.requested }}
@@ -275,6 +308,7 @@ jobs:
           password: ${{ secrets.registry_token }}
 
       - name: Detect Dockerfile
+        if: steps.verified.outputs.complete != 'true'
         id: detect-dockerfile
         run: |
           if [[ "${{ inputs.context }}" =~ ^https://github\.com/.+\.git#.+ ]]; then
@@ -302,6 +336,7 @@ jobs:
           fi
 
       - name: Check if private git deps auth is configured
+        if: steps.verified.outputs.complete != 'true'
         id: check-git-auth
         run: |
           if [ -n "$CLIENT_ID" ] && [ -n "$APP_KEY" ]; then
@@ -328,6 +363,7 @@ jobs:
         run: printf 'machine github.com\nlogin x-access-token\npassword %s\n' "${{ steps.git-auth.outputs.token }}" > /tmp/.netrc
 
       - name: Select the runner Bazel cache
+        if: steps.verified.outputs.complete != 'true'
         id: runner-bazel
         uses: jr200-labs/github-action-templates/actions/docker-bazel-cache@master
         with:
@@ -335,7 +371,10 @@ jobs:
 
       - name: Try immutable release build seed
         id: seeded-build
-        if: steps.buildkit.outputs.mode == 'remote' && inputs.source-sha != ''
+        if: >-
+          steps.buildkit.outputs.mode == 'remote' && inputs.source-sha != '' &&
+          ((runner.arch == 'X64' && steps.verified.outputs.architecture != 'amd64') ||
+           (runner.arch == 'ARM64' && steps.verified.outputs.architecture != 'arm64'))
         uses: jr200-labs/github-action-templates/actions/publish-docker-seed@master
         env:
           GAT_BAZEL_REMOTE_CACHE: ${{ steps.runner-bazel.outputs.mode == 'remote' }}
@@ -357,7 +396,7 @@ jobs:
 
       - name: Build and push linux/amd64 image
         id: build-amd64
-        if: steps.platforms.outputs.amd64 == 'true' && steps.seeded-build.outputs.architecture != 'amd64'
+        if: steps.platforms.outputs.amd64 == 'true' && steps.verified.outputs.architecture != 'amd64' && steps.seeded-build.outputs.architecture != 'amd64'
         continue-on-error: true
         uses: docker/build-push-action@v7
         with:
@@ -388,7 +427,7 @@ jobs:
 
       - name: Build and push linux/arm64 image
         id: build-arm64
-        if: steps.platforms.outputs.arm64 == 'true' && steps.seeded-build.outputs.architecture != 'arm64'
+        if: steps.platforms.outputs.arm64 == 'true' && steps.verified.outputs.architecture != 'arm64' && steps.seeded-build.outputs.architecture != 'arm64'
         continue-on-error: true
         uses: docker/build-push-action@v7
         with:
@@ -421,9 +460,9 @@ jobs:
         if: always()
         env:
           AMD64_SELECTED: ${{ steps.platforms.outputs.amd64 }}
-          AMD64_OUTCOME: ${{ steps.seeded-build.outputs.architecture == 'amd64' && 'success' || steps.build-amd64.outcome }}
+          AMD64_OUTCOME: ${{ (steps.verified.outputs.architecture == 'amd64' || steps.seeded-build.outputs.architecture == 'amd64') && 'success' || steps.build-amd64.outcome }}
           ARM64_SELECTED: ${{ steps.platforms.outputs.arm64 }}
-          ARM64_OUTCOME: ${{ steps.seeded-build.outputs.architecture == 'arm64' && 'success' || steps.build-arm64.outcome }}
+          ARM64_OUTCOME: ${{ (steps.verified.outputs.architecture == 'arm64' || steps.seeded-build.outputs.architecture == 'arm64') && 'success' || steps.build-arm64.outcome }}
         run: |
           set -euo pipefail
           failed=()
@@ -442,9 +481,9 @@ jobs:
         env:
           IMAGE_TAG: ${{ inputs.tag }}
           AMD64_SELECTED: ${{ steps.platforms.outputs.amd64 }}
-          AMD64_DIGEST: ${{ steps.seeded-build.outputs.architecture == 'amd64' && steps.seeded-build.outputs.digest || steps.build-amd64.outputs.digest }}
+          AMD64_DIGEST: ${{ steps.verified.outputs.architecture == 'amd64' && steps.verified.outputs.digest || steps.seeded-build.outputs.architecture == 'amd64' && steps.seeded-build.outputs.digest || steps.build-amd64.outputs.digest }}
           ARM64_SELECTED: ${{ steps.platforms.outputs.arm64 }}
-          ARM64_DIGEST: ${{ steps.seeded-build.outputs.architecture == 'arm64' && steps.seeded-build.outputs.digest || steps.build-arm64.outputs.digest }}
+          ARM64_DIGEST: ${{ steps.verified.outputs.architecture == 'arm64' && steps.verified.outputs.digest || steps.seeded-build.outputs.architecture == 'arm64' && steps.seeded-build.outputs.digest || steps.build-arm64.outputs.digest }}
         run: |
           set -euo pipefail
           sources=()
