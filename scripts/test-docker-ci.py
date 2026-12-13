@@ -364,6 +364,7 @@ sys.exit(23 if name == 'first' else 0)
                 job = workflow(caller)['jobs']['ci']
                 self.assertEqual(job['secrets'], {
                     'BAZEL_CACHE_AUTHORIZATION': '${{ secrets.BAZEL_CACHE_AUTHORIZATION }}',
+                    'DOCKER_STAGING_WRITE_PASSWORD': '${{ secrets.DOCKER_STAGING_WRITE_PASSWORD }}',
                 })
                 reusable = ROOT / job['uses'].split('/', 2)[2].partition('@')[0]
                 definition = workflow(reusable)
@@ -377,6 +378,8 @@ sys.exit(23 if name == 'first' else 0)
                               if '/actions/ci-docker-verify@' in step.get('uses', ''))
                 self.assertIn("github.job == 'image-cache-writer'",
                               verify['with']['bazel-cache-authorization'])
+                self.assertIn("github.job == 'image-cache-writer'", verify['with']['staging-password'])
+                self.assertIn("inputs.seed-before-verify && vars.DOCKER_STAGING_REGISTRY != ''", writer['if'])
 
     def test_seed_preparation_receives_the_protected_cache_configuration(self):
         action = ROOT / 'actions/ci-docker-verify/action.yml'
@@ -741,7 +744,9 @@ if sys.argv[-2:] == ['image', 'smoke']:
     from pathlib import Path
     metadata = Path(sys.argv[sys.argv.index('--metadata-file') + 1])
     metadata.write_text(json.dumps({'image': {'containerimage.digest': os.environ['IMAGE_DIGEST']}}))
-    (metadata.parent / 'image.tar').touch()
+    image = definition['target']['image']
+    if image['output'][0].startswith('type=oci,'):
+        (metadata.parent / 'image.tar').touch()
 """)
         archive = self.root / 'candidates'
         digest = 'sha256:' + 'a' * 64
@@ -760,6 +765,24 @@ if sys.argv[-2:] == ['image', 'smoke']:
         proof = json.loads(next(archive.glob('*/proof.json')).read_text())
         self.assertEqual(proof, dict(revision=self.env['GAT_DOCKER_SEED_REVISION'],
                                      name='service', architecture='amd64', digest=digest))
+
+        (self.root / 'calls.bakes').unlink()
+        self.log.unlink()
+        self.env.update(GAT_DOCKER_STAGING_REGISTRY='registry.example:5000',
+                        GAT_DOCKER_RELEASE_CANDIDATES=str(self.root / 'receipts'))
+        result = self.run_verifier()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        graph = json.loads((self.root / 'calls.bakes').read_text().splitlines()[-1])['target']
+        revision = self.env['GAT_DOCKER_SEED_REVISION']
+        self.assertEqual(graph['image']['output'], ['type=registry,oci-mediatypes=true'])
+        self.assertEqual(graph['image']['tags'], [
+            f'registry.example:5000/ci-staging/example/service/service:verified-{revision}-amd64',
+        ])
+        self.assertEqual(graph['smoke']['contexts']['gat-image'], 'target:image')
+        receipt = self.root / 'receipts'
+        self.assertEqual([path.name for path in receipt.glob('*/*')], ['proof.json'])
+        self.assertEqual(json.loads(next(receipt.glob('*/proof.json')).read_text()),
+                         {**proof, 'transport': 'registry'})
 
     def test_release_candidate_promotion_defaults_on_and_honors_opt_out(self):
         helper = runpy.run_path(str(ROOT / 'actions/promote-docker-candidate/promote.py'))
@@ -815,6 +838,29 @@ if sys.argv[-2:] == ['image', 'smoke']:
             inspect.return_value = json.dumps({'digest': 'sha256:' + 'c' * 64})
             with self.assertRaisesRegex(ValueError, 'Registry digest differs'):
                 promote({'name': 'service'}, self.root, 'example', revision, ['linux/amd64'])
+
+    def test_promoter_copies_staged_images_by_digest_without_an_archive(self):
+        helper = runpy.run_path(str(ROOT / 'actions/promote-docker-candidate/promote.py'))
+        revision, digest = 'a' * 40, 'sha256:' + 'b' * 64
+        directory = self.root / hashlib.sha256(b'service').hexdigest()
+        directory.mkdir()
+        receipt = directory / 'proof.json'
+        proof = dict(revision=revision, name='service', architecture='amd64', digest=digest,
+                     transport='registry', registry='untrusted.example')
+        receipt.write_text(json.dumps(proof))
+        promote = helper['publish_candidate']
+        entry = {'name': 'service'}
+        with patch('subprocess.run') as run, patch('subprocess.check_output') as inspect:
+            inspect.return_value = json.dumps({'digest': digest})
+            promote(entry, self.root, 'example', revision, ['linux/amd64'])
+            run.assert_not_called()
+            promote(entry, self.root, 'example', revision, ['linux/amd64'],
+                    repository='example/service', registry='registry.example:5000')
+            self.assertEqual(run.call_args.args[0], [
+                'oras', 'cp', f'registry.example:5000/ci-staging/example/service/service@{digest}',
+                f'ghcr.io/example/service:verified-{revision}-amd64',
+            ])
+            self.assertEqual(entry['verified-digest'], digest)
 
     def test_seed_miss_falls_back_to_the_regular_image(self):
         self.seed_fixture()

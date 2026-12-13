@@ -12,7 +12,7 @@ import time
 
 SHARED = Path(__file__).resolve().parents[2] / 'consumers/files/.shared'
 sys.path.insert(0, str(SHARED))
-from gat_seed import verified_release_eligible
+from gat_seed import staging_image_ref, verified_release_eligible
 
 SHA = re.compile(r'[a-f0-9]{40}')
 DIGEST = re.compile(r'sha256:[a-f0-9]{64}')
@@ -52,14 +52,14 @@ def find_archive(repository, branch, revision, directory):
         time.sleep(20)
 
 
-def publish_candidate(entry, directory, owner, revision, platforms):
+def publish_candidate(entry, directory, owner, revision, platforms, *, repository='', registry=''):
     name = entry['name']
     if not re.fullmatch(r'[a-z0-9]+(?:[._/-][a-z0-9]+)*', name):
         return
     path = Path(directory) / hashlib.sha256(name.encode()).hexdigest()
     receipt = path / 'proof.json'
     archive = path / 'image.tar'
-    if not receipt.is_file() or not archive.is_file() or receipt.stat().st_size > 4096:
+    if not receipt.is_file() or receipt.stat().st_size > 4096:
         return
     proof = json.loads(receipt.read_text())
     arch, digest = proof['architecture'], proof['digest']
@@ -69,7 +69,14 @@ def publish_candidate(entry, directory, owner, revision, platforms):
         return
     # A deterministic staging tag keeps the uploaded digest available to the publisher.
     ref = f'ghcr.io/{owner.lower()}/{name}:verified-{revision}-{arch}'
-    subprocess.run(['oras', 'cp', '--from-oci-layout', f'{archive}@{digest}', ref], check=True)
+    if proof.get('transport') == 'registry' and registry:
+        staged = staging_image_ref(registry, repository, name, revision, arch)
+        source = [f'{staged.rsplit(":", 1)[0]}@{digest}']
+    elif 'transport' not in proof and archive.is_file():
+        source = ['--from-oci-layout', f'{archive}@{digest}']
+    else:
+        return
+    subprocess.run(['oras', 'cp', *source, ref], check=True)
     descriptor = json.loads(subprocess.check_output(
         ['oras', 'manifest', 'fetch', '--descriptor', ref], text=True))
     if descriptor['digest'] != digest:
@@ -103,7 +110,9 @@ def main(env):
             return
         for entry in sources:
             try:
-                publish_candidate(entry, directory, env['GITHUB_REPOSITORY_OWNER'], revision, platforms)
+                publish_candidate(entry, directory, env['GITHUB_REPOSITORY_OWNER'], revision, platforms,
+                                  repository=env['GITHUB_REPOSITORY'],
+                                  registry=env.get('GAT_DOCKER_STAGING_REGISTRY', ''))
             except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
                 print('::warning::Could not promote a verified image. The publisher will build it.')
     with open(env['GITHUB_OUTPUT'], 'a') as out:

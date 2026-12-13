@@ -474,6 +474,22 @@ that digest in the release manifest. PRs and manual builds use their usual
 paths. Unmatched platforms or missing, expired, or unusable artifacts use the
 ordinary publisher. The CI handoff is retained for five days.
 
+To keep the image handoff inside the runner network, set
+`DOCKER_STAGING_REGISTRY` to a TLS registry host and optional port. Trust its
+CA on the managed builder and runner. Grant the writer create, update, and
+read access only under `ci-staging/<owner>/<repository>/**`, and grant the
+reader read access to the same path. Configure the two usernames with
+`DOCKER_STAGING_WRITE_USER` and `DOCKER_STAGING_READ_USER`. Set
+`DOCKER_STAGING_WRITE_PASSWORD` only in the protected `bazel-cache-writer`
+environment and `DOCKER_STAGING_READ_PASSWORD` as a repository Actions
+secret. Sync the generated workflows before enabling staging.
+
+BuildKit pushes the native image in the same solve that smoke-tests it. CI
+uploads only a receipt after both targets succeed. The release workflow
+uses the configured registry and the receipt's digest to copy the image to
+GHCR. Retain staged images for at least the five-day receipt window. When
+staging is unconfigured, CI still exports the OCI archive.
+
 For mixed catalogs, mark an image `ci-external: true` only when a separate
 job builds and exercises it. Its release inventory entry stays active.
 An image can set `ci-revision-arg` to the Docker build argument that receives

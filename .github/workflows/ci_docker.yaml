@@ -6,6 +6,9 @@ on:
       BAZEL_CACHE_AUTHORIZATION:
         description: Bazel cache writer header from the protected default-branch environment.
         required: false
+      DOCKER_STAGING_WRITE_PASSWORD:
+        description: Optional staging registry password from the protected cache writer environment.
+        required: false
     inputs:
       prepare-base-seed:
         type: boolean
@@ -31,7 +34,8 @@ jobs:
     if: >-
       (!inputs.prepare-base-seed ||
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == github.event.repository.default_branch)) &&
-      !(vars.BAZEL_CACHE_WRITE != 'false' && !inputs.prepare-base-seed &&
+      !((vars.BAZEL_CACHE_WRITE != 'false' || (inputs.seed-before-verify && vars.DOCKER_STAGING_REGISTRY != '')) &&
+        !inputs.prepare-base-seed &&
         (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     concurrency:
@@ -61,16 +65,20 @@ jobs:
         env:
           GAT_BAZEL_CACHE_WRITE_POLICY: ${{ vars.BAZEL_CACHE_WRITE }}
           BAZEL_CACHE_DIAGNOSTICS: ${{ vars.BAZEL_CACHE_DIAGNOSTICS }}
+          DOCKER_STAGING_REGISTRY: ${{ vars.DOCKER_STAGING_REGISTRY }}
+          DOCKER_STAGING_WRITE_USER: ${{ vars.DOCKER_STAGING_WRITE_USER }}
         with:
           prepare-base-seed: ${{ inputs.prepare-base-seed }}
           seed-before-verify: ${{ inputs.seed-before-verify }}
           managed-builder: ${{ steps.managed.outcome == 'success' && steps.managed.outputs.builder || '' }}
           rust-format: ${{ inputs.rust-format }}
           bazel-cache-authorization: ${{ github.job == 'image-cache-writer' && secrets.BAZEL_CACHE_AUTHORIZATION || '' }}
+          staging-password: ${{ github.job == 'image-cache-writer' && secrets.DOCKER_STAGING_WRITE_PASSWORD || '' }}
 
   image-cache-writer:
     if: >-
-      vars.BAZEL_CACHE_WRITE != 'false' && !inputs.prepare-base-seed &&
+      (vars.BAZEL_CACHE_WRITE != 'false' || (inputs.seed-before-verify && vars.DOCKER_STAGING_REGISTRY != '')) &&
+      !inputs.prepare-base-seed &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ${{ inputs.runner }}
