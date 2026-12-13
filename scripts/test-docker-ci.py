@@ -429,6 +429,21 @@ sys.exit(23 if name == 'first' else 0)
         self.assertIn('--cache-from', self.calls()[0])
         self.assertNotIn('--cache-to', self.calls()[0])
 
+    def test_cache_policy_variables_are_resolved_by_workflows(self):
+        def yaml(path):
+            return json.loads(subprocess.check_output(['yq', '-o=json', str(ROOT / path)], text=True))
+
+        for name in ('ci-docker-verify', 'docker-bazel-cache'):
+            self.assertNotIn('${{ vars.', (ROOT / 'actions' / name / 'action.yml').read_text())
+        for filename in ('ci_docker.yaml', 'ci_docker_ghcr.yaml'):
+            steps = yaml(f'.github/workflows/{filename}')['jobs']['image']['steps']
+            verify = next(step for step in steps if '/actions/ci-docker-verify@' in step.get('uses', ''))
+            self.assertEqual(verify['env']['GAT_BAZEL_CACHE_WRITE_POLICY'], '${{ vars.BAZEL_CACHE_WRITE }}')
+            self.assertEqual(verify['env']['BAZEL_CACHE_DIAGNOSTICS'], '${{ vars.BAZEL_CACHE_DIAGNOSTICS }}')
+        steps = yaml('.github/workflows/build_docker_image_multiplatform.yaml')['jobs']['publish']['steps']
+        select = next(step for step in steps if step.get('id') == 'runner-bazel')
+        self.assertEqual(select['env']['BAZEL_CACHE_DIAGNOSTICS'], '${{ vars.BAZEL_CACHE_DIAGNOSTICS }}')
+
     def test_cache_diagnostics_reports_comparable_actions_without_raw_data(self):
         config = self.root / 'remote.bazelrc'
         config.write_text('# gat-bazel-cache-diagnostics-v1\n')

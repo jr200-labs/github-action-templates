@@ -30,7 +30,6 @@ runs:
       shell: bash
       env:
         BUILD_CONTEXT: ${{ inputs.context }}
-        BAZEL_CACHE_DIAGNOSTICS: ${{ vars.BAZEL_CACHE_DIAGNOSTICS }}
       run: |
         if [[ ! -d "$BUILD_CONTEXT" ]]; then
           echo 'Bazel remote cache unavailable for a non-local Docker build context.'

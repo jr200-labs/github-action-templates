@@ -366,6 +366,8 @@ jobs:
         if: steps.verified.outputs.complete != 'true'
         id: runner-bazel
         uses: jr200-labs/github-action-templates/actions/docker-bazel-cache@master
+        env:
+          BAZEL_CACHE_DIAGNOSTICS: ${{ vars.BAZEL_CACHE_DIAGNOSTICS }}
         with:
           context: ${{ inputs.context }}
 
