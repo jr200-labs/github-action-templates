@@ -8,12 +8,21 @@ outputs:
   mode:
     description: Remote, disabled, or empty when the runner cache is unavailable.
     value: ${{ steps.cache.outputs.mode }}
+  config-file:
+    description: Selected read-only Bazel config file.
+    value: ${{ steps.cache.outputs.config-file }}
   secret-files:
     description: BuildKit secret file mappings for the runner configuration.
     value: ${{ steps.cache.outputs.secret-files }}
 runs:
   using: composite
   steps:
+    - name: Report cache isolation
+      if: >-
+        github.event_name == 'pull_request_target' ||
+        (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
+      shell: bash
+      run: echo 'Bazel remote cache unavailable for an untrusted pull request.'
     - id: cache
       if: >-
         github.event_name != 'pull_request_target' &&
@@ -21,8 +30,14 @@ runs:
       shell: bash
       env:
         BUILD_CONTEXT: ${{ inputs.context }}
+        BAZEL_CACHE_DIAGNOSTICS: ${{ vars.BAZEL_CACHE_DIAGNOSTICS }}
       run: |
-        if [[ ! -d "$BUILD_CONTEXT" || ! -r /etc/bazel-cache/remote.bazelrc || ! -r /etc/bazel-cache/ca.crt ]]; then
+        if [[ ! -d "$BUILD_CONTEXT" ]]; then
+          echo 'Bazel remote cache unavailable for a non-local Docker build context.'
+          exit 0
+        fi
+        if [[ ! -r /etc/bazel-cache/remote.bazelrc || ! -r /etc/bazel-cache/ca.crt ]]; then
+          echo 'Bazel remote cache unavailable because the runner config or CA is missing.'
           exit 0
         fi
         if [[ -f .github/images.yaml ]]; then
@@ -31,14 +46,24 @@ runs:
             exit 0
           fi
           if [[ "$setting" == false ]]; then
+            echo 'Bazel remote cache disabled by the image catalog.'
             echo 'mode=disabled' >> "$GITHUB_OUTPUT"
             exit 0
           fi
         fi
+        config=/etc/bazel-cache/remote.bazelrc
+        if [[ "${BAZEL_CACHE_DIAGNOSTICS:-}" == true ]]; then
+          config=$(mktemp "${RUNNER_TEMP:?}/gat-bazel-cache-reader.XXXXXXXX")
+          cat /etc/bazel-cache/remote.bazelrc > "$config"
+          printf '\n# gat-bazel-cache-diagnostics-v1\n' >> "$config"
+          echo 'Bazel action diagnostics requested for compatible Docker build helpers.'
+        fi
+        echo 'Bazel runner cache selected in read-only mode.'
         {
           echo 'mode=remote'
+          printf 'config-file=%s\n' "$config"
           echo 'secret-files<<EOF'
-          echo 'gat_bazel_cache_rc=/etc/bazel-cache/remote.bazelrc'
+          printf 'gat_bazel_cache_rc=%s\n' "$config"
           echo 'gat_bazel_cache_ca=/etc/bazel-cache/ca.crt'
           echo 'EOF'
         } >> "$GITHUB_OUTPUT"

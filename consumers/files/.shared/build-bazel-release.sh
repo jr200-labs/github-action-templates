@@ -2,6 +2,77 @@
 # Build and export executable artifacts from a repository's release manifest.
 set -euo pipefail
 
+# Keep raw spawn records out of job logs and exported Docker layers.
+report_bazel_actions() {
+    perl -MJSON::PP -MDigest::SHA=sha256_hex - "$1" <<'PERL'
+use strict;
+use warnings;
+my $path = shift;
+open my $file, '<:raw', $path or exit 1;
+my $parser = JSON::PP->new->utf8;
+my $canonical = JSON::PP->new->canonical->utf8;
+my $count = 0;
+my $limit = 2000;
+while (read($file, my $chunk, 65536)) {
+    $parser->incr_parse($chunk);
+    while (my $spawn = $parser->incr_parse) {
+        next unless ref($spawn) eq 'HASH';
+        if (++$count > $limit) {
+            print "Bazel action evidence truncated at $limit records.\n";
+            exit 0;
+        }
+        my $digest = $spawn->{digest}{hash} // '';
+        $digest = '-' unless $digest =~ /\A[a-f0-9]{32,128}\z/;
+        my $mnemonic = $spawn->{mnemonic} // '';
+        $mnemonic = 'unknown' unless $mnemonic =~ /\A[A-Za-z0-9_]{1,64}\z/;
+        my $runner = $spawn->{runner} // '';
+        my $result = $runner eq 'remote cache hit' ? 'remote-hit'
+            : $runner eq 'disk cache hit' ? 'disk-hit'
+            : $spawn->{cacheHit} ? 'cache-hit'
+            : $spawn->{cacheable} ? 'executed-cacheable' : 'executed-uncacheable';
+        my $action = sha256_hex($canonical->encode([
+            $spawn->{targetLabel} // '', $mnemonic, $spawn->{listedOutputs} // [],
+        ]));
+        my @inputs = sort { $a->[0] cmp $b->[0] } map {
+            [$_->{path} // '', $_->{digest}{hash} // '', $_->{symlinkTargetPath} // '']
+        } @{$spawn->{inputs} // []};
+        my $inputs = sha256_hex($canonical->encode(\@inputs));
+        print "Bazel action evidence v1: action=$action digest=$digest inputs=$inputs mnemonic=$mnemonic result=$result\n";
+    }
+}
+print "Bazel action evidence: $count records.\n";
+PERL
+}
+
+run_release_bazel() (
+    local cache_config=/run/secrets/gat_bazel_cache_rc
+    if ! grep -Fqx '# gat-bazel-cache-diagnostics-v1' "$cache_config" 2>/dev/null; then
+        exec bazel "$@"
+    fi
+    if ! command -v perl >/dev/null || ! perl -MJSON::PP -MDigest::SHA -e 'exit 0' 2>/dev/null; then
+        echo 'Bazel action evidence unavailable: Perl JSON and SHA support missing.' >&2
+        exec bazel "$@"
+    fi
+    local trace_dir trace status=0
+    trace_dir=$(mktemp -d)
+    trace="$trace_dir/spawns.json"
+    trap 'rm -f -- "$trace" "$trace_dir/trace.bazelrc"; rmdir -- "$trace_dir"' EXIT
+    printf 'build --execution_log_json_file=%s\n' "$trace" > "$trace_dir/trace.bazelrc"
+    bazel --bazelrc="$trace_dir/trace.bazelrc" "$@" || status=$?
+    if [[ -s "$trace" ]]; then
+        report_bazel_actions "$trace" 2>/dev/null || echo 'Bazel action evidence incomplete: execution records could not be decoded.' >&2
+    else
+        echo 'Bazel action evidence unavailable: Bazel did not emit execution records.' >&2
+    fi
+    return "$status"
+)
+
+if [[ "${1:-}" == --bazel ]]; then
+    shift
+    run_release_bazel "$@"
+    exit
+fi
+
 if (( $# != 1 )); then
     printf 'Usage: %s OUTPUT_DIRECTORY\n' "$0" >&2
     exit 2
@@ -78,9 +149,9 @@ if [[ -n "${GAT_BAZEL_TEST_TARGETS:-}" ]]; then
         args+=(--aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect
             --output_groups=+clippy_checks --@rules_rust//rust/settings:clippy_flag=-Dwarnings)
     fi
-    bazel "${startup_args[@]}" test "${args[@]}" --nobuild_tests_only --test_output=errors -- "${targets[@]}" "${test_targets[@]}"
+    run_release_bazel "${startup_args[@]}" test "${args[@]}" --nobuild_tests_only --test_output=errors -- "${targets[@]}" "${test_targets[@]}"
 else
-    bazel "${startup_args[@]}" build "${args[@]}" "${targets[@]}"
+    run_release_bazel "${startup_args[@]}" build "${args[@]}" "${targets[@]}"
 fi
 for artifact in "${artifacts[@]}"; do
     if [[ ! -f "bazel-bin/$artifact" || ! -x "bazel-bin/$artifact" ]]; then

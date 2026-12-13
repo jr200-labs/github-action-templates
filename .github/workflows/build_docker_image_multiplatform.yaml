@@ -369,6 +369,19 @@ jobs:
         with:
           context: ${{ inputs.context }}
 
+      - name: Report release Bazel cache policy
+        env:
+          RUNNER_CACHE_MODE: ${{ steps.runner-bazel.outputs.mode }}
+          VERIFIED_RELEASE_COMPLETE: ${{ steps.verified.outputs.complete }}
+        run: |
+          if [[ "$VERIFIED_RELEASE_COMPLETE" == true ]]; then
+            echo 'Bazel cache policy: no release build needed; publishing the verified digest.'
+          elif [[ "$RUNNER_CACHE_MODE" == remote ]]; then
+            echo 'Bazel cache policy: remote read-only for release builds.'
+          else
+            echo 'Bazel cache policy: no runner remote cache selected for release builds.'
+          fi
+
       - name: Try immutable release build seed
         id: seeded-build
         if: >-
@@ -378,6 +391,7 @@ jobs:
         uses: jr200-labs/github-action-templates/actions/publish-docker-seed@master
         env:
           GAT_BAZEL_REMOTE_CACHE: ${{ steps.runner-bazel.outputs.mode == 'remote' }}
+          GAT_BAZEL_CACHE_READ_RC: ${{ steps.runner-bazel.outputs.config-file }}
           RUNNER_ARCH: ${{ runner.arch }}
           PUBLISH_AMD64: ${{ steps.platforms.outputs.amd64 }}
           PUBLISH_ARM64: ${{ steps.platforms.outputs.arm64 }}

@@ -169,6 +169,8 @@ print(json.dumps({
                                         env={**env, 'GITHUB_EVENT_NAME': event},
                                         text=True, capture_output=True, check=True)
                 output = json.loads(result.stdout)
+                self.assertIn('remote read/write for protected default-branch verification', result.stderr)
+                self.assertNotIn(env['BAZEL_CACHE_AUTHORIZATION'], result.stderr)
                 self.assertFalse(output['authorization_exported'])
                 self.assertEqual(output['mode'], 0o600)
                 self.assertIn('build --remote_cache_header="Authorization=Basic dGVzdA=="', output['config'])
@@ -179,13 +181,16 @@ print(json.dumps({
                           {'GITHUB_REF': 'refs/heads/Main'},
                           {'GAT_DOCKER_SEED_MODE': 'write'},
                           {'GAT_BAZEL_REMOTE_CACHE': 'false'},
-                          {'BAZEL_CACHE_AUTHORIZATION': ''}]:
+                          {'BAZEL_CACHE_AUTHORIZATION': ''},
+                          {'BAZEL_CACHE_AUTHORIZATION': '', 'GAT_BAZEL_CACHE_WRITE_POLICY': 'false'}]:
             with self.subTest(overrides=overrides):
                 result = subprocess.run(['bash', '-c', wrapper], cwd=self.root,
                                         env={**env, **overrides}, text=True, capture_output=True, check=True)
                 output = json.loads(result.stdout)
                 self.assertFalse(output['authorization_exported'])
                 self.assertIsNone(output['path'])
+                if overrides.get('GAT_BAZEL_CACHE_WRITE_POLICY') == 'false':
+                    self.assertIn('uploads disabled by BAZEL_CACHE_WRITE', result.stderr)
 
         result = subprocess.run(['bash', '-c', wrapper], cwd=self.root,
                                 env={**env, 'BAZEL_CACHE_AUTHORIZATION': 'invalid\noption'},
@@ -424,6 +429,60 @@ sys.exit(23 if name == 'first' else 0)
         self.assertIn('--cache-from', self.calls()[0])
         self.assertNotIn('--cache-to', self.calls()[0])
 
+    def test_cache_diagnostics_reports_comparable_actions_without_raw_data(self):
+        config = self.root / 'remote.bazelrc'
+        config.write_text('# gat-bazel-cache-diagnostics-v1\n')
+        wrapper = self.root / 'build-bazel-release.sh'
+        wrapper.write_text((ROOT / 'consumers/files/.shared/build-bazel-release.sh').read_text()
+                           .replace('/run/secrets/gat_bazel_cache_rc', str(config)))
+        tool = self.bin / 'bazel'
+        tool.write_text("""#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import sys
+
+rc = Path(sys.argv[1].split('=', 1)[1])
+trace = Path(rc.read_text().strip().split('=', 1)[1])
+Path(os.environ['CALLS']).write_text(str(trace))
+spawn = {
+    'digest': {'hash': 'a' * 64},
+    'targetLabel': '//private:secret_target',
+    'listedOutputs': ['private-output'],
+    'inputs': [{'path': 'private-input', 'digest': {'hash': os.environ['INPUT_DIGEST']}}],
+    'mnemonic': 'CppCompile',
+    'runner': os.environ['RESULT'],
+    'cacheable': True,
+    'commandArgs': ['credential-in-argument'],
+    'environmentVariables': [{'name': 'HEADER', 'value': 'credential-in-environment'}],
+}
+trace.write_text(json.dumps(spawn, indent=2) + '\\n' + json.dumps(spawn) + '\\n')
+sys.exit(int(os.environ['BAZEL_STATUS']))
+""")
+        tool.chmod(0o755)
+
+        def evidence(input_digest, runner, status):
+            result = subprocess.run(['bash', str(wrapper), '--bazel', 'build', '//:example'],
+                                    cwd=self.root, env={**self.env, 'INPUT_DIGEST': input_digest,
+                                                        'RESULT': runner, 'BAZEL_STATUS': str(status)},
+                                    text=True, capture_output=True)
+            self.assertEqual(result.returncode, status, result.stderr)
+            for secret in ['secret_target', 'private-output', 'private-input', 'credential-in-argument',
+                           'credential-in-environment']:
+                self.assertNotIn(secret, result.stdout + result.stderr)
+            self.assertFalse(Path(self.log.read_text()).exists())
+            self.assertIn('Bazel action evidence: 2 records.', result.stdout)
+            line = next(line for line in result.stdout.splitlines() if line.startswith('Bazel action evidence v1:'))
+            return dict(field.split('=', 1) for field in line.split()[4:])
+
+        writer = evidence('b' * 64, 'processwrapper-sandbox', 0)
+        reader = evidence('c' * 64, 'remote cache hit', 17)
+        self.assertEqual(writer['action'], reader['action'])
+        self.assertNotEqual(writer['inputs'], reader['inputs'])
+        self.assertEqual(writer['digest'], 'a' * 64)
+        self.assertEqual(writer['result'], 'executed-cacheable')
+        self.assertEqual(reader['result'], 'remote-hit')
+
     def test_docker_runner_bazel_cache_defaults_and_opt_out(self):
         cache = self.root / 'runner-cache'
         cache.mkdir()
@@ -439,6 +498,13 @@ sys.exit(23 if name == 'first' else 0)
         catalog = self.root / '.github/images.yaml'
         subprocess.run(['bash', '-e', '-c', script], cwd=self.root, env=env, check=True)
         self.assertIn('mode=remote', output.read_text())
+        output.unlink()
+        subprocess.run(['bash', '-e', '-c', script], cwd=self.root,
+                       env={**env, 'BAZEL_CACHE_DIAGNOSTICS': 'true', 'RUNNER_TEMP': str(self.root)}, check=True)
+        config_name = next(line.partition('=')[2] for line in output.read_text().splitlines()
+                           if line.startswith('config-file='))
+        self.assertIn('# gat-bazel-cache-diagnostics-v1', Path(config_name).read_text())
+        self.assertIn(f'gat_bazel_cache_rc={config_name}', output.read_text())
         output.unlink()
 
         self.catalog([{}])

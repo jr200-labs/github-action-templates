@@ -1,6 +1,7 @@
 """Shared BuildKit seed operations for image and workspace checks."""
 import json
 import subprocess
+import time
 
 
 def verified_release_eligible(entry):
@@ -29,7 +30,12 @@ def bake_target(builder, targets, name, read_paths, metadata_file=None, *, write
 
 
 def probe_seed(bake, write):
+    phase = 'prepare' if write else 'probe'
+    started = time.monotonic()
+    print(f'BuildKit seed {phase} started.', flush=True)
     result = bake('seed')
+    elapsed = time.monotonic() - started
+    print(f'BuildKit seed {phase} finished in {elapsed:.1f}s (exit {result.returncode}).', flush=True)
     if write:
         result.check_returncode()
     return result.returncode == 0
