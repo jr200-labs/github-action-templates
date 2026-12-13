@@ -3,3 +3,5 @@ includes: []
 files:
   - .shared/install-ci-bazel.sh
   - .shared/build-bazel-release.sh
+  - .shared/bazel/BUILD.bazel
+  - .shared/bazel/rust_test_flags.bzl
