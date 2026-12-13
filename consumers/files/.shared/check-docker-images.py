@@ -74,6 +74,13 @@ def image_plan(data=None):
                 raise ValueError('ci-seed-preset must be rust-bazel')
             inputs = (*RUST_BAZEL_SEED_INPUTS, *entry.get('ci-seed-inputs', []))
             entry = {**entry, 'ci-seed-inputs': list(dict.fromkeys(inputs))}
+        if 'ci-seed-dockerfile' in entry:
+            seed_file = entry['ci-seed-dockerfile']
+            if (not isinstance(seed_file, str) or not re.fullmatch(r'[A-Za-z0-9_.][A-Za-z0-9_./-]*', seed_file)
+                    or '..' in Path(seed_file).parts or Path(seed_file) == Path('.')):
+                raise ValueError('ci-seed-dockerfile must be a repository-relative file path')
+            if 'ci-seed-inputs' not in entry:
+                raise ValueError('ci-seed-dockerfile requires seed inputs')
         if not isinstance(entry.get('ci-external', False), bool):
             raise ValueError('ci-external must be a boolean')
         if entry.get('ci-external') and 'ci-seed-inputs' in entry:
@@ -157,10 +164,11 @@ def build_command(entry, tag, index):
 def seed_targets(entry, revision, write):
     """Use the base tree as a separate Bake target, leaving the PR checkout intact."""
     dockerfile = Path(entry.get('dockerfile', 'Dockerfile'))
+    seed_file = Path(entry.get('ci-seed-dockerfile', dockerfile))
     context = Path(entry.get('context', '.'))
     if not re.fullmatch('[0-9a-f]{40}', revision):
         raise ValueError('expected a full base commit SHA')
-    inputs = [str(dockerfile), str(dockerfile) + '.dockerignore', str(context / '.dockerignore'),
+    inputs = [str(seed_file), str(seed_file) + '.dockerignore', str(context / '.dockerignore'),
               '.github/images.yaml', *entry['ci-seed-inputs']]
     if not write and subprocess.run(['git', 'cat-file', '-e', f'{revision}^{{commit}}']).returncode:
         print('Base seed unavailable: the base commit is missing from the checkout.', flush=True)
@@ -171,10 +179,10 @@ def seed_targets(entry, revision, write):
         yield None
         return
 
-    def target(root, stage):
+    def target(root, stage, file=dockerfile):
         definition = {
             'context': str(root / context),
-            'dockerfile': os.path.relpath(dockerfile, context),
+            'dockerfile': os.path.relpath(file, context),
             'target': stage,
         }
         contexts = {}
@@ -198,7 +206,7 @@ def seed_targets(entry, revision, write):
             yield None
             return
         subprocess.run(['tar', '-xf', str(archive), '-C', str(base)], check=True)
-        seed = target(base, 'ci-base-seed')
+        seed = target(base, 'ci-base-seed', seed_file)
         read_paths = [base]
         if write:
             # Presence authorizes an uncached compile. Its value is unused.
