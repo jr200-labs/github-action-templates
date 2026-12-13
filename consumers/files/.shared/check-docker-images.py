@@ -204,7 +204,7 @@ def seed_targets(entry, revision, write):
             # Presence authorizes an uncached compile. Its value is unused.
             marker = base.parent / 'writer'
             marker.write_text('default branch seed\n')
-            cache_secrets = bazel_cache_secrets(allow_write=False)
+            cache_secrets = bazel_cache_secrets()
             seed['secret'] = [{'id': 'gat_seed_writer', 'src': str(marker)}, *cache_secrets]
             read_paths.append(marker)
             read_paths.extend(Path(secret['src']) for secret in cache_secrets)
@@ -303,10 +303,10 @@ def seed_build(entry, tag, builder, revision, write):
         return True
 
 
-def bazel_cache_secrets(*, allow_write=True):
+def bazel_cache_secrets():
     if os.environ.get('GAT_BAZEL_REMOTE_CACHE') != 'true':
         return []
-    writer_rc = os.environ.get('GAT_BAZEL_CACHE_WRITE_RC') if allow_write else None
+    writer_rc = os.environ.get('GAT_BAZEL_CACHE_WRITE_RC')
     return [
         {'id': 'gat_bazel_cache_rc', 'src': writer_rc or os.environ.get('GAT_BAZEL_CACHE_READ_RC') or '/etc/bazel-cache/remote.bazelrc'},
         {'id': 'gat_bazel_cache_ca', 'src': '/etc/bazel-cache/ca.crt'},

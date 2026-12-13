@@ -4,7 +4,6 @@ set -euo pipefail
 unset GAT_BAZEL_CACHE_WRITE_RC
 if [[ -n "${BAZEL_CACHE_AUTHORIZATION:-}" &&
       "${GAT_BAZEL_REMOTE_CACHE:-}" == true &&
-      "${GAT_DOCKER_SEED_MODE:-}" == read &&
       "${GAT_BAZEL_CACHE_WRITE_POLICY:-}" != false &&
       "${GITHUB_REF:-}" == "${GAT_DEFAULT_BRANCH_REF:-}" &&
       ( "${GITHUB_EVENT_NAME:-}" == push || "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ) ]]; then
@@ -19,13 +18,11 @@ if [[ -n "${BAZEL_CACHE_AUTHORIZATION:-}" &&
     printf '\nbuild --remote_cache_header="Authorization=%s"\nbuild --remote_upload_local_results=true\n' \
         "$BAZEL_CACHE_AUTHORIZATION" >> "$GAT_BAZEL_CACHE_WRITE_RC"
     export GAT_BAZEL_CACHE_WRITE_RC
-    echo 'Bazel cache policy: remote read/write for protected default-branch verification.' >&2
+    echo 'Bazel cache policy: remote read/write for protected default-branch build.' >&2
 elif [[ "${GAT_BAZEL_REMOTE_CACHE:-}" == true ]]; then
-    if [[ "${GAT_DOCKER_SEED_MODE:-}" == write ]]; then
-        reason='seed preparation'
-    elif [[ "${GITHUB_REF:-}" != "${GAT_DEFAULT_BRANCH_REF:-}" ||
+    if [[ "${GITHUB_REF:-}" != "${GAT_DEFAULT_BRANCH_REF:-}" ||
             ( "${GITHUB_EVENT_NAME:-}" != push && "${GITHUB_EVENT_NAME:-}" != workflow_dispatch ) ]]; then
-        reason='outside protected default-branch verification'
+        reason='outside protected default-branch build'
     elif [[ "${GAT_BAZEL_CACHE_WRITE_POLICY:-}" == false ]]; then
         reason='uploads disabled by BAZEL_CACHE_WRITE'
     else
