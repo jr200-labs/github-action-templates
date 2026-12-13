@@ -1,0 +1,26 @@
+name: Promote verified Docker images
+description: Copy the exact verified OCI images into the release registry.
+outputs:
+  matrix:
+    description: Image matrix with digests for verified native platforms.
+    value: ${{ steps.promote.outputs.matrix }}
+runs:
+  using: composite
+  steps:
+    - id: eligible
+      shell: bash
+      run: python3 "$GITHUB_ACTION_PATH/promote.py" eligible
+    - uses: oras-project/setup-oras@v2
+      if: steps.eligible.outputs.value == 'true'
+    - uses: docker/login-action@v4
+      if: steps.eligible.outputs.value == 'true'
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+    - id: promote
+      if: steps.eligible.outputs.value == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: python3 "$GITHUB_ACTION_PATH/promote.py"

@@ -411,6 +411,21 @@ runtime image as the ordinary target, accept the release revision, and pass
 the same revision check. Custom build arguments or secrets use the ordinary
 path.
 
+Named images using `publish-seed` and `ci-seeded-smoke-target` publish the
+image that CI verified by default. Set `publish-verified: false` on an image
+entry to use the original publisher. Sync the `docker`, `docker-ci`, and
+`docker-ci-seed` groups from a shared ref containing this feature. The image target must produce a release-ready runtime image with
+the CI build arguments. Use a local build context without additional named
+contexts. The image keeps the source and revision labels set during verification.
+
+For a default-branch commit that changes `.release-please-manifest.json`,
+the CI job exports the native image and runs its smoke target in the same
+BuildKit invocation. The release workflow selects the artifact from successful
+Docker CI on the exact tagged commit, copies its OCI digest to GHCR, and uses
+that digest in the release manifest. PRs and manual builds use their usual
+paths. Unmatched platforms or missing, expired, or unusable artifacts use the
+ordinary publisher. The CI handoff is retained for five days.
+
 For mixed catalogs, mark an image `ci-external: true` only when a separate
 job builds and exercises it. Its release inventory entry stays active.
 An image can set `ci-revision-arg` to the Docker build argument that receives

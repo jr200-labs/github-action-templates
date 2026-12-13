@@ -2,6 +2,7 @@
 """Build local production images and run optional repository-owned assertions."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -11,7 +12,7 @@ import tempfile
 import time
 import uuid
 
-from gat_seed import bake_target, build_with_seed, probe_seed, seed_inputs_match
+from gat_seed import bake_target, build_with_seed, probe_seed, seed_inputs_match, verified_release_eligible
 
 
 RUST_BAZEL_SEED_INPUTS = (
@@ -128,6 +129,8 @@ def image_plan(data=None):
                 raise ValueError('ci-seeded-smoke-target must name a Dockerfile stage')
             if not smoke or 'ci-seed-inputs' not in entry:
                 raise ValueError('builder smoke requires ci-seed-inputs and a fallback smoke-test')
+        if 'publish-verified' in entry and type(entry['publish-verified']) is not bool:
+            raise ValueError('publish-verified must be a boolean')
         plan.append(entry)
     return plan, parallelism
 
@@ -204,6 +207,18 @@ def seed_targets(entry, revision, write):
         yield {'seed': seed, 'image': target(Path.cwd(), 'ci-seeded-image')}, read_paths, target
 
 
+def candidate_destination(entry, revision):
+    directory = os.environ.get('GAT_DOCKER_RELEASE_CANDIDATES')
+    architecture = {'X64': 'amd64', 'ARM64': 'arm64'}.get(os.environ.get('RUNNER_ARCH'))
+    if (not directory or not architecture or not verified_release_eligible(entry)
+            or revision != checkout_revision()):
+        return None
+    key = hashlib.sha256(entry['name'].encode()).hexdigest()
+    path = Path(directory) / key
+    path.mkdir(parents=True, exist_ok=True)
+    return path, architecture
+
+
 def seed_build(entry, tag, builder, revision, write):
     with seed_targets(entry, revision, write) as prepared:
         if prepared is None:
@@ -240,8 +255,42 @@ def seed_build(entry, tag, builder, revision, write):
             smoke['no-cache-filter'] = [smoke_stage]
             smoke['output'] = ['type=cacheonly']
             definitions['smoke'] = smoke
+        candidate = candidate_destination(entry, revision)
+        if candidate:
+            path, architecture = candidate
+            image['platforms'] = smoke['platforms'] = [f'linux/{architecture}']
+            image['args'] = {**args, 'BUILD_OS': 'linux', 'BUILD_ARCH': architecture,
+                             'SOURCE_REVISION': revision, 'SOURCE_DIRTY': 'false',
+                             'GAT_BUILD_TIMINGS': '1'}
+            image['labels'] = {
+                'org.opencontainers.image.revision': revision,
+                'org.opencontainers.image.source': f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}",
+            }
+            image['attest'] = ['type=provenance,disabled=true', 'type=sbom,disabled=true']
+            image['output'] = [f'type=oci,dest={path / "image.tar"}']
+            metadata = path / 'metadata.json'
+            # Export and smoke-test the same image target in a single solve.
+            def export_bake(name):
+                if name == 'candidate':
+                    return bake_target(builder, definitions, ['image', 'smoke'], read_paths,
+                                       metadata, write_path=path)
+                return bake(name)
+
+            if not build_with_seed(export_bake, 'candidate'):
+                (path / 'image.tar').unlink(missing_ok=True)
+                metadata.unlink(missing_ok=True)
+                print('Base seed evicted during the build; using the ordinary image build.', flush=True)
+                return False
+            digest = json.loads(metadata.read_text())['image']['containerimage.digest']
+            if not re.fullmatch(r'sha256:[a-f0-9]{64}', digest):
+                raise ValueError('Verified image returned an invalid digest')
+            metadata.unlink()
+            (path / 'proof.json').write_text(json.dumps({
+                'revision': revision, 'name': entry['name'], 'architecture': architecture,
+                'digest': digest,
+            }))
         # Bake builds the image dependency as part of the smoke target.
-        if not build_with_seed(bake, 'smoke' if smoke_stage else 'image'):
+        elif not build_with_seed(bake, 'smoke' if smoke_stage else 'image'):
             print('Base seed evicted during the build; using the ordinary image build.', flush=True)
             return False
         if smoke_stage:
