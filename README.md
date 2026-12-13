@@ -176,6 +176,13 @@ Docker build supplies `SOURCE_REVISION`, the helper forwards it as a Bazel
 define. The repository owns the target that consumes it and any revision
 smoke check.
 
+To skip optimizer work on a measured slow Rust test executable, load
+`unoptimized_rust_test_flags` from `//.shared/bazel:rust_test_flags.bzl` and
+pass `rustc_flags = unoptimized_rust_test_flags()` to that `rust_test` target.
+The helper applies in Bazel's optimized mode and preserves that mode's debug
+assertion setting. Keep the synced `.shared/bazel/` package in Docker inputs
+when a target loads it.
+
 ### Build and test once in Docker CI
 
 To run Bazel tests in the same build that supplies the production binary, declare

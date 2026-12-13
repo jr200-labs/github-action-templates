@@ -144,7 +144,8 @@ if sys.argv[1] == 'build' and os.environ.get('FAIL_BUILD'):
             'ref: fixture\nworkflows: [docker-ci, rust-release-image]\n')
         self.sync()
         self.sync('--check')
-        for name in ['install-ci-bazel.sh', 'build-bazel-release.sh']:
+        for name in ['install-ci-bazel.sh', 'build-bazel-release.sh',
+                     'bazel/BUILD.bazel', 'bazel/rust_test_flags.bzl']:
             relative = Path('.shared') / name
             self.assertEqual((self.root / relative).read_bytes(),
                              (ROOT / 'consumers/files' / relative).read_bytes())
