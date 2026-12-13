@@ -367,6 +367,12 @@ argument to the smoke command, and removes the image on success or failure.
 Smoke commands execute directly without shell interpolation; consumer scripts
 own application-specific assertions and must remove containers they start.
 Build or smoke failures fail the check. The catalog is validated before any build.
+Set `ci-seed-dockerfile` to a repository-relative path when the
+`ci-base-seed` stage lives in a separate Dockerfile. GAT uses that file for
+seed preparation and compatibility checks. The normal `dockerfile` still
+builds and verifies the image under test. List any additional seed dependencies
+in `ci-seed-inputs`, including the main Dockerfile if the seed depends on it.
+
 Workspace commands that build a separate immutable seed can import `gat_seed`
 from the synced `.shared` directory. Use `seed_inputs_match` for the base
 compatibility check and `bake_target` to run a named Bake target.

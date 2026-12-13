@@ -677,6 +677,36 @@ if sys.argv[1:3] == ['buildx', 'bake']:
         self.assertIn('Base seed unavailable or incompatible', result.stdout)
         self.assertEqual(self.calls()[-2][:3], ['buildx', 'build', '--builder'])
 
+    def test_separate_seed_dockerfile_reuses_base_for_runtime_edits(self):
+        seed = self.root / 'Dockerfile.seed'
+        seed.write_text('FROM scratch AS ci-base-seed\n')
+        self.seed_fixture(**{'ci-seed-dockerfile': seed.name})
+
+        def commit(path, contents):
+            (self.root / path).write_text(contents)
+            subprocess.run(['git', 'add', path], cwd=self.root, check=True)
+            subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                            '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'test: change input'],
+                           cwd=self.root, check=True)
+
+        commit('Dockerfile', 'FROM scratch AS ci-seeded-image\n')
+        result = self.run_verifier()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Building from immutable base seed', result.stdout)
+        graph = json.loads((self.root / 'calls.bakes').read_text().splitlines()[-1])['target']
+        self.assertEqual(graph['seed']['dockerfile'], 'Dockerfile.seed')
+        self.assertEqual(graph['image']['dockerfile'], 'Dockerfile')
+
+        for path in ('Dockerfile.seed.dockerignore', 'Dockerfile.seed'):
+            with self.subTest(path=path):
+                self.env['GAT_DOCKER_SEED_REVISION'] = subprocess.check_output(
+                    ['git', 'rev-parse', 'HEAD'], cwd=self.root, text=True).strip()
+                commit(path, '# modified seed input\n')
+                result = self.run_verifier()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('seed inputs differ', result.stdout)
+                self.assertEqual(self.calls()[-2][:3], ['buildx', 'build', '--builder'])
+
     def test_builder_smoke_checks_the_seeded_image_without_export(self):
         self.seed_fixture()
         self.catalog([{'ci-seed-inputs': ['Cargo.lock'], 'ci-seeded-smoke-target': 'ci-smoke',
