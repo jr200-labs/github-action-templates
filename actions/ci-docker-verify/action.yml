@@ -125,6 +125,8 @@ runs:
       env:
         GAT_BAZEL_REMOTE_CACHE: ${{ steps.runner-bazel.outputs.mode == 'remote' }}
         GAT_BAZEL_CACHE_READ_RC: ${{ steps.runner-bazel.outputs.config-file }}
+        GAT_DEFAULT_BRANCH_REF: refs/heads/${{ github.event.repository.default_branch }}
+        BAZEL_CACHE_AUTHORIZATION: ${{ inputs.bazel-cache-authorization }}
         GAT_DOCKER_SEED_MODE: write
         GAT_DOCKER_SEED_REVISION: ${{ steps.push-seed.outputs.revision }}
         GAT_DOCKER_SEED_BUILDER: ${{ inputs.managed-builder }}

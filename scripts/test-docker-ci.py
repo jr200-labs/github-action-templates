@@ -140,7 +140,7 @@ if sys.argv[1] == 'build' and os.environ.get('FAIL_BUILD'):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f'id=gat_bazel_cache_rc,src={writer_rc}', self.calls()[0])
 
-    def test_cache_writer_is_scoped_to_default_branch_verification(self):
+    def test_cache_writer_is_scoped_to_protected_default_branch_builds(self):
         reader = self.root / 'reader.bazelrc'
         reader.write_text('build --remote_upload_local_results=false\n')
         wrapper = ((ROOT / 'actions/ci-docker-verify/run-verifier.sh').read_text()
@@ -163,13 +163,13 @@ print(json.dumps({
                    GAT_DEFAULT_BRANCH_REF='refs/heads/main', GAT_BAZEL_REMOTE_CACHE='true',
                    GAT_DOCKER_SEED_MODE='read', RUNNER_TEMP=str(self.root),
                    BAZEL_CACHE_AUTHORIZATION='Basic dGVzdA==')
-        for event in ['push', 'workflow_dispatch']:
-            with self.subTest(event=event):
+        for event, mode in [('push', 'read'), ('push', 'write'), ('workflow_dispatch', 'write')]:
+            with self.subTest(event=event, mode=mode):
                 result = subprocess.run(['bash', '-c', wrapper], cwd=self.root,
-                                        env={**env, 'GITHUB_EVENT_NAME': event},
+                                        env={**env, 'GITHUB_EVENT_NAME': event, 'GAT_DOCKER_SEED_MODE': mode},
                                         text=True, capture_output=True, check=True)
                 output = json.loads(result.stdout)
-                self.assertIn('remote read/write for protected default-branch verification', result.stderr)
+                self.assertIn('remote read/write for protected default-branch build', result.stderr)
                 self.assertNotIn(env['BAZEL_CACHE_AUTHORIZATION'], result.stderr)
                 self.assertFalse(output['authorization_exported'])
                 self.assertEqual(output['mode'], 0o600)
@@ -177,12 +177,11 @@ print(json.dumps({
                 self.assertTrue(output['config'].endswith('build --remote_upload_local_results=true\n'))
                 self.assertFalse(Path(output['path']).exists())
 
-        for overrides in [{'GITHUB_EVENT_NAME': 'pull_request'},
-                          {'GITHUB_REF': 'refs/heads/Main'},
-                          {'GAT_DOCKER_SEED_MODE': 'write'},
+        for overrides in [{'GITHUB_EVENT_NAME': 'pull_request', 'GAT_DOCKER_SEED_MODE': 'write'},
+                          {'GITHUB_REF': 'refs/heads/Main', 'GAT_DOCKER_SEED_MODE': 'write'},
                           {'GAT_BAZEL_REMOTE_CACHE': 'false'},
-                          {'BAZEL_CACHE_AUTHORIZATION': ''},
-                          {'BAZEL_CACHE_AUTHORIZATION': '', 'GAT_BAZEL_CACHE_WRITE_POLICY': 'false'}]:
+                          {'BAZEL_CACHE_AUTHORIZATION': '', 'GAT_DOCKER_SEED_MODE': 'write'},
+                          {'GAT_BAZEL_CACHE_WRITE_POLICY': 'false', 'GAT_DOCKER_SEED_MODE': 'write'}]:
             with self.subTest(overrides=overrides):
                 result = subprocess.run(['bash', '-c', wrapper], cwd=self.root,
                                         env={**env, **overrides}, text=True, capture_output=True, check=True)
@@ -378,6 +377,14 @@ sys.exit(23 if name == 'first' else 0)
                               if '/actions/ci-docker-verify@' in step.get('uses', ''))
                 self.assertIn("github.job == 'image-cache-writer'",
                               verify['with']['bazel-cache-authorization'])
+
+    def test_seed_preparation_receives_the_protected_cache_configuration(self):
+        action = ROOT / 'actions/ci-docker-verify/action.yml'
+        steps = json.loads(subprocess.check_output(['yq', '-o=json', str(action)], text=True))['runs']['steps']
+        seed = next(step for step in steps if step.get('name') == 'Prepare the current default-branch seed')
+        self.assertEqual(seed['env']['BAZEL_CACHE_AUTHORIZATION'], '${{ inputs.bazel-cache-authorization }}')
+        self.assertEqual(seed['env']['GAT_DEFAULT_BRANCH_REF'], 'refs/heads/${{ github.event.repository.default_branch }}')
+        self.assertEqual(seed['env']['GAT_DOCKER_SEED_MODE'], 'write')
 
     def test_opt_in_caller_is_one_job_with_a_cold_build_budget(self):
         (self.root / '.github/.shared-config.yaml').write_text(
@@ -637,18 +644,20 @@ if sys.argv[1:3] == ['buildx', 'bake']:
         result = self.run_verifier()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.env['GAT_DOCKER_SEED_MODE'] = 'read'
+        self.env.pop('GAT_BAZEL_CACHE_WRITE_RC')
         result = self.run_verifier()
         self.assertEqual(result.returncode, 0, result.stderr)
         writer, probe, hit = [json.loads(line)['target'] for line in
                               (self.root / 'calls.bakes').read_text().splitlines()]
         self.assertEqual([secret['id'] for secret in writer['seed']['secret']],
                          ['gat_seed_writer', 'gat_bazel_cache_rc', 'gat_bazel_cache_ca'])
-        self.assertEqual(writer['seed']['secret'][1]['src'], '/etc/bazel-cache/remote.bazelrc')
+        self.assertEqual(writer['seed']['secret'][1]['src'], str(writer_rc))
         self.assertNotIn('secret', probe['seed'])
         self.assertNotIn('secret', hit['seed'])
         self.assertEqual(hit['image']['contexts']['gat-seed'], 'target:seed')
         self.assertEqual(hit['image']['target'], 'ci-seeded-image')
-        self.assertIn({'id': 'gat_bazel_cache_rc', 'src': str(writer_rc)}, hit['image']['secret'])
+        self.assertIn({'id': 'gat_bazel_cache_rc', 'src': '/etc/bazel-cache/remote.bazelrc'},
+                      hit['image']['secret'])
 
     def test_rust_bazel_seed_preset_detects_release_manifest_drift(self):
         manifest = self.root / '.bazel-release'
