@@ -298,9 +298,11 @@ def verify_image(index, entry):
             command.extend(['--build-context', context.strip()])
     for name, value in image_build_args(entry).items():
         command.extend(['--build-arg', f'{name}={value}'])
-    for secret in bazel_cache_secrets():
-        command.extend(['--secret', f"id={secret['id']},src={secret['src']}"])
-    command.append(entry.get('context', '.'))
+    context = entry.get('context', '.')
+    if Path(context).is_dir():
+        for secret in bazel_cache_secrets():
+            command.extend(['--secret', f"id={secret['id']},src={secret['src']}"])
+    command.append(context)
     builder_smoke_passed = False
     try:
         started = time.monotonic()

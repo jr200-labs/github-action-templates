@@ -1,0 +1,44 @@
+name: Select the runner Bazel cache for Docker
+description: Expose the runner Bazel cache to local Docker build contexts.
+inputs:
+  context:
+    description: Local Docker build context.
+    default: '.'
+outputs:
+  mode:
+    description: Remote, disabled, or empty when the runner cache is unavailable.
+    value: ${{ steps.cache.outputs.mode }}
+  secret-files:
+    description: BuildKit secret file mappings for the runner configuration.
+    value: ${{ steps.cache.outputs.secret-files }}
+runs:
+  using: composite
+  steps:
+    - id: cache
+      if: >-
+        github.event_name != 'pull_request_target' &&
+        (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      shell: bash
+      env:
+        BUILD_CONTEXT: ${{ inputs.context }}
+      run: |
+        if [[ ! -d "$BUILD_CONTEXT" || ! -r /etc/bazel-cache/remote.bazelrc || ! -r /etc/bazel-cache/ca.crt ]]; then
+          exit 0
+        fi
+        if [[ -f .github/images.yaml ]]; then
+          if ! setting=$(yq -r '."ci-bazel-cache"' .github/images.yaml); then
+            echo "::notice::Could not read the Bazel cache setting. Skipping the runner cache."
+            exit 0
+          fi
+          if [[ "$setting" == false ]]; then
+            echo 'mode=disabled' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+        fi
+        {
+          echo 'mode=remote'
+          echo 'secret-files<<EOF'
+          echo 'gat_bazel_cache_rc=/etc/bazel-cache/remote.bazelrc'
+          echo 'gat_bazel_cache_ca=/etc/bazel-cache/ca.crt'
+          echo 'EOF'
+        } >> "$GITHUB_OUTPUT"
