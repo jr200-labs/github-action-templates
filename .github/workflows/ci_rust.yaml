@@ -82,17 +82,16 @@ jobs:
             -- "${targets[@]}" || status=$?
           # Bazel returns 4 after a successful build when there are no tests.
           if [[ "$status" != 4 ]]; then exit "$status"; fi
-      - name: Configure Cargo CI debug information
+      - name: Configure the Cargo dev profile
         if: ${{ !inputs.bazel && !inputs.format-only }}
         shell: bash
         run: |
           {
             echo 'CARGO_PROFILE_DEV_DEBUG=line-tables-only'
-            echo 'CARGO_PROFILE_TEST_DEBUG=line-tables-only'
+            echo 'CARGO_PROFILE_DEV_INCREMENTAL=true'
             # Unpacked debug information is supported on Linux and macOS.
             if [[ "$RUNNER_OS" == Linux || "$RUNNER_OS" == macOS ]]; then
               echo 'CARGO_PROFILE_DEV_SPLIT_DEBUGINFO=unpacked'
-              echo 'CARGO_PROFILE_TEST_SPLIT_DEBUGINFO=unpacked'
             fi
           } >> "$GITHUB_ENV"
       - name: Prepare lockfile for new crates
@@ -103,12 +102,17 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-bin: "false"
+      # rust-cache exports CARGO_INCREMENTAL=0. Let Cargo use its profile
+      # settings for each command.
       - name: Lint
         if: ${{ !inputs.bazel && !inputs.format-only }}
-        run: cargo clippy --locked --all-targets -- -D warnings
+        shell: bash
+        run: unset CARGO_INCREMENTAL && cargo clippy --locked --all-targets -- -D warnings
       - name: Test
         if: ${{ !inputs.bazel && !inputs.format-only }}
-        run: cargo test --locked
+        shell: bash
+        run: unset CARGO_INCREMENTAL && cargo test --locked
       - name: Build
         if: ${{ !inputs.bazel && !inputs.format-only }}
-        run: cargo build --locked
+        shell: bash
+        run: unset CARGO_INCREMENTAL && cargo build --locked
