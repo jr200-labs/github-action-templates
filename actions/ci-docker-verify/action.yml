@@ -16,6 +16,9 @@ inputs:
   bazel-cache-authorization:
     description: Optional authorization from the protected cache writer environment.
     default: ''
+  staging-password:
+    description: Optional protected writer password for the release staging registry.
+    default: ''
 runs:
   using: composite
   steps:
@@ -145,6 +148,17 @@ runs:
           echo "path=$(mktemp -d "$RUNNER_TEMP/docker-verified.XXXXXXXX")" >> "$GITHUB_OUTPUT"
         fi
 
+    - name: Authenticate to the release staging registry
+      id: staging-login
+      if: >-
+        steps.release-candidate.outputs.path != '' && env.DOCKER_STAGING_REGISTRY != '' &&
+        env.DOCKER_STAGING_WRITE_USER != '' && inputs.staging-password != ''
+      uses: docker/login-action@v4
+      with:
+        registry: ${{ env.DOCKER_STAGING_REGISTRY }}
+        username: ${{ env.DOCKER_STAGING_WRITE_USER }}
+        password: ${{ inputs.staging-password }}
+
     - name: Build and smoke-test production images
       env:
         GAT_BAZEL_DISK_CACHE: ${{ steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success' }}
@@ -153,6 +167,7 @@ runs:
         GAT_DEFAULT_BRANCH_REF: refs/heads/${{ github.event.repository.default_branch }}
         BAZEL_CACHE_AUTHORIZATION: ${{ inputs.bazel-cache-authorization }}
         GAT_DOCKER_RELEASE_CANDIDATES: ${{ steps.release-candidate.outputs.path }}
+        GAT_DOCKER_STAGING_REGISTRY: ${{ steps.staging-login.outcome == 'success' && env.DOCKER_STAGING_REGISTRY || '' }}
         RUNNER_ARCH: ${{ runner.arch }}
         GAT_DOCKER_SEED_MODE: ${{ inputs.prepare-base-seed == 'true' && 'write' || 'read' }}
         GAT_DOCKER_SEED_REVISION: ${{ inputs.prepare-base-seed == 'true' && github.sha || github.event.pull_request.base.sha || steps.push-seed.outputs.revision }}
@@ -163,7 +178,7 @@ runs:
       shell: bash
       run: bash "$GITHUB_ACTION_PATH/run-verifier.sh"
 
-    - name: Upload verified release images
+    - name: Upload verified release handoff
       if: steps.release-candidate.outputs.path != ''
       continue-on-error: true
       uses: actions/upload-artifact@v7

@@ -1,5 +1,6 @@
 """Shared BuildKit seed operations for image and workspace checks."""
 import json
+import re
 import subprocess
 import time
 
@@ -10,6 +11,18 @@ def verified_release_eligible(entry):
             and bool(entry.get('name'))
             and bool(entry.get('ci-seeded-smoke-target'))
             and not entry.get('build_contexts', '').strip())
+
+
+def staging_image_ref(registry, repository, name, revision, architecture):
+    if not re.fullmatch(r'[a-z0-9]+(?:[.-][a-z0-9]+)*(?::[0-9]{1,5})?', registry):
+        raise ValueError('invalid staging registry host')
+    repository = repository.lower()
+    if (not re.fullmatch(r'[a-z0-9_.-]+/[a-z0-9_.-]+', repository)
+            or not re.fullmatch(r'[a-z0-9]+(?:[._/-][a-z0-9]+)*', name)
+            or not re.fullmatch(r'[a-f0-9]{40}', revision)
+            or architecture not in ('amd64', 'arm64')):
+        raise ValueError('invalid staged image identity')
+    return f'{registry}/ci-staging/{repository}/{name}:verified-{revision}-{architecture}'
 
 
 def seed_inputs_match(revision, inputs):

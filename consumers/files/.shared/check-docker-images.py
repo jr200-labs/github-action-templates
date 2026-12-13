@@ -12,7 +12,8 @@ import tempfile
 import time
 import uuid
 
-from gat_seed import bake_target, build_with_seed, probe_seed, seed_inputs_match, verified_release_eligible
+from gat_seed import (bake_target, build_with_seed, probe_seed, seed_inputs_match,
+                      staging_image_ref, verified_release_eligible)
 
 
 RUST_BAZEL_SEED_INPUTS = (
@@ -280,7 +281,13 @@ def seed_build(entry, tag, builder, revision, write):
                 'org.opencontainers.image.source': f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}",
             }
             image['attest'] = ['type=provenance,disabled=true', 'type=sbom,disabled=true']
-            image['output'] = [f'type=oci,dest={path / "image.tar"}']
+            registry = os.environ.get('GAT_DOCKER_STAGING_REGISTRY')
+            if registry:
+                image['tags'] = [staging_image_ref(registry, os.environ['GITHUB_REPOSITORY'],
+                                                   entry['name'], revision, architecture)]
+                image['output'] = ['type=registry,oci-mediatypes=true']
+            else:
+                image['output'] = [f'type=oci,dest={path / "image.tar"}']
             metadata = path / 'metadata.json'
             # Export and smoke-test the same image target in a single solve.
             def export_bake(name):
@@ -301,6 +308,7 @@ def seed_build(entry, tag, builder, revision, write):
             (path / 'proof.json').write_text(json.dumps({
                 'revision': revision, 'name': entry['name'], 'architecture': architecture,
                 'digest': digest,
+                **({'transport': 'registry'} if registry else {}),
             }))
         # Bake builds the image dependency as part of the smoke target.
         elif not build_with_seed(bake, 'smoke' if smoke_stage else 'image'):

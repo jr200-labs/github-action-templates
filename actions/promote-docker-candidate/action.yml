@@ -1,5 +1,9 @@
 name: Promote verified Docker images
 description: Copy the exact verified OCI images into the release registry.
+inputs:
+  staging-password:
+    description: Optional reader password for the release staging registry.
+    default: ''
 outputs:
   matrix:
     description: Image matrix with digests for verified native platforms.
@@ -18,9 +22,20 @@ runs:
         registry: ghcr.io
         username: ${{ github.actor }}
         password: ${{ github.token }}
+    - uses: docker/login-action@v4
+      id: staging-login
+      if: >-
+        steps.eligible.outputs.value == 'true' && env.DOCKER_STAGING_REGISTRY != '' &&
+        env.DOCKER_STAGING_READ_USER != '' && inputs.staging-password != ''
+      continue-on-error: true
+      with:
+        registry: ${{ env.DOCKER_STAGING_REGISTRY }}
+        username: ${{ env.DOCKER_STAGING_READ_USER }}
+        password: ${{ inputs.staging-password }}
     - id: promote
       if: steps.eligible.outputs.value == 'true'
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
+        GAT_DOCKER_STAGING_REGISTRY: ${{ env.DOCKER_STAGING_REGISTRY }}
       run: python3 "$GITHUB_ACTION_PATH/promote.py"
