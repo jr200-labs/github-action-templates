@@ -2,6 +2,10 @@ name: template-ci-docker-ghcr
 
 on:
   workflow_call:
+    secrets:
+      BAZEL_CACHE_AUTHORIZATION:
+        description: Bazel cache writer header from the protected default-branch environment.
+        required: false
     inputs:
       prepare-base-seed:
         type: boolean

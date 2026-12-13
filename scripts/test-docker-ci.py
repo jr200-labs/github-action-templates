@@ -350,6 +350,35 @@ sys.exit(23 if name == 'first' else 0)
         catalog.write_text(json.dumps(data))
         self.assertIn('exit status 41', self.run_verifier().stderr)
 
+    def test_docker_callers_forward_only_the_named_cache_writer_secret(self):
+        config = self.root / '.github/.shared-config.yaml'
+        caller = self.root / '.github/workflows/ci-docker.yaml'
+
+        def workflow(path):
+            return json.loads(subprocess.check_output(['yq', '-o=json', str(path)], text=True))
+
+        for ghcr_read in (False, True):
+            with self.subTest(ghcr_read=ghcr_read):
+                config.write_text('ref: fixture\nworkflows: [docker-ci]\n'
+                                  f'docker-ci-ghcr-read: {str(ghcr_read).lower()}\n')
+                self.sync()
+                job = workflow(caller)['jobs']['ci']
+                self.assertEqual(job['secrets'], {
+                    'BAZEL_CACHE_AUTHORIZATION': '${{ secrets.BAZEL_CACHE_AUTHORIZATION }}',
+                })
+                reusable = ROOT / job['uses'].split('/', 2)[2].partition('@')[0]
+                definition = workflow(reusable)
+                self.assertEqual(definition['on']['workflow_call']['secrets']
+                                 ['BAZEL_CACHE_AUTHORIZATION']['required'], False)
+                writer = definition['jobs']['image-cache-writer']
+                self.assertEqual(writer['environment']['name'], 'bazel-cache-writer')
+                self.assertIn("github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
+                              writer['if'])
+                verify = next(step for step in writer['steps']
+                              if '/actions/ci-docker-verify@' in step.get('uses', ''))
+                self.assertIn("github.job == 'image-cache-writer'",
+                              verify['with']['bazel-cache-authorization'])
+
     def test_opt_in_caller_is_one_job_with_a_cold_build_budget(self):
         (self.root / '.github/.shared-config.yaml').write_text(
             'ref: fixture\nworkflows: [docker-ci, docker-ci-seed]\n'
