@@ -44,7 +44,7 @@ def find_archive(repository, branch, revision, directory):
             result = subprocess.run(['gh', 'run', 'download', str(run['id']), '--repo', repository,
                                      '--name', name, '--dir', directory], check=False)
             if result.returncode == 0:
-                print(f'Using verified Docker images from CI run {run["id"]}', flush=True)
+                print('Using verified Docker images from successful CI.', flush=True)
                 return True
         if not any(run['status'] in ACTIVE for run in trusted) or time.monotonic() >= deadline:
             return False
@@ -74,8 +74,7 @@ def publish_candidate(entry, directory, owner, revision, platforms):
         ['oras', 'manifest', 'fetch', '--descriptor', ref], text=True))
     if descriptor['digest'] != digest:
         raise ValueError('Registry digest differs from the verified OCI digest')
-    entry.update({'verified-architecture': arch, 'verified-digest': digest,
-                  'verified-complete': set(platforms) == {f'linux/{arch}'}})
+    entry.update({'verified-architecture': arch, 'verified-digest': digest})
 
 
 def main(env):

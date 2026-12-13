@@ -116,7 +116,27 @@ fi
 grep -q "platform filter resolved to an empty matrix" "$TMPDIR/empty-platform.stdout"
 
 qemu_step=$(yq -o=json -I=0 '.jobs.publish.steps[] | select(.name == "Set up QEMU")' "$reusable")
-jq -e '.if == "steps.platforms.outputs.needs_qemu == '\''true'\''"' <<<"$qemu_step" >/dev/null
+jq -e '.if == "steps.verified.outputs.complete != '\''true'\'' && steps.platforms.outputs.needs_qemu == '\''true'\''"' <<<"$qemu_step" >/dev/null
+
+# Only a verified digest for the exact clean release checkout can bypass a build.
+verified_script="$TMPDIR/resolve-verified.sh"
+yq -r '.jobs.publish.steps[] | select(.id == "verified").run' "$reusable" > "$verified_script"
+revision=$(printf 'a%.0s' {1..40})
+digest="sha256:$(printf 'b%.0s' {1..64})"
+GITHUB_OUTPUT="$TMPDIR/verified-native.out" ARCHITECTURE=amd64 DIGEST="$digest" \
+    REVISION="$revision" SOURCE_SHA="$revision" DIRTY=false AMD64_SELECTED=true ARM64_SELECTED=false \
+    bash "$verified_script"
+grep -qx "digest=$digest" "$TMPDIR/verified-native.out"
+grep -qx 'complete=true' "$TMPDIR/verified-native.out"
+GITHUB_OUTPUT="$TMPDIR/verified-mixed.out" ARCHITECTURE=amd64 DIGEST="$digest" \
+    REVISION="$revision" SOURCE_SHA="$revision" DIRTY=false AMD64_SELECTED=true ARM64_SELECTED=true \
+    bash "$verified_script"
+grep -qx "digest=$digest" "$TMPDIR/verified-mixed.out"
+! grep -q '^complete=' "$TMPDIR/verified-mixed.out"
+GITHUB_OUTPUT="$TMPDIR/verified-wrong-source.out" ARCHITECTURE=amd64 DIGEST="$digest" \
+    REVISION="$revision" SOURCE_SHA="$(printf 'c%.0s' {1..40})" DIRTY=false AMD64_SELECTED=true ARM64_SELECTED=false \
+    bash "$verified_script"
+test ! -e "$TMPDIR/verified-wrong-source.out"
 
 # Remote BuildKit discovery and handshake failure retain the ephemeral fallback.
 buildkit_selector="$TMPDIR/select-buildkit.sh"
@@ -172,7 +192,7 @@ assert_build_step() {
     local step
     step=$(yq -o=json -I=0 ".jobs.publish.steps[] | select(.id == \"$id\")" "$reusable")
     jq -e --arg platform "$platform" --arg arch "$arch" '
-      .if == ("steps.platforms.outputs." + $arch + " == '\''true'\'' && steps.seeded-build.outputs.architecture != '\''" + $arch + "'\''") and
+      .if == ("steps.platforms.outputs." + $arch + " == '\''true'\'' && steps.verified.outputs.architecture != '\''" + $arch + "'\'' && steps.seeded-build.outputs.architecture != '\''" + $arch + "'\''") and
       ."continue-on-error" == true and
       .with.platforms == $platform and
       (.with.outputs | contains("push-by-digest=true")) and
