@@ -270,12 +270,13 @@ configuration on runners that build pull requests. Cache writers can
 populate the same cache from trusted builds with the same Bazel and
 toolchain settings.
 
-To enable uploads, provision the repository's `bazel-cache-writer` GitHub
-environment with the `BAZEL_CACHE_AUTHORIZATION` secret, restrict the
-environment to the default branch, and set the repository variable
-`BAZEL_CACHE_WRITE` to `true`. The normal default-branch Docker
-verification job then mounts a temporary writer configuration through the
-existing Bazel BuildKit secret. This works with or without image seeds.
+Default-branch Docker verification uploads results when the repository's
+protected `bazel-cache-writer` GitHub environment has the
+`BAZEL_CACHE_AUTHORIZATION` secret. Restrict the environment to the default
+branch. Set the repository variable `BAZEL_CACHE_WRITE=false` to keep
+verification read-only. Without a credential, verification also runs read-only.
+The writer configuration uses the existing Bazel BuildKit secret and works
+with or without image seeds.
 Pull requests and separate seed preparation use the runner's read-only
 configuration. Only results executed by the authorized Bazel build can be
 uploaded. A manual run of the normal Docker CI workflow from the default branch
