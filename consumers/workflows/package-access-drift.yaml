@@ -21,6 +21,10 @@ permissions:
   contents: read
   packages: read
 
+concurrency:
+  group: ${{ format('pr-validation:{0}:{1}', github.workflow_ref, github.event.pull_request.number || github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   package-access-drift:
     uses: jr200-labs/github-action-templates/.github/workflows/check_package_access.yaml@master
