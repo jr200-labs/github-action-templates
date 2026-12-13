@@ -162,8 +162,12 @@ def seed_targets(entry, revision, write):
         raise ValueError('expected a full base commit SHA')
     inputs = [str(dockerfile), str(dockerfile) + '.dockerignore', str(context / '.dockerignore'),
               '.github/images.yaml', *entry['ci-seed-inputs']]
+    if not write and subprocess.run(['git', 'cat-file', '-e', f'{revision}^{{commit}}']).returncode:
+        print('Base seed unavailable: the base commit is missing from the checkout.', flush=True)
+        yield None
+        return
     if not write and not seed_inputs_match(revision, inputs):
-        print('Base seed unavailable or incompatible; using the ordinary image build.', flush=True)
+        print('Base seed unavailable or incompatible: seed inputs differ from the base commit.', flush=True)
         yield None
         return
 
@@ -228,6 +232,7 @@ def seed_build(entry, tag, builder, revision, write):
         def bake(name):
             return bake_target(builder, definitions, name, read_paths)
 
+        print(f'BuildKit seed revision: {revision}.', flush=True)
         if not probe_seed(bake, write):
             print('No usable immutable base seed on this builder; using the ordinary image build.', flush=True)
             return False
@@ -303,7 +308,7 @@ def bazel_cache_secrets(*, allow_write=True):
         return []
     writer_rc = os.environ.get('GAT_BAZEL_CACHE_WRITE_RC') if allow_write else None
     return [
-        {'id': 'gat_bazel_cache_rc', 'src': writer_rc or '/etc/bazel-cache/remote.bazelrc'},
+        {'id': 'gat_bazel_cache_rc', 'src': writer_rc or os.environ.get('GAT_BAZEL_CACHE_READ_RC') or '/etc/bazel-cache/remote.bazelrc'},
         {'id': 'gat_bazel_cache_ca', 'src': '/etc/bazel-cache/ca.crt'},
     ]
 
@@ -362,6 +367,10 @@ def verify_image(index, entry):
             builder_smoke_passed = True
             return
         if not seeded:
+            if 'ci-seed-inputs' not in entry:
+                print('Using ordinary image build: seed inputs are not configured.', flush=True)
+            elif not managed or not revision:
+                print('Using ordinary image build: managed builder or base revision unavailable.', flush=True)
             subprocess.run(command, check=True)
         print(f"Image {index + 1} build and load: {time.monotonic() - started:.1f}s", flush=True)
         if entry.get('smoke-test'):

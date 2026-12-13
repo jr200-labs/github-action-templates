@@ -309,6 +309,20 @@ configuration. Only results executed by the authorized Bazel build can be
 uploaded. A manual run of the normal Docker CI workflow from the default branch
 uses the ordinary image build and can warm a cold cache.
 
+Docker CI logs the selected Bazel cache policy and times the BuildKit seed
+preparation or probe. For action-level comparison, set the GitHub Actions
+variable `BAZEL_CACHE_DIAGNOSTICS=true` for the writer and reader runs. On
+compatible Rust release helpers with Perl JSON and SHA support, the job log
+contains bounded records of action and input fingerprints, available cache
+digests, and execution outcomes. Raw commands, environment values, file paths
+and Bazel execution logs are excluded from the report. The report cannot
+recover actions skipped by Bazel's local action cache or a BuildKit layer hit.
+
+Seed stages that invoke Bazel directly can use
+`bash .shared/build-bazel-release.sh --bazel` followed by their existing Bazel
+arguments to produce the same evidence for the seed compilation. The wrapper
+runs the usual command without extra tracing when diagnostics are disabled.
+
 For a per-job CI builder without the runner configuration, a Dockerfile with
 `ARG GAT_BAZEL_DISK_CACHE` uses the GitHub Actions disk cache. Default-branch
 CI saves that cache after a successful run and pull requests can restore it.
