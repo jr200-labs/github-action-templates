@@ -54,6 +54,9 @@ jobs:
           prepare-base-seed: ${{ inputs.prepare-base-seed }}
           seed-before-verify: ${{ inputs.seed-before-verify }}
       - uses: jr200-labs/github-action-templates/actions/ci-docker-verify@master
+        env:
+          GAT_BAZEL_CACHE_WRITE_POLICY: ${{ vars.BAZEL_CACHE_WRITE }}
+          BAZEL_CACHE_DIAGNOSTICS: ${{ vars.BAZEL_CACHE_DIAGNOSTICS }}
         with:
           prepare-base-seed: ${{ inputs.prepare-base-seed }}
           seed-before-verify: ${{ inputs.seed-before-verify }}
