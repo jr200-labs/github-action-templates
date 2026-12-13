@@ -86,6 +86,33 @@ and other issues that are poorly documented upstream.
 - [GitHub: Reusing Workflows](https://docs.github.com/en/actions/sharing-automations/reusing-workflows)
 - [GitHub: Accessing Workflows](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#allowing-access-to-components-in-a-private-repository)
 
+### Consolidated PR hygiene
+
+After syncing to a shared ref that supports consolidation, set
+`consolidate-hygiene: true` in `.github/.shared-config.yaml` and run
+`scripts/sync-shared`. The `hygiene` group runs commit validation, PR metadata,
+Docker pin downgrades, auto-merge policy, runner and artifact policy, and
+shared workflow drift in the same job and reports each result.
+
+The job keeps the `commitlint / commitlint` check name. Before enabling
+consolidation, confirm branch protection only requires that check for hygiene,
+or move the other hygiene requirements to it. Repositories using the separate
+check names can continue using the existing callers during rollout.
+
+The consolidated job runs applicable checks by default. To skip the Docker
+pin downgrade check, set the following in the shared configuration on the base
+branch.
+
+```yaml
+consolidate-hygiene: true
+hygiene-checks:
+  version-downgrades: false
+```
+
+Conventional commits, PR metadata, workflow policies, and shared drift are
+always checked on pull requests. Scheduled hygiene workflows and
+language-specific lint in language CI continue to use their existing triggers.
+
 Artifact retention is capped at five days. The universal runner-policy check also scans every consumer workflow and local composite action, including bespoke workflows, and rejects implicit or longer artifact retention and uncapped Buildx records. The `hygiene` group installs scheduled cleanup of artifacts older than five days from completed runs; manual runs default to a dry run. GitHub organization/repository retention settings must also be reconciled: workflow changes do not alter existing artifacts or erase already accrued storage billing. Release assets belong in releases rather than PR workflow artifacts.
 
 The `release` group installs daily release-asset cleanup. Superseded assets expire after 14 days; the current release, the newest stable and prerelease for each versioned component, drafts, immutable releases, and explicitly protected tags are preserved. Release records and Git tags remain. Add versions still needed by deployments or other projects to `.github/release-asset-retention.json`, for example `{"protected_tags": ["v1.2.3"]}`. Unknown non-versioned tag families are preserved conservatively. Manual runs default to dry run. This release-asset cleanup is separate from Actions storage billing and its five-day artifact ceiling.

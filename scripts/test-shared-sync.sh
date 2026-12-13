@@ -436,3 +436,44 @@ YAML
     fi
     grep -Fq 'rust-bazel-targets must be' rust-drift.log
 )
+
+hygiene_repo="$TMPDIR/consolidated-hygiene-consumer"
+mkdir -p "$hygiene_repo/.github" "$hygiene_repo/scripts"
+cp "$ROOT/consumers/scripts/sync-shared" "$hygiene_repo/scripts/sync-shared"
+(
+    cd "$hygiene_repo"
+    export GITHUB_REPOSITORY=example/hygiene-consumer
+    export STRICT=1 SYNC_BASE_URL="file://$ROOT/consumers" SYNC_SHARED_BASE_URL="file://$ROOT/shared"
+    git init -q
+    git config user.name Fixture
+    git config user.email fixture@example.invalid
+    config=.github/.shared-config.yaml
+    printf 'ref: fixture\nworkflows: [hygiene]\n' > "$config"
+    ./scripts/sync-shared
+    test -f .github/workflows/lint-workflow-runners.yaml
+    git add "$config"
+    git -c core.hooksPath=/dev/null commit -qm 'test: record the default base policy'
+    base=$(git rev-parse HEAD)
+
+    cat >> "$config" <<'YAML'
+consolidate-hygiene: true
+hygiene-checks:
+  version-downgrades: false
+YAML
+    ./scripts/sync-shared
+    ./scripts/sync-shared --check
+    yq -e '.name == "commitlint" and .jobs.commitlint.with."consolidated-hygiene" == true' \
+        .github/workflows/commitlint.yaml >/dev/null
+    for old in drift-check lint-pr-metadata lint-no-auto-merge lint-version-downgrades lint-workflow-runners; do
+        test ! -f ".github/workflows/$old.yaml"
+    done
+    test -f .github/workflows/actions-storage.yaml
+    test -f .github/workflows/sync-shared-drift.yaml
+
+    BASE_SHA="$base" GITHUB_OUTPUT="$TMPDIR/hygiene-base.out" bash "$ROOT/scripts/resolve-hygiene-policy.sh"
+    grep -qx 'version-downgrades=true' "$TMPDIR/hygiene-base.out"
+    git add "$config"
+    git -c core.hooksPath=/dev/null commit -qm 'test: opt out of the optional version check'
+    BASE_SHA="$(git rev-parse HEAD)" GITHUB_OUTPUT="$TMPDIR/hygiene-opt-out.out" bash "$ROOT/scripts/resolve-hygiene-policy.sh"
+    grep -qx 'version-downgrades=false' "$TMPDIR/hygiene-opt-out.out"
+)

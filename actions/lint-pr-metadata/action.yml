@@ -1,0 +1,8 @@
+name: Lint pull request metadata
+description: Enforce the configured attribution and body length policies.
+runs:
+  using: composite
+  steps:
+    - name: Scan PR metadata for banned words
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/scan.sh"

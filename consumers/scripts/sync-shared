@@ -122,6 +122,9 @@ fetch_workflow() {
         rm -f "$staged"
         return 1
     fi
+    if [[ "$workflow" = commitlint && "$consolidate_hygiene" == true ]]; then
+        yq -i '.jobs.commitlint.with."consolidated-hygiene" = true' "$staged" || return 1
+    fi
     if [[ "$workflow" = ci-docker ]]; then
         local timeout ignored
         ignored=$(yq -o=json -I=0 '.["docker-ci-paths-ignore"] // []' "$CONFIG") || return 1
@@ -366,7 +369,7 @@ cleanup_duplicate_workflow_hygiene_jobs() {
         echo "updated: ${ci_file} removed duplicate commitlint job"
     fi
 
-    if has_resolved_workflow lint-pr-metadata && is_gat_lint_pr_metadata_job "$ci_file"; then
+    if { has_resolved_workflow lint-pr-metadata || [[ "$consolidate_hygiene" == true ]]; } && is_gat_lint_pr_metadata_job "$ci_file"; then
         yq -i 'del(.jobs."lint-pr-metadata")' "$ci_file"
         echo "updated: ${ci_file} removed duplicate lint-pr-metadata job"
     fi
@@ -406,6 +409,14 @@ if ! WORKFLOWS=$(resolve_workflows); then
     exit 0
 fi
 [ -z "$WORKFLOWS" ] && die "no workflows resolved"
+
+# Keep the existing required commitlint check name during the migration.
+consolidate_hygiene=false
+if yq -e '."consolidate-hygiene" == true' "$CONFIG" >/dev/null; then
+    has_resolved_workflow commitlint || die "consolidate-hygiene requires the hygiene group"
+    consolidate_hygiene=true
+    WORKFLOWS=$(sed -E '/^(drift-check|lint-pr-metadata|lint-no-auto-merge|lint-version-downgrades|lint-workflow-runners)$/d' <<<"$WORKFLOWS")
+fi
 
 # Run Rust formatting in the Docker CI job when that job also owns testing
 # and Clippy. Keep standalone Rust CI for consumers without this coverage.
@@ -594,7 +605,7 @@ case "$MODE" in
             echo "drift: ${WORKFLOWS_DIR}/ci.yaml has duplicate commitlint job; run ./scripts/sync-shared"
             rc=1
         fi
-        if has_resolved_workflow lint-pr-metadata && is_gat_lint_pr_metadata_job "${WORKFLOWS_DIR}/ci.yaml"; then
+        if { has_resolved_workflow lint-pr-metadata || [[ "$consolidate_hygiene" == true ]]; } && is_gat_lint_pr_metadata_job "${WORKFLOWS_DIR}/ci.yaml"; then
             echo "drift: ${WORKFLOWS_DIR}/ci.yaml has duplicate lint-pr-metadata job; run ./scripts/sync-shared"
             rc=1
         fi

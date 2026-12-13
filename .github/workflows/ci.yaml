@@ -39,6 +39,7 @@ concurrency:
 
 jobs:
   validate-renovate-preset:
+    # Keep this required status name while running the shared lint checks.
     # Validates default.json + renovate.json against Renovate's strict schema.
     # Pinned to renovate@43 to match `renovate-version: '43'` baked into the
     # `renovatebot/github-action@v46.1.8` action that the cron workflow uses
@@ -49,32 +50,19 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Setup Node
+        id: node
         uses: actions/setup-node@v7
         with:
           node-version: '26.15.0'
 
       - name: Validate Renovate config
+        if: steps.node.outcome == 'success'
         run: |
           npx --yes --package=renovate@43 -- \
             renovate-config-validator --strict default.json renovate.json
 
-  validate-workflow-syntax:
-    # actionlint catches: YAML parse errors, invalid `if:` expressions,
-    # missing/duplicate inputs, wrong action ref formats, undefined step
-    # outputs, etc. Shellcheck integration is disabled because the
-    # existing `run:` blocks have a long tail of low-priority style
-    # findings (SC2086 etc.) that are out of scope for this gate — those
-    # can be cleaned up separately if/when desired.
-    #
-    # `-ignore` patterns suppress known pre-existing warnings that we
-    # haven't fixed yet, so the gate stays green on day one. When the
-    # underlying issue is fixed, the corresponding `-ignore` line should
-    # be removed so any future regression is caught.
-    runs-on: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-    steps:
-      - uses: actions/checkout@v7
-
       - name: Find preinstalled actionlint
+        if: ${{ !cancelled() }}
         id: actionlint-preinstalled
         shell: bash
         run: |
@@ -89,14 +77,14 @@ jobs:
           fi
 
       - name: Set up Go for actionlint
-        if: steps.actionlint-preinstalled.outputs.binary == ''
+        if: ${{ !cancelled() && steps.actionlint-preinstalled.outputs.binary == '' }}
         uses: actions/setup-go@v7
         with:
           go-version: stable
           cache: false
 
       - name: Cache actionlint binary
-        if: steps.actionlint-preinstalled.outputs.binary == ''
+        if: ${{ !cancelled() && steps.actionlint-preinstalled.outputs.binary == '' }}
         id: actionlint-cache
         uses: actions/cache/restore@v6
         with:
@@ -104,7 +92,7 @@ jobs:
           key: actionlint-binary-v1-${{ runner.os }}-${{ runner.arch }}-v1.7.12
 
       - name: Install actionlint
-        if: steps.actionlint-preinstalled.outputs.binary == '' && steps.actionlint-cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.actionlint-preinstalled.outputs.binary == '' && steps.actionlint-cache.outputs.cache-hit != 'true' }}
         shell: bash
         env:
           GOBIN: ${{ runner.temp }}/actionlint/bin
@@ -115,6 +103,7 @@ jobs:
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
       - name: Verify actionlint binary
+        if: ${{ !cancelled() }}
         id: get_actionlint
         shell: bash
         env:
@@ -127,13 +116,14 @@ jobs:
           echo "exe=$binary" >> "$GITHUB_OUTPUT"
 
       - name: Save actionlint binary
-        if: steps.actionlint-preinstalled.outputs.binary == '' && steps.actionlint-cache.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.get_actionlint.outcome == 'success' && steps.actionlint-preinstalled.outputs.binary == '' && steps.actionlint-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/actionlint/bin
           key: ${{ steps.actionlint-cache.outputs.cache-primary-key }}
 
       - name: Run actionlint
+        if: ${{ !cancelled() && steps.get_actionlint.outcome == 'success' }}
         # actionlint does not yet recognize GitHub's concurrency.queue key.
         # test-shared-sync.sh checks the Renovate queue configuration.
         run: |
@@ -142,6 +132,50 @@ jobs:
             -shellcheck= \
             -ignore 'peaceiris/actions-gh-pages@v3' \
             -ignore 'unexpected key "queue" for "concurrency" section'
+
+      - name: Lint Renovate pins
+        if: ${{ !cancelled() }}
+        run: ./scripts/lint-renovate-pins.sh
+
+      - name: Set up uv for Python and runner policy checks
+        id: uv
+        if: ${{ !cancelled() }}
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Lint Renovate uv.lock post-upgrade task
+        if: ${{ !cancelled() }}
+        run: ./scripts/lint-renovate-uv-lock-task.sh
+      - name: Exercise root and nested Python lockfile tasks
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        run: python3 scripts/test-renovate-uv-lock-tasks.py
+
+      - name: Test Renovate backlog reporting
+        if: ${{ !cancelled() }}
+        run: python3 scripts/test-renovate-backlog.py
+      - name: Lint shared ref rollout
+        if: ${{ !cancelled() }}
+        run: ./scripts/test-renovate-shared-ref-rollout.sh
+
+      - name: Lint Renovate workflow token
+        if: ${{ !cancelled() }}
+        run: ./scripts/lint-renovate-workflow-token.sh
+
+      - name: Lint release-please uv.lock auth
+        if: ${{ !cancelled() }}
+        run: ./scripts/lint-release-please-uv-lock-auth.sh
+
+      - name: Lint shared ref release token
+        if: ${{ !cancelled() }}
+        run: ./scripts/lint-release-shared-ref-token.sh
+
+      - name: Test runner policy regressions
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        run: uv run --with PyYAML==6.0.3 python scripts/test-workflow-runners.py
+      - name: Enforce policy on reusable and consumer workflows
+        if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
+        run: |
+          ./scripts/lint-workflow-runners.sh .github/workflows
+          ./scripts/lint-workflow-runners.sh consumers/workflows
 
   validate-shared-sync:
     runs-on: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
@@ -178,83 +212,3 @@ jobs:
           uv run --script scripts/test-ruleset-drift.py
           bash ./scripts/test-ruleset-canonicalization.sh
           bash ./scripts/test-apply-rulesets-actions-policy.sh
-
-  validate-renovate-pins:
-    # Enforces the no-forever-pin policy on default.json packageRules.
-    # Every version-scoped disable (matchPackageNames + enabled: false)
-    # must carry a `review-by: YYYY-MM-DD` token in its description,
-    # and that date must be neither in the past nor more than 31 days
-    # out. The weekly cron on this workflow is what makes expired pins
-    # loud — without it a lapsed review-by could sit unnoticed until
-    # the next PR touched default.json.
-    runs-on: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-    steps:
-      - uses: actions/checkout@v7
-      - name: Lint Renovate pins
-        run: ./scripts/lint-renovate-pins.sh
-
-  validate-renovate-uv-lock-task:
-    # Ensures Python dependency PRs regenerate uv.lock through Renovate
-    # postUpgradeTasks. A file-scoped rule failed to attach to grouped
-    # pyproject.toml updates, so Renovate produced PRs that CI rejected.
-    # Exercise commands in root and nested projects to catch cwd regressions.
-    runs-on: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-    steps:
-      - uses: actions/checkout@v7
-      - name: Lint Renovate uv.lock post-upgrade task
-        run: ./scripts/lint-renovate-uv-lock-task.sh
-      - uses: astral-sh/setup-uv@v10.4.2
-      - name: Exercise root and nested Python lockfile tasks
-        run: python3 scripts/test-renovate-uv-lock-tasks.py
-
-  validate-renovate-shared-ref-rollout:
-    # Shared ref updates now sync hooks/config in addition to workflows.
-    # Renovate must allow all of those files in the post-upgrade branch.
-    runs-on: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-    steps:
-      - uses: actions/checkout@v7
-      - name: Test Renovate backlog reporting
-        run: python3 scripts/test-renovate-backlog.py
-      - name: Lint shared ref rollout
-        run: ./scripts/test-renovate-shared-ref-rollout.sh
-
-  validate-renovate-workflow-token:
-    # Renovate can update generated workflow files after syncing shared refs.
-    # GitHub rejects those branch pushes unless the App token has workflows:write.
-    runs-on: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-    steps:
-      - uses: actions/checkout@v7
-      - name: Lint Renovate workflow token
-        run: ./scripts/lint-renovate-workflow-token.sh
-
-  validate-release-please-uv-lock-auth:
-    # release-please refreshes uv.lock on release PRs. That lock refresh
-    # resolves private git dependencies, so git HTTPS auth must be available
-    # before `uv lock`, not only before the later push.
-    runs-on: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-    steps:
-      - uses: actions/checkout@v7
-      - name: Lint release-please uv.lock auth
-        run: ./scripts/lint-release-please-uv-lock-auth.sh
-
-  validate-release-shared-ref-token:
-    # Shared refs may point at workflow changes. GitHub rejects tag pushes for
-    # those commits unless the credential has workflows:write, so this release
-    # workflow must use the integration app token rather than github.token.
-    runs-on: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-    steps:
-      - uses: actions/checkout@v7
-      - name: Lint shared ref release token
-        run: ./scripts/lint-release-shared-ref-token.sh
-
-  validate-workflow-runners:
-    runs-on: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.2
-      - name: Test runner policy regressions
-        run: uv run --with PyYAML==6.0.3 python scripts/test-workflow-runners.py
-      - name: Enforce policy on reusable and consumer workflows
-        run: |
-          ./scripts/lint-workflow-runners.sh .github/workflows
-          ./scripts/lint-workflow-runners.sh consumers/workflows

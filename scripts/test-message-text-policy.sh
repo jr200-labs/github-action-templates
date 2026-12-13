@@ -53,11 +53,9 @@ if "$policy" "commit message" "$bad" >/tmp/message-policy.out 2>/tmp/message-pol
     exit 1
 fi
 
-metadata_workflow="$ROOT/.github/workflows/lint_pr_metadata.yaml"
+scan_metadata="$ROOT/actions/lint-pr-metadata/scan.sh"
 commit_workflow="$ROOT/.github/workflows/lint_commits.yaml"
 
-scan_metadata="$TMPDIR/scan-metadata.sh"
-yq -r '.jobs."banned-words".steps[0].run' "$metadata_workflow" > "$scan_metadata"
 PR_TITLE='ci: run cargo fmt' PR_BODY='Verified with Cargo.' \
     BANNED_COMMIT_WORDS="$configured_terms" bash "$scan_metadata" > "$TMPDIR/metadata-allowed"
 if PR_TITLE='fix: update cargos' BANNED_COMMIT_WORDS="$configured_terms" \
@@ -70,13 +68,13 @@ grep -Fq "PR title contains banned word(s): cargos" "$TMPDIR/metadata-blocked"
 # Renovate derives generated metadata and commit subjects from dependency
 # names. Both workflows must recognize the same trusted generated-PR shape and
 # must retain Conventional Commit validation after bypassing attribution scans.
-for workflow in "$metadata_workflow" "$commit_workflow"; do
+for workflow in "$scan_metadata" "$commit_workflow"; do
     grep -Fq '"${PR_BRANCH:-}" == renovate/*' "$workflow"
     grep -Fq "\"\${PR_AUTHOR:-}\" == *'[bot]'" "$workflow"
     grep -Fq '"${PR_BODY:-}" == *'"'"'<!--renovate-debug:'"'"'*' "$workflow"
 done
 
-grep -Fq 'PR metadata attribution checks: skipped (Renovate)' "$metadata_workflow"
+grep -Fq 'PR metadata attribution checks: skipped (Renovate)' "$scan_metadata"
 grep -Fq 'PR title attribution check: skipped (Renovate)' "$commit_workflow"
 grep -Fq 'Commit attribution checks: skipped (Renovate)' "$commit_workflow"
 grep -Fq 'cog verify --file "${title_file}"' "$commit_workflow"
