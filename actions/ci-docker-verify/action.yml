@@ -138,8 +138,7 @@ runs:
       run: |
         if git cat-file -e HEAD:.release-please-manifest.json 2>/dev/null &&
            git rev-parse --verify HEAD^1 >/dev/null 2>&1 &&
-           ! git diff --quiet HEAD^1 HEAD -- .release-please-manifest.json &&
-           yq -e '.images[] | select(."publish-verified" == true)' .github/images.yaml >/dev/null; then
+           ! git diff --quiet HEAD^1 HEAD -- .release-please-manifest.json; then
           echo "path=$(mktemp -d "$RUNNER_TEMP/docker-verified.XXXXXXXX")" >> "$GITHUB_OUTPUT"
         fi
 

@@ -584,7 +584,7 @@ if sys.argv[1:3] == ['buildx', 'bake']:
 
     def test_release_candidate_exports_image_and_smoke_in_one_bake(self):
         self.seed_fixture(name='service', **{
-            'publish-seed': True, 'publish-verified': True, 'ci-seeded-smoke-target': 'ci-smoke',
+            'publish-seed': True, 'ci-seeded-smoke-target': 'ci-smoke',
         })
         with (self.bin / 'docker').open('a') as tool:
             tool.write("""
@@ -611,6 +611,16 @@ if sys.argv[-2:] == ['image', 'smoke']:
         proof = json.loads(next(archive.glob('*/proof.json')).read_text())
         self.assertEqual(proof, dict(revision=self.env['GAT_DOCKER_SEED_REVISION'],
                                      name='service', architecture='amd64', digest=digest))
+
+    def test_release_candidate_promotion_defaults_on_and_honors_opt_out(self):
+        helper = runpy.run_path(str(ROOT / 'actions/promote-docker-candidate/promote.py'))
+        eligible = helper['verified_release_eligible']
+        entry = {'name': 'service', 'publish-seed': True, 'ci-seeded-smoke-target': 'ci-smoke'}
+        self.assertTrue(eligible(entry))
+        self.assertFalse(eligible({**entry, 'publish-verified': False}))
+        self.assertFalse(eligible({**entry, 'publish-seed': False}))
+        self.assertFalse(eligible({**entry, 'ci-seeded-smoke-target': ''}))
+        self.assertFalse(eligible({**entry, 'build_contexts': 'upstream=docker-image://example/base'}))
 
     def test_promoter_requires_a_successful_ci_push_at_the_exact_revision(self):
         helper = runpy.run_path(str(ROOT / 'actions/promote-docker-candidate/promote.py'))

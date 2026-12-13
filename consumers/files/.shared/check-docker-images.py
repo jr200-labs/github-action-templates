@@ -12,7 +12,7 @@ import tempfile
 import time
 import uuid
 
-from gat_seed import bake_target, build_with_seed, probe_seed, seed_inputs_match
+from gat_seed import bake_target, build_with_seed, probe_seed, seed_inputs_match, verified_release_eligible
 
 
 RUST_BAZEL_SEED_INPUTS = (
@@ -129,11 +129,8 @@ def image_plan(data=None):
                 raise ValueError('ci-seeded-smoke-target must name a Dockerfile stage')
             if not smoke or 'ci-seed-inputs' not in entry:
                 raise ValueError('builder smoke requires ci-seed-inputs and a fallback smoke-test')
-        if entry.get('publish-verified') is True and (
-            not entry.get('publish-seed') or not entry.get('ci-seeded-smoke-target')
-            or not isinstance(entry.get('name'), str) or not entry['name'] or contexts.strip()
-        ):
-            raise ValueError('publish-verified requires a named seeded image, builder smoke, and no named contexts')
+        if 'publish-verified' in entry and type(entry['publish-verified']) is not bool:
+            raise ValueError('publish-verified must be a boolean')
         plan.append(entry)
     return plan, parallelism
 
@@ -213,7 +210,7 @@ def seed_targets(entry, revision, write):
 def candidate_destination(entry, revision):
     directory = os.environ.get('GAT_DOCKER_RELEASE_CANDIDATES')
     architecture = {'X64': 'amd64', 'ARM64': 'arm64'}.get(os.environ.get('RUNNER_ARCH'))
-    if (not directory or not architecture or entry.get('publish-verified') is not True
+    if (not directory or not architecture or not verified_release_eligible(entry)
             or revision != checkout_revision()):
         return None
     key = hashlib.sha256(entry['name'].encode()).hexdigest()

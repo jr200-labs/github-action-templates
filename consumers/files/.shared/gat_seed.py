@@ -3,6 +3,14 @@ import json
 import subprocess
 
 
+def verified_release_eligible(entry):
+    return (entry.get('publish-verified') is not False
+            and entry.get('publish-seed') is True
+            and bool(entry.get('name'))
+            and bool(entry.get('ci-seeded-smoke-target'))
+            and not entry.get('build_contexts', '').strip())
+
+
 def seed_inputs_match(revision, inputs):
     return subprocess.run(['git', 'diff', '--quiet', revision, 'HEAD', '--', *inputs]).returncode == 0
 

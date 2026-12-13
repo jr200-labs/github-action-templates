@@ -5,9 +5,14 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import time
 
+
+SHARED = Path(__file__).resolve().parents[2] / 'consumers/files/.shared'
+sys.path.insert(0, str(SHARED))
+from gat_seed import verified_release_eligible
 
 SHA = re.compile(r'[a-f0-9]{40}')
 DIGEST = re.compile(r'sha256:[a-f0-9]{64}')
@@ -76,7 +81,7 @@ def publish_candidate(entry, directory, owner, revision, platforms):
 def main(env):
     matrix = json.loads(env['IMAGE_MATRIX'])
     revision = env['RELEASE_SHA']
-    sources = [entry for entry in matrix['include'] if entry.get('publish-verified') is True]
+    sources = [entry for entry in matrix['include'] if verified_release_eligible(entry)]
     if not sources or not SHA.fullmatch(revision) or revision != subprocess.check_output(
             ['git', 'rev-parse', 'HEAD'], text=True).strip():
         return
@@ -107,4 +112,10 @@ def main(env):
 
 
 if __name__ == '__main__':
-    main(os.environ)
+    if sys.argv[1:] == ['eligible']:
+        matrix = json.loads(os.environ['IMAGE_MATRIX'])
+        if any(verified_release_eligible(entry) for entry in matrix['include']):
+            with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+                print('value=true', file=out)
+    else:
+        main(os.environ)

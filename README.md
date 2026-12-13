@@ -411,10 +411,10 @@ runtime image as the ordinary target, accept the release revision, and pass
 the same revision check. Custom build arguments or secrets use the ordinary
 path.
 
-Set `publish-verified: true` on a named image already using `publish-seed`
-and `ci-seeded-smoke-target` to publish the image that CI verified. Sync the
-`docker`, `docker-ci`, and `docker-ci-seed` groups from a shared ref containing
-this feature. The image target must produce a release-ready runtime image with
+Named images using `publish-seed` and `ci-seeded-smoke-target` publish the
+image that CI verified by default. Set `publish-verified: false` on an image
+entry to use the original publisher. Sync the `docker`, `docker-ci`, and
+`docker-ci-seed` groups from a shared ref containing this feature. The image target must produce a release-ready runtime image with
 the CI build arguments. Use a local build context without additional named
 contexts. The image keeps the source and revision labels set during verification.
 
