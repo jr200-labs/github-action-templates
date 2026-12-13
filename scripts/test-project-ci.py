@@ -48,7 +48,7 @@ class ProjectCI(unittest.TestCase):
 
     def test_linter_binary_caches_skip_install_on_hits_and_save_before_lint(self):
         for file, job, tool, cache_id, version, lint in (
-            ('ci.yaml', 'validate-workflow-syntax', 'actionlint', 'actionlint-cache', 'v1.7.12', 'Run actionlint'),
+            ('ci.yaml', 'validate-renovate-preset', 'actionlint', 'actionlint-cache', 'v1.7.12', 'Run actionlint'),
             ('ci_go.yaml', 'test', 'golangci-lint', 'golangci-cache', 'v2.15.0', 'Lint'),
         ):
             with self.subTest(tool=tool):
@@ -65,8 +65,13 @@ class ProjectCI(unittest.TestCase):
                     self.assertIn('steps.go.outputs.go-version', cache['with']['key'])
                     self.assertEqual(next(s for s in steps if s.get('name') == lint)['with']['install-mode'], 'none')
                 preinstalled_id = cache_id.replace('-cache', '-preinstalled')
-                self.assertEqual(install['if'], f"steps.{preinstalled_id}.outputs.binary == '' && steps.{cache_id}.outputs.cache-hit != 'true'")
-                self.assertEqual(save['if'], install['if'])
+                cache_miss = f"steps.{preinstalled_id}.outputs.binary == '' && steps.{cache_id}.outputs.cache-hit != 'true'"
+                if tool == 'actionlint':
+                    self.assertEqual(install['if'], '${{ !cancelled() && ' + cache_miss + ' }}')
+                    self.assertEqual(save['if'], '${{ !cancelled() && steps.get_actionlint.outcome == \'success\' && ' + cache_miss + ' }}')
+                else:
+                    self.assertEqual(install['if'], cache_miss)
+                    self.assertEqual(save['if'], install['if'])
                 self.assertEqual(save['with']['path'], cache['with']['path'])
                 self.assertEqual(save['with']['key'], '${{ steps.' + cache_id + '.outputs.cache-primary-key }}')
                 self.assertLess(steps.index(cache), steps.index(install))
@@ -93,7 +98,7 @@ class ProjectCI(unittest.TestCase):
 
     def test_preinstalled_tool_detection_accepts_matching_versions_only(self):
         for file, job, step_name, tool, expected in (
-            ('ci.yaml', 'validate-workflow-syntax', 'Find preinstalled actionlint', 'actionlint', 'v1.7.12'),
+            ('ci.yaml', 'validate-renovate-preset', 'Find preinstalled actionlint', 'actionlint', 'v1.7.12'),
             ('ci_go.yaml', 'test', 'Find preinstalled golangci-lint', 'golangci-lint', 'golangci-lint has version 2.15.0 built with go1.27.2'),
         ):
             step = next(s for s in workflow(file)['jobs'][job]['steps'] if s.get('name') == step_name)

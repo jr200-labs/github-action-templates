@@ -13,6 +13,10 @@ on:
         required: false
         type: string
         default: ''
+      consolidated-hygiene:
+        description: Run the shared hygiene checks in this job.
+        type: boolean
+        default: false
       fail-on-warnings:
         description: 'Deprecated; retained for caller compatibility'
         required: false
@@ -31,19 +35,23 @@ jobs:
       contents: read
       pull-requests: read
     env:
+      BANNED_COMMIT_WORDS: ${{ vars.BANNED_COMMIT_WORDS }}
+      MAX_PR_BODY_WORDS: ${{ vars.MAX_PR_BODY_WORDS }}
       PR_TITLE: ${{ github.event.pull_request.title }}
       PR_BODY: ${{ github.event.pull_request.body }}
       PR_BRANCH: ${{ github.head_ref }}
       PR_AUTHOR: ${{ github.event.pull_request.user.login }}
     steps:
       - name: Checkout
+        id: source
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
           fetch-tags: true
-          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ github.event_name == 'pull_request' && !inputs.consolidated-hygiene && github.event.pull_request.head.sha || github.sha }}
 
       - name: Install Cocogitto
+        id: cocogitto
         uses: jr200-labs/github-action-templates/actions/setup-cocogitto@master
 
       - name: Configure Git identity for Cocogitto
@@ -53,6 +61,7 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
       - name: Install message text policy
+        id: message-policy
         shell: bash
         run: |
           set -euo pipefail
@@ -61,7 +70,8 @@ jobs:
           chmod +x /tmp/lint-message-text.sh
 
       - name: Verify PR title
-        if: github.event_name == 'pull_request'
+        id: title
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.cocogitto.outcome == 'success' && steps.message-policy.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -76,6 +86,8 @@ jobs:
           rm -f "${title_file}"
 
       - name: Check commits
+        id: commits
+        if: ${{ !cancelled() && steps.cocogitto.outcome == 'success' && steps.message-policy.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -127,3 +139,86 @@ jobs:
           fi
 
           cog check "${range}"
+
+      - name: Lint PR metadata
+        id: metadata
+        if: ${{ !cancelled() && inputs.consolidated-hygiene && github.event_name == 'pull_request' }}
+        uses: jr200-labs/github-action-templates/actions/lint-pr-metadata@master
+
+      - name: Checkout shared lint tools
+        id: lint-tools
+        if: ${{ !cancelled() && inputs.consolidated-hygiene && steps.source.outcome == 'success' }}
+        uses: actions/checkout@v7
+        with:
+          repository: jr200-labs/github-action-templates
+          ref: ${{ github.repository == 'jr200-labs/github-action-templates' && github.sha || 'master' }}
+          path: _gha_templates
+          persist-credentials: false
+
+      - name: Resolve optional checks from the PR base
+        id: policy
+        if: ${{ !cancelled() && steps.lint-tools.outcome == 'success' && github.event_name == 'pull_request' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: bash _gha_templates/scripts/resolve-hygiene-policy.sh
+
+      - name: Check Docker version downgrades
+        id: versions
+        if: ${{ !cancelled() && steps.policy.outputs.version-downgrades == 'true' }}
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: _gha_templates/scripts/lint-version-downgrades.sh "$BASE_REF"
+
+      - name: Check workflow auto-merge policy
+        id: auto-merge
+        if: ${{ !cancelled() && steps.lint-tools.outcome == 'success' }}
+        run: _gha_templates/scripts/lint-no-auto-merge.sh .github/workflows
+
+      - name: Set up workflow lint dependencies
+        id: workflow-lint-setup
+        if: ${{ !cancelled() && steps.lint-tools.outcome == 'success' }}
+        uses: astral-sh/setup-uv@v10.4.2
+
+      - name: Check workflow runner policy
+        id: runners
+        if: ${{ !cancelled() && steps.workflow-lint-setup.outcome == 'success' }}
+        env:
+          RUNNER_PROFILE: ${{ vars.RUNNER_PROFILE }}
+          RUNNER_PROFILES: ${{ vars.RUNNER_PROFILES }}
+        run: |
+          args=(.github/workflows)
+          if [ -f .github/runner-policy.json ]; then
+            args+=(--policy .github/runner-policy.json)
+          fi
+          ./_gha_templates/scripts/lint-workflow-runners.sh "${args[@]}"
+
+      - name: Check workflow artifact retention
+        id: retention
+        if: ${{ !cancelled() && steps.workflow-lint-setup.outcome == 'success' }}
+        run: uv run --no-project --python python3 --script ./_gha_templates/scripts/lint-artifact-retention.py
+
+      - name: Check generated workflow drift
+        id: drift
+        if: ${{ !cancelled() && inputs.consolidated-hygiene && steps.source.outcome == 'success' }}
+        run: ./scripts/sync-shared-drift-check
+
+      - name: Summarize hygiene checks
+        if: ${{ !cancelled() && inputs.consolidated-hygiene }}
+        env:
+          TITLE: ${{ steps.title.outcome }}
+          COMMITS: ${{ steps.commits.outcome }}
+          METADATA: ${{ steps.metadata.outcome }}
+          VERSIONS: ${{ steps.versions.outcome }}
+          AUTO_MERGE: ${{ steps.auto-merge.outcome }}
+          RUNNERS: ${{ steps.runners.outcome }}
+          RETENTION: ${{ steps.retention.outcome }}
+          DRIFT: ${{ steps.drift.outcome }}
+        run: |
+          {
+            printf '## Hygiene checks\n\n'
+            printf '| Check | Result |\n| --- | --- |\n'
+            printf '| %s | %s |\n' \
+              'PR title' "$TITLE" 'Commits' "$COMMITS" 'PR metadata' "$METADATA" \
+              'Version downgrades' "$VERSIONS" 'Auto-merge policy' "$AUTO_MERGE" \
+              'Runner policy' "$RUNNERS" 'Artifact retention' "$RETENTION" 'Shared workflow drift' "$DRIFT"
+          } >> "$GITHUB_STEP_SUMMARY"
