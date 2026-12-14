@@ -388,6 +388,13 @@ def verify_image(index, entry):
         started = time.monotonic()
         seeded = managed and revision and 'ci-seed-inputs' in entry and seed_build(
             entry, tag, managed, revision, False)
+        if (os.environ.get('GAT_DOCKER_STAGING_REGISTRY')
+                and os.environ.get('GAT_DOCKER_RELEASE_CANDIDATES')
+                and verified_release_eligible(entry)):
+            candidate = candidate_destination(entry, revision) if seeded else None
+            if candidate is None or not (candidate[0] / 'proof.json').is_file():
+                raise ValueError(f'Could not stage the verified release image {entry["name"]} in Zot. '
+                                 'Check managed BuildKit and rerun all jobs in ci-docker.')
         if seeded and 'ci-seeded-smoke-target' in entry:
             builder_smoke_passed = True
             return

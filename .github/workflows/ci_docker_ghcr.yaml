@@ -16,6 +16,9 @@ on:
       seed-before-verify:
         type: boolean
         default: false
+      require-release-staging:
+        type: boolean
+        default: false
       rust-format:
         type: boolean
         default: false
@@ -26,16 +29,15 @@ on:
         type: string
         required: true
 
-permissions:
-  contents: read
-  packages: read
-
 jobs:
   image:
+    permissions:
+      contents: read
+      packages: read
     if: >-
       (!inputs.prepare-base-seed ||
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == github.event.repository.default_branch)) &&
-      !((vars.BAZEL_CACHE_WRITE != 'false' || (inputs.seed-before-verify && vars.DOCKER_STAGING_REGISTRY != '')) &&
+      !((vars.BAZEL_CACHE_WRITE != 'false' || (inputs.seed-before-verify && (vars.DOCKER_STAGING_MODE != 'artifact' && (vars.DOCKER_STAGING_OIDC_REGISTRY || vars.DOCKER_STAGING_REGISTRY) || '') != '')) &&
         !inputs.prepare-base-seed &&
         (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
@@ -71,7 +73,9 @@ jobs:
         env:
           GAT_BAZEL_CACHE_WRITE_POLICY: ${{ vars.BAZEL_CACHE_WRITE }}
           BAZEL_CACHE_DIAGNOSTICS: ${{ vars.BAZEL_CACHE_DIAGNOSTICS }}
-          DOCKER_STAGING_REGISTRY: ${{ vars.DOCKER_STAGING_REGISTRY }}
+          DOCKER_STAGING_REGISTRY: ${{ vars.DOCKER_STAGING_MODE != 'artifact' && (vars.DOCKER_STAGING_OIDC_REGISTRY || vars.DOCKER_STAGING_REGISTRY) || '' }}
+          DOCKER_STAGING_REQUIRED: ${{ inputs.require-release-staging }}
+          DOCKER_STAGING_OIDC: ${{ vars.DOCKER_STAGING_MODE != 'artifact' && vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
           DOCKER_STAGING_WRITE_USER: ${{ vars.DOCKER_STAGING_WRITE_USER }}
         with:
           prepare-base-seed: ${{ inputs.prepare-base-seed }}
@@ -83,7 +87,7 @@ jobs:
 
   image-cache-writer:
     if: >-
-      (vars.BAZEL_CACHE_WRITE != 'false' || (inputs.seed-before-verify && vars.DOCKER_STAGING_REGISTRY != '')) &&
+      (vars.BAZEL_CACHE_WRITE != 'false' || (inputs.seed-before-verify && (vars.DOCKER_STAGING_MODE != 'artifact' && (vars.DOCKER_STAGING_OIDC_REGISTRY || vars.DOCKER_STAGING_REGISTRY) || '') != '')) &&
       !inputs.prepare-base-seed &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)

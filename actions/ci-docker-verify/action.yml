@@ -123,6 +123,66 @@ runs:
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
         fi
 
+    - name: Check staging configuration for this release
+      id: release-images
+      if: >-
+        github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+        inputs.prepare-base-seed != 'true' &&
+        (steps.push-seed.outputs.prepare == 'true' || env.DOCKER_STAGING_REQUIRED == 'true')
+      shell: bash
+      run: |
+        set -euo pipefail
+        if [[ -f .github/images.yaml ]] &&
+           git cat-file -e HEAD:.release-please-manifest.json 2>/dev/null &&
+           git rev-parse --verify HEAD^1 >/dev/null 2>&1 &&
+           ! git diff --quiet HEAD^1 HEAD -- .release-please-manifest.json; then
+          IMAGE_MATRIX=$(yq -o=json -I=0 '{"include": .images}' .github/images.yaml)
+          export IMAGE_MATRIX
+          python3 "$GITHUB_ACTION_PATH/../promote-docker-candidate/promote.py" eligible
+        fi
+
+    - name: Select release image handoff
+      id: release-candidate
+      if: steps.release-images.outputs.value == 'true'
+      shell: bash
+      env:
+        SEED_READY: ${{ steps.push-seed.outputs.prepare }}
+      run: |
+        if [[ "$SEED_READY" != true ]]; then
+          echo "::error::Verified release images require managed BuildKit and the shared docker-ci-seed workflow."
+          exit 1
+        fi
+        echo "path=$(mktemp -d "$RUNNER_TEMP/docker-verified.XXXXXXXX")" >> "$GITHUB_OUTPUT"
+
+    - name: Configure Zot workload authentication
+      id: staging-oidc
+      if: steps.release-candidate.outputs.path != '' && env.DOCKER_STAGING_OIDC == 'true'
+      uses: jr200-labs/github-action-templates/actions/zot-release-login@master
+      with:
+        registry: ${{ env.DOCKER_STAGING_REGISTRY }}
+
+    - name: Authenticate to the release staging registry
+      id: staging-login
+      if: >-
+        steps.release-candidate.outputs.path != '' && env.DOCKER_STAGING_REGISTRY != '' &&
+        steps.staging-oidc.outcome != 'success' &&
+        env.DOCKER_STAGING_WRITE_USER != '' && inputs.staging-password != ''
+      uses: docker/login-action@v4
+      with:
+        registry: ${{ env.DOCKER_STAGING_REGISTRY }}
+        username: ${{ env.DOCKER_STAGING_WRITE_USER }}
+        password: ${{ inputs.staging-password }}
+
+    - name: Require registry authentication for the Zot release handoff
+      if: steps.release-candidate.outputs.path != '' && env.DOCKER_STAGING_REGISTRY != '' && steps.staging-login.outcome != 'success' && steps.staging-oidc.outcome != 'success'
+      shell: bash
+      run: |
+        echo "::error::Configure the protected staging registry writer before releasing."
+        exit 1
+
+    - uses: oras-project/setup-oras@v2
+      if: steps.staging-login.outcome == 'success' || steps.staging-oidc.outcome == 'success'
+
     - name: Prepare the current default-branch seed
       if: steps.push-seed.outputs.prepare == 'true'
       env:
@@ -137,38 +197,6 @@ runs:
       shell: bash
       run: bash "$GITHUB_ACTION_PATH/run-verifier.sh"
 
-    - name: Select release image handoff
-      id: release-candidate
-      if: github.event_name == 'push' && steps.push-seed.outputs.prepare == 'true'
-      shell: bash
-      run: |
-        if git cat-file -e HEAD:.release-please-manifest.json 2>/dev/null &&
-           git rev-parse --verify HEAD^1 >/dev/null 2>&1 &&
-           ! git diff --quiet HEAD^1 HEAD -- .release-please-manifest.json; then
-          echo "path=$(mktemp -d "$RUNNER_TEMP/docker-verified.XXXXXXXX")" >> "$GITHUB_OUTPUT"
-        fi
-
-    - name: Authenticate to the release staging registry
-      id: staging-login
-      if: >-
-        steps.release-candidate.outputs.path != '' && env.DOCKER_STAGING_REGISTRY != '' &&
-        env.DOCKER_STAGING_WRITE_USER != '' && inputs.staging-password != ''
-      uses: docker/login-action@v4
-      with:
-        registry: ${{ env.DOCKER_STAGING_REGISTRY }}
-        username: ${{ env.DOCKER_STAGING_WRITE_USER }}
-        password: ${{ inputs.staging-password }}
-
-    - name: Require registry authentication for the Zot release handoff
-      if: steps.release-candidate.outputs.path != '' && env.DOCKER_STAGING_REGISTRY != '' && steps.staging-login.outcome != 'success'
-      shell: bash
-      run: |
-        echo "::error::Configure the protected staging registry writer before releasing."
-        exit 1
-
-    - uses: oras-project/setup-oras@v2
-      if: steps.staging-login.outcome == 'success'
-
     - name: Build and smoke-test production images
       env:
         GAT_BAZEL_DISK_CACHE: ${{ steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success' }}
@@ -177,7 +205,7 @@ runs:
         GAT_DEFAULT_BRANCH_REF: refs/heads/${{ github.event.repository.default_branch }}
         BAZEL_CACHE_AUTHORIZATION: ${{ inputs.bazel-cache-authorization }}
         GAT_DOCKER_RELEASE_CANDIDATES: ${{ steps.release-candidate.outputs.path }}
-        GAT_DOCKER_STAGING_REGISTRY: ${{ steps.staging-login.outcome == 'success' && env.DOCKER_STAGING_REGISTRY || '' }}
+        GAT_DOCKER_STAGING_REGISTRY: ${{ (steps.staging-login.outcome == 'success' || steps.staging-oidc.outcome == 'success') && env.DOCKER_STAGING_REGISTRY || '' }}
         RUNNER_ARCH: ${{ runner.arch }}
         GAT_DOCKER_SEED_MODE: ${{ inputs.prepare-base-seed == 'true' && 'write' || 'read' }}
         GAT_DOCKER_SEED_REVISION: ${{ inputs.prepare-base-seed == 'true' && github.sha || github.event.pull_request.base.sha || steps.push-seed.outputs.revision }}
@@ -189,7 +217,7 @@ runs:
       run: bash "$GITHUB_ACTION_PATH/run-verifier.sh"
 
     - name: Upload verified release handoff
-      if: steps.release-candidate.outputs.path != '' && env.DOCKER_STAGING_REGISTRY == ''
+      if: steps.release-candidate.outputs.path != '' && env.DOCKER_STAGING_REGISTRY == '' && env.DOCKER_STAGING_REQUIRED != 'true'
       continue-on-error: true
       uses: actions/upload-artifact@v7
       with:
