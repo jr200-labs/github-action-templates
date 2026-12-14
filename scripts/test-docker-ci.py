@@ -381,7 +381,45 @@ sys.exit(23 if name == 'first' else 0)
                 self.assertIn("github.job == 'image-cache-writer'",
                               verify['with']['bazel-cache-authorization'])
                 self.assertIn("github.job == 'image-cache-writer'", verify['with']['staging-password'])
-                self.assertIn("inputs.seed-before-verify && vars.DOCKER_STAGING_REGISTRY != ''", writer['if'])
+                self.assertIn("inputs.seed-before-verify", writer['if'])
+                self.assertIn("vars.DOCKER_STAGING_OIDC_REGISTRY || vars.DOCKER_STAGING_REGISTRY", writer['if'])
+                self.assertIn("vars.DOCKER_STAGING_MODE != 'artifact'", writer['if'])
+                self.assertEqual(workflow(caller)['permissions']['id-token'], 'write')
+
+    def test_zot_helper_refreshes_credentials_for_only_the_configured_registry(self):
+        action = ROOT / 'actions/zot-release-login'
+        registry = 'registry.example:5001'
+        config_dir = self.root / 'docker-config'
+        config_dir.mkdir()
+        config = config_dir / 'config.json'
+        config.write_text(json.dumps({'auths': {'ghcr.io': {'auth': 'fixture'}}}))
+        path_file = self.root / 'github-path'
+        (self.bin / 'curl').write_text(
+            '#!/bin/sh\nset -eu\ncat >/dev/null\n'
+            'test "$*" = "--config - --proto =https --fail --silent --show-error '
+            '--max-time 15 --get --data-urlencode audience=https://registry.example:5001 https://issuer.example/job"\n'
+            'echo x >> "$CALLS"\nprintf \'%s\\n\' \'{"value":"fixture-token"}\'\n'
+        )
+        (self.bin / 'curl').chmod(0o755)
+        calls = self.root / 'token-calls'
+        env = dict(self.env, STAGING_REGISTRY=registry, GITHUB_PATH=str(path_file),
+                   RUNNER_TEMP=str(self.root), DOCKER_CONFIG=str(config_dir), CALLS=str(calls),
+                   ACTIONS_ID_TOKEN_REQUEST_URL='https://issuer.example/job',
+                   ACTIONS_ID_TOKEN_REQUEST_TOKEN='fixture-request-token')
+
+        subprocess.run(['bash', str(action / 'configure.sh')], env=env, check=True)
+        self.assertEqual(json.loads(config.read_text())['credHelpers'], {registry: 'gat-zot'})
+        self.assertEqual(json.loads(config.read_text())['auths']['ghcr.io']['auth'], 'fixture')
+        helper = Path(path_file.read_text().strip()) / 'docker-credential-gat-zot'
+        result = subprocess.run([str(helper), 'get'], env=env, input='unrelated.example\n',
+                                capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(calls.exists())
+        for _ in range(2):
+            credential = subprocess.check_output([str(helper), 'get'], env=env,
+                                                 input=registry + '\n', text=True)
+            self.assertEqual(json.loads(credential)['Secret'], 'fixture-token')
+        self.assertEqual(calls.read_text().splitlines(), ['x', 'x'])
 
     def test_seed_preparation_receives_the_protected_cache_configuration(self):
         action = ROOT / 'actions/ci-docker-verify/action.yml'

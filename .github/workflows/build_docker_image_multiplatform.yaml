@@ -42,6 +42,10 @@ on:
         description: Registry holding the verified release image.
         type: string
         default: ''
+      staging-oidc:
+        description: Authenticate to the release staging registry using GitHub workload identity.
+        type: boolean
+        default: false
       staging-reader:
         description: Read-only registry account for release promotion.
         type: string
@@ -125,10 +129,6 @@ jobs:
   publish:
     name: Build and publish image
     runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].heavy || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-
-    permissions:
-      contents: write
-      packages: write
 
     steps:
       - name: Resolve platforms
@@ -525,8 +525,13 @@ jobs:
       - uses: oras-project/setup-oras@v2
         if: inputs.verified-source != ''
 
+      - uses: jr200-labs/github-action-templates/actions/zot-release-login@master
+        if: inputs.verified-source != '' && inputs.staging-oidc
+        with:
+          registry: ${{ inputs.staging-registry }}
+
       - name: Log into the release staging registry
-        if: inputs.verified-source != ''
+        if: inputs.verified-source != '' && !inputs.staging-oidc
         uses: docker/login-action@v4
         with:
           registry: ${{ inputs.staging-registry }}

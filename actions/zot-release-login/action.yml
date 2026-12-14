@@ -1,0 +1,13 @@
+name: Configure Zot workload authentication
+description: Enable short-lived GitHub job credentials for a release staging registry.
+inputs:
+  registry:
+    description: Host and optional port of the staging registry.
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        STAGING_REGISTRY: ${{ inputs.registry }}
+      run: bash "$GITHUB_ACTION_PATH/configure.sh"

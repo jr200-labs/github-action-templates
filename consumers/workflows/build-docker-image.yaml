@@ -79,6 +79,7 @@ permissions:
   contents: write
   packages: write
   actions: read
+  id-token: write
 
 jobs:
   configure:
@@ -94,6 +95,7 @@ jobs:
       actions: read
       contents: read
       packages: write
+      id-token: write
     runs-on: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
     outputs:
       matrix: ${{ steps.promote.outputs.matrix || steps.gen.outputs.matrix }}
@@ -140,12 +142,13 @@ jobs:
       - name: Promote verified release images
         id: promote
         if: github.event_name == 'repository_dispatch'
-        continue-on-error: ${{ vars.DOCKER_STAGING_REGISTRY == '' }}
+        continue-on-error: ${{ (vars.DOCKER_STAGING_MODE != 'artifact' && (vars.DOCKER_STAGING_OIDC_REGISTRY || vars.DOCKER_STAGING_REGISTRY) || '') == '' }}
         uses: jr200-labs/github-action-templates/actions/promote-docker-candidate@master
         with:
           staging-password: ${{ secrets.DOCKER_STAGING_READ_PASSWORD }}
         env:
-          DOCKER_STAGING_REGISTRY: ${{ vars.DOCKER_STAGING_REGISTRY }}
+          DOCKER_STAGING_REGISTRY: ${{ vars.DOCKER_STAGING_MODE != 'artifact' && (vars.DOCKER_STAGING_OIDC_REGISTRY || vars.DOCKER_STAGING_REGISTRY) || '' }}
+          DOCKER_STAGING_OIDC: ${{ vars.DOCKER_STAGING_MODE != 'artifact' && vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
           DOCKER_STAGING_READ_USER: ${{ vars.DOCKER_STAGING_READ_USER }}
           IMAGE_MATRIX: ${{ steps.gen.outputs.matrix }}
           RELEASE_SHA: ${{ fromJson(needs.configure.outputs.context).sha || '' }}
@@ -171,7 +174,8 @@ jobs:
       verified-architecture: ${{ matrix.verified-architecture || '' }}
       verified-digest: ${{ matrix.verified-digest || '' }}
       verified-source: ${{ matrix.verified-source || '' }}
-      staging-registry: ${{ vars.DOCKER_STAGING_REGISTRY }}
+      staging-registry: ${{ vars.DOCKER_STAGING_MODE != 'artifact' && (vars.DOCKER_STAGING_OIDC_REGISTRY || vars.DOCKER_STAGING_REGISTRY) || '' }}
+      staging-oidc: ${{ vars.DOCKER_STAGING_MODE != 'artifact' && vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       staging-reader: ${{ vars.DOCKER_STAGING_READ_USER }}
       success-tag-prefix: ${{ matrix.success-tag-prefix || '' }}
       platforms: ${{ fromJson(needs.configure.outputs.context).platforms || vars.DOCKER_IMAGE_PLATFORMS || '' }}
