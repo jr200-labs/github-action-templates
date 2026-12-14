@@ -935,6 +935,29 @@ if sys.argv[-2:] == ['image', 'smoke']:
             self.assertNotIn('registry.example:5000', log.getvalue())
             self.assertNotIn('verified-source', invalid)
 
+    def test_required_zot_handoff_rejects_missing_registry_before_selecting_artifact(self):
+        command = ['python3', str(ROOT / 'actions/promote-docker-candidate/promote.py'), 'eligible']
+        output = self.root / 'output'
+        entry = {'name': 'service', 'publish-seed': True, 'ci-seeded-smoke-target': 'ci-smoke'}
+        env = dict(self.env, GITHUB_OUTPUT=str(output),
+                   IMAGE_MATRIX=json.dumps({'include': [entry]}),
+                   DOCKER_STAGING_REQUIRED='true', DOCKER_STAGING_REGISTRY='')
+        result = subprocess.run(command, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('Zot staging is required', result.stdout)
+        self.assertFalse(output.exists())
+        subprocess.run(command, env=dict(env, DOCKER_STAGING_REQUIRED='false'), check=True)
+        self.assertEqual(output.read_text(), 'value=true\n')
+
+    def test_seed_miss_fails_the_zot_release_handoff(self):
+        self.seed_fixture(name='service', **{'publish-seed': True, 'ci-seeded-smoke-target': 'ci-smoke'})
+        self.env.update(MISS_SEED='1', GAT_DOCKER_STAGING_REGISTRY='registry.example:5000',
+                        GAT_DOCKER_RELEASE_CANDIDATES=str(self.root / 'receipts'))
+        result = self.run_verifier()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Could not stage the verified release image service in Zot', result.stderr)
+        self.assertFalse(any(call[:2] == ['buildx', 'build'] for call in self.calls()))
+
     def test_seed_miss_falls_back_to_the_regular_image(self):
         self.seed_fixture()
         self.env['MISS_SEED'] = '1'

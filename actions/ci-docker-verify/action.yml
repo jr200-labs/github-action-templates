@@ -123,30 +123,36 @@ runs:
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
         fi
 
-    - name: Prepare the current default-branch seed
-      if: steps.push-seed.outputs.prepare == 'true'
-      env:
-        GAT_BAZEL_REMOTE_CACHE: ${{ steps.runner-bazel.outputs.mode == 'remote' }}
-        GAT_BAZEL_CACHE_READ_RC: ${{ steps.runner-bazel.outputs.config-file }}
-        GAT_DEFAULT_BRANCH_REF: refs/heads/${{ github.event.repository.default_branch }}
-        BAZEL_CACHE_AUTHORIZATION: ${{ inputs.bazel-cache-authorization }}
-        GAT_DOCKER_SEED_MODE: write
-        GAT_DOCKER_SEED_REVISION: ${{ steps.push-seed.outputs.revision }}
-        GAT_DOCKER_SEED_BUILDER: ${{ inputs.managed-builder }}
-        GAT_DOCKER_BUILDER: ${{ inputs.managed-builder }}
+    - name: Check staging configuration for this release
+      id: release-images
+      if: >-
+        github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+        inputs.prepare-base-seed != 'true' &&
+        (steps.push-seed.outputs.prepare == 'true' || env.DOCKER_STAGING_REQUIRED == 'true')
       shell: bash
-      run: bash "$GITHUB_ACTION_PATH/run-verifier.sh"
+      run: |
+        set -euo pipefail
+        if [[ -f .github/images.yaml ]] &&
+           git cat-file -e HEAD:.release-please-manifest.json 2>/dev/null &&
+           git rev-parse --verify HEAD^1 >/dev/null 2>&1 &&
+           ! git diff --quiet HEAD^1 HEAD -- .release-please-manifest.json; then
+          IMAGE_MATRIX=$(yq -o=json -I=0 '{"include": .images}' .github/images.yaml)
+          export IMAGE_MATRIX
+          python3 "$GITHUB_ACTION_PATH/../promote-docker-candidate/promote.py" eligible
+        fi
 
     - name: Select release image handoff
       id: release-candidate
-      if: github.event_name == 'push' && steps.push-seed.outputs.prepare == 'true'
+      if: steps.release-images.outputs.value == 'true'
       shell: bash
+      env:
+        SEED_READY: ${{ steps.push-seed.outputs.prepare }}
       run: |
-        if git cat-file -e HEAD:.release-please-manifest.json 2>/dev/null &&
-           git rev-parse --verify HEAD^1 >/dev/null 2>&1 &&
-           ! git diff --quiet HEAD^1 HEAD -- .release-please-manifest.json; then
-          echo "path=$(mktemp -d "$RUNNER_TEMP/docker-verified.XXXXXXXX")" >> "$GITHUB_OUTPUT"
+        if [[ "$SEED_READY" != true ]]; then
+          echo "::error::Verified release images require managed BuildKit and the shared docker-ci-seed workflow."
+          exit 1
         fi
+        echo "path=$(mktemp -d "$RUNNER_TEMP/docker-verified.XXXXXXXX")" >> "$GITHUB_OUTPUT"
 
     - name: Configure Zot workload authentication
       id: staging-oidc
@@ -177,6 +183,20 @@ runs:
     - uses: oras-project/setup-oras@v2
       if: steps.staging-login.outcome == 'success' || steps.staging-oidc.outcome == 'success'
 
+    - name: Prepare the current default-branch seed
+      if: steps.push-seed.outputs.prepare == 'true'
+      env:
+        GAT_BAZEL_REMOTE_CACHE: ${{ steps.runner-bazel.outputs.mode == 'remote' }}
+        GAT_BAZEL_CACHE_READ_RC: ${{ steps.runner-bazel.outputs.config-file }}
+        GAT_DEFAULT_BRANCH_REF: refs/heads/${{ github.event.repository.default_branch }}
+        BAZEL_CACHE_AUTHORIZATION: ${{ inputs.bazel-cache-authorization }}
+        GAT_DOCKER_SEED_MODE: write
+        GAT_DOCKER_SEED_REVISION: ${{ steps.push-seed.outputs.revision }}
+        GAT_DOCKER_SEED_BUILDER: ${{ inputs.managed-builder }}
+        GAT_DOCKER_BUILDER: ${{ inputs.managed-builder }}
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/run-verifier.sh"
+
     - name: Build and smoke-test production images
       env:
         GAT_BAZEL_DISK_CACHE: ${{ steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success' }}
@@ -197,7 +217,7 @@ runs:
       run: bash "$GITHUB_ACTION_PATH/run-verifier.sh"
 
     - name: Upload verified release handoff
-      if: steps.release-candidate.outputs.path != '' && env.DOCKER_STAGING_REGISTRY == ''
+      if: steps.release-candidate.outputs.path != '' && env.DOCKER_STAGING_REGISTRY == '' && env.DOCKER_STAGING_REQUIRED != 'true'
       continue-on-error: true
       uses: actions/upload-artifact@v7
       with:

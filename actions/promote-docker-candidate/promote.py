@@ -197,11 +197,19 @@ def main(env):
         print(f'matrix={json.dumps(matrix, separators=(",", ":"))}', file=out)
 
 
+def check_eligibility(env):
+    matrix = json.loads(env['IMAGE_MATRIX'])
+    if not any(verified_release_eligible(entry) for entry in matrix['include']):
+        return 0
+    if env.get('DOCKER_STAGING_REQUIRED') == 'true' and not env.get('DOCKER_STAGING_REGISTRY'):
+        print('::error title=Zot staging is required::Configure DOCKER_STAGING_OIDC_REGISTRY '
+              'for the organization, then rerun the release CI. The GitHub artifact handoff '
+              'requires DOCKER_STAGING_MODE=artifact.', flush=True)
+        return 1
+    with open(env['GITHUB_OUTPUT'], 'a') as out:
+        print('value=true', file=out)
+    return 0
+
+
 if __name__ == '__main__':
-    if sys.argv[1:] == ['eligible']:
-        matrix = json.loads(os.environ['IMAGE_MATRIX'])
-        if any(verified_release_eligible(entry) for entry in matrix['include']):
-            with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
-                print('value=true', file=out)
-    else:
-        sys.exit(main(os.environ))
+    sys.exit(check_eligibility(os.environ) if sys.argv[1:] == ['eligible'] else main(os.environ))

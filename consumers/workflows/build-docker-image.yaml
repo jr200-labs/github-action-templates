@@ -142,12 +142,13 @@ jobs:
       - name: Promote verified release images
         id: promote
         if: github.event_name == 'repository_dispatch'
-        continue-on-error: ${{ (vars.DOCKER_STAGING_MODE != 'artifact' && (vars.DOCKER_STAGING_OIDC_REGISTRY || vars.DOCKER_STAGING_REGISTRY) || '') == '' }}
+        continue-on-error: ${{ vars.DOCKER_STAGING_MODE == 'artifact' }}
         uses: jr200-labs/github-action-templates/actions/promote-docker-candidate@master
         with:
           staging-password: ${{ secrets.DOCKER_STAGING_READ_PASSWORD }}
         env:
           DOCKER_STAGING_REGISTRY: ${{ vars.DOCKER_STAGING_MODE != 'artifact' && (vars.DOCKER_STAGING_OIDC_REGISTRY || vars.DOCKER_STAGING_REGISTRY) || '' }}
+          DOCKER_STAGING_REQUIRED: ${{ vars.DOCKER_STAGING_MODE != 'artifact' }}
           DOCKER_STAGING_OIDC: ${{ vars.DOCKER_STAGING_MODE != 'artifact' && vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
           DOCKER_STAGING_READ_USER: ${{ vars.DOCKER_STAGING_READ_USER }}
           IMAGE_MATRIX: ${{ steps.gen.outputs.matrix }}

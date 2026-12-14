@@ -35,6 +35,14 @@ runs:
         registry: ${{ env.DOCKER_STAGING_REGISTRY }}
         username: ${{ env.DOCKER_STAGING_READ_USER }}
         password: ${{ inputs.staging-password }}
+    - name: Require Zot reader authentication
+      if: >-
+        steps.eligible.outputs.value == 'true' && env.DOCKER_STAGING_REGISTRY != '' &&
+        env.DOCKER_STAGING_OIDC != 'true' && steps.staging-login.outcome != 'success'
+      shell: bash
+      run: |
+        echo "::error::Zot reader authentication is required. Configure workload identity or the staging reader credentials."
+        exit 1
     - id: promote
       if: steps.eligible.outputs.value == 'true'
       shell: bash
