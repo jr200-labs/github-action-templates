@@ -138,6 +138,32 @@ GITHUB_OUTPUT="$TMPDIR/verified-wrong-source.out" ARCHITECTURE=amd64 DIGEST="$di
     bash "$verified_script"
 test ! -e "$TMPDIR/verified-wrong-source.out"
 
+# Staged publication verifies the exact receipt and sends it only to the version tag.
+staging_guard="$TMPDIR/verify-zot-source.sh"
+publish_zot="$TMPDIR/publish-zot.sh"
+yq -r '.jobs.publish.steps[] | select(.name == "Require verified native image for Zot publication").run' "$reusable" > "$staging_guard"
+yq -r '.jobs.publish.steps[] | select(.name == "Publish the verified Zot image directly to its release tag").run' "$reusable" > "$publish_zot"
+staging="registry.example:5000"
+staged_image="$staging/ci-staging/example/service/service@$digest"
+COMPLETE=true SOURCE_IMAGE="$staged_image" STAGING_REGISTRY="$staging" VERIFIED_DIGEST="$digest" bash "$staging_guard"
+if COMPLETE=false SOURCE_IMAGE="$staged_image" STAGING_REGISTRY="$staging" VERIFIED_DIGEST="$digest" bash "$staging_guard"; then
+  echo 'Zot publication must reject unverified or missing platforms' >&2
+  exit 1
+fi
+mkdir -p "$TMPDIR/oras-bin"
+cat > "$TMPDIR/oras-bin/oras" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1" = cp ]; then
+  printf '%s\n' "$@" > "$ORAS_CALLS"
+else
+  printf '{"digest":"%s"}\n' "$VERIFIED_DIGEST"
+fi
+EOF
+chmod +x "$TMPDIR/oras-bin/oras"
+REGISTRY_IMAGE=ghcr.io/example/service IMAGE_TAG=v1.2.3 SOURCE_IMAGE="$staged_image" \
+  VERIFIED_DIGEST="$digest" PATH="$TMPDIR/oras-bin:$PATH" ORAS_CALLS="$TMPDIR/oras-calls" bash "$publish_zot"
+printf '%s\n' cp "$staged_image" 'ghcr.io/example/service:v1.2.3' | diff - "$TMPDIR/oras-calls"
+
 # Remote BuildKit discovery and handshake failure retain the ephemeral fallback.
 buildkit_selector="$TMPDIR/select-buildkit.sh"
 yq -r '.jobs.publish.steps[] | select(.id == "buildkit_config").run' "$reusable" > "$buildkit_selector"

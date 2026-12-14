@@ -159,6 +159,16 @@ runs:
         username: ${{ env.DOCKER_STAGING_WRITE_USER }}
         password: ${{ inputs.staging-password }}
 
+    - name: Require registry authentication for the Zot release handoff
+      if: steps.release-candidate.outputs.path != '' && env.DOCKER_STAGING_REGISTRY != '' && steps.staging-login.outcome != 'success'
+      shell: bash
+      run: |
+        echo "::error::Configure the protected staging registry writer before releasing."
+        exit 1
+
+    - uses: oras-project/setup-oras@v2
+      if: steps.staging-login.outcome == 'success'
+
     - name: Build and smoke-test production images
       env:
         GAT_BAZEL_DISK_CACHE: ${{ steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success' }}
@@ -179,7 +189,7 @@ runs:
       run: bash "$GITHUB_ACTION_PATH/run-verifier.sh"
 
     - name: Upload verified release handoff
-      if: steps.release-candidate.outputs.path != ''
+      if: steps.release-candidate.outputs.path != '' && env.DOCKER_STAGING_REGISTRY == ''
       continue-on-error: true
       uses: actions/upload-artifact@v7
       with:

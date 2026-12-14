@@ -25,6 +25,12 @@ def staging_image_ref(registry, repository, name, revision, architecture):
     return f'{registry}/ci-staging/{repository}/{name}:verified-{revision}-{architecture}'
 
 
+def staging_receipt_ref(image, run_id, attempt):
+    if not all(re.fullmatch(r'[1-9][0-9]*', str(number)) for number in (run_id, attempt)):
+        raise ValueError('invalid staging receipt run')
+    return f'{image}-receipt-{run_id}-{attempt}'
+
+
 def seed_inputs_match(revision, inputs):
     return subprocess.run(['git', 'diff', '--quiet', revision, 'HEAD', '--', *inputs]).returncode == 0
 

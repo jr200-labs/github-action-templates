@@ -133,14 +133,14 @@ jobs:
           else
             MATRIX=$(jq -nc --arg name "$REPO_NAME" '{include: [{name: $name, dockerfile: ""}]}')
           fi
-          MATRIX=$(jq -c '.include |= map(del(."verified-architecture", ."verified-digest"))' <<<"$MATRIX")
+          MATRIX=$(jq -c '.include |= map(del(."verified-architecture", ."verified-digest", ."verified-source"))' <<<"$MATRIX")
           echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
           echo "Resolved matrix: $MATRIX"
 
       - name: Promote verified release images
         id: promote
         if: github.event_name == 'repository_dispatch'
-        continue-on-error: true
+        continue-on-error: ${{ vars.DOCKER_STAGING_REGISTRY == '' }}
         uses: jr200-labs/github-action-templates/actions/promote-docker-candidate@master
         with:
           staging-password: ${{ secrets.DOCKER_STAGING_READ_PASSWORD }}
@@ -170,12 +170,16 @@ jobs:
       source-sha: ${{ fromJson(needs.configure.outputs.context).sha || '' }}
       verified-architecture: ${{ matrix.verified-architecture || '' }}
       verified-digest: ${{ matrix.verified-digest || '' }}
+      verified-source: ${{ matrix.verified-source || '' }}
+      staging-registry: ${{ vars.DOCKER_STAGING_REGISTRY }}
+      staging-reader: ${{ vars.DOCKER_STAGING_READ_USER }}
       success-tag-prefix: ${{ matrix.success-tag-prefix || '' }}
       platforms: ${{ fromJson(needs.configure.outputs.context).platforms || vars.DOCKER_IMAGE_PLATFORMS || '' }}
       runner: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].heavy || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
     secrets:
       registry_username: ${{ github.actor }}
       registry_token: ${{ secrets.GITHUB_TOKEN }}
+      staging_read_password: ${{ secrets.DOCKER_STAGING_READ_PASSWORD }}
       # GitHub App auth for cloning private git deps at build time
       # (e.g. uv sync over `pkg @ git+https://github.com/<org>/<repo>`).
       # The reusable mints an installation token and writes /tmp/.netrc
