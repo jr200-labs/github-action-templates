@@ -1,5 +1,7 @@
 """Exercise the distributed verifier through real sync and fake Docker."""
+from contextlib import redirect_stdout
 import hashlib
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -855,7 +857,12 @@ if sys.argv[-2:] == ['image', 'smoke']:
         entry = {'name': 'service'}
         source = 'registry.example:5000/ci-staging/example/service/service'
 
+        manifest_status = 0
+
         def receive(command, **kwargs):
+            if command[:2] == ['oras', 'manifest']:
+                self.assertEqual(command, ['oras', 'manifest', 'fetch', '--descriptor', f'{source}@{digest}'])
+                return subprocess.CompletedProcess(command, manifest_status)
             self.assertEqual(command[:3], ['oras', 'pull', f'{source}:verified-{revision}-amd64-receipt-9-2'])
             (Path(command[-1]) / 'proof.json').write_text(json.dumps(proof))
             return subprocess.CompletedProcess(command, 0)
@@ -866,10 +873,28 @@ if sys.argv[-2:] == ['image', 'smoke']:
             args = ('example/service', 'main', revision, [entry], ['linux/amd64'], 'registry.example:5000')
             self.assertTrue(resolve(*args))
             self.assertEqual(entry['verified-source'], f'{source}@{digest}')
-            invoke.assert_called_once()
+            self.assertEqual(invoke.call_count, 2)
+
+            manifest_status = 1
+            missing = {'name': 'service'}
+            log = StringIO()
+            with redirect_stdout(log):
+                self.assertFalse(resolve(*args[:3], [missing], *args[4:]))
+            self.assertNotIn('verified-source', missing)
+            self.assertIn('Could not read the verified image manifest', log.getvalue())
+            self.assertIn(f'Expected images from ci-docker on main at {revision}', log.getvalue())
+            self.assertIn('https://github.com/example/service/actions/runs/9', log.getvalue())
+            self.assertIn('Re-run all jobs', log.getvalue())
+            self.assertIn('rerun this build-docker-image workflow', log.getvalue())
+            self.assertNotIn('registry.example:5000', log.getvalue())
+
             proof['revision'] = 'c' * 40
             invalid = {'name': 'service'}
-            self.assertFalse(resolve(*args[:3], [invalid], *args[4:]))
+            log = StringIO()
+            with redirect_stdout(log):
+                self.assertFalse(resolve(*args[:3], [invalid], *args[4:]))
+            self.assertIn('Zot receipt does not match the release image service', log.getvalue())
+            self.assertNotIn('registry.example:5000', log.getvalue())
             self.assertNotIn('verified-source', invalid)
 
     def test_seed_miss_falls_back_to_the_regular_image(self):

@@ -30,21 +30,23 @@ def find_candidate(repository, branch, revision, retrieve):
     attempted = set()
     while True:
         runs = gh_json(endpoint)['workflow_runs']
-        trusted = [run for run in runs
-                   if run.get('event') == 'push' and run.get('head_branch') == branch
-                   and run.get('head_sha') == revision
-                   and (run.get('head_repository') or {}).get('full_name') == repository
-                   and run.get('path', '').split('@', 1)[0] == '.github/workflows/ci-docker.yaml'
-                   and type(run.get('id')) is int]
-        for run in trusted:
+        matching_runs = [
+            run for run in runs
+            if run.get('event') == 'push' and run.get('head_branch') == branch
+            and run.get('head_sha') == revision
+            and (run.get('head_repository') or {}).get('full_name') == repository
+            and run.get('path', '').split('@', 1)[0] == '.github/workflows/ci-docker.yaml'
+            and type(run.get('id')) is int
+        ]
+        for run in matching_runs:
             if run['status'] != 'completed' or run['conclusion'] != 'success' or run['id'] in attempted:
                 continue
             attempted.add(run['id'])
             if retrieve(run):
                 print('Using verified Docker images from successful CI.', flush=True)
-                return True
-        if not any(run['status'] in ACTIVE for run in trusted) or time.monotonic() >= deadline:
-            return False
+                return True, matching_runs
+        if not any(run['status'] in ACTIVE for run in matching_runs) or time.monotonic() >= deadline:
+            return False, matching_runs
         print('Waiting for Docker CI on the exact release commit.', flush=True)
         time.sleep(20)
 
@@ -55,7 +57,8 @@ def find_archive(repository, branch, revision, directory):
                                  '--name', f'docker-verified-v1-{revision}', '--dir', directory], check=False)
         return result.returncode == 0
 
-    return find_candidate(repository, branch, revision, download)
+    found, _ = find_candidate(repository, branch, revision, download)
+    return found
 
 
 def find_staged_images(repository, branch, revision, sources, platforms, registry):
@@ -69,22 +72,57 @@ def find_staged_images(repository, branch, revision, sources, platforms, registr
             image = staging_image_ref(registry, repository, entry['name'], revision, arch)
             ref = staging_receipt_ref(image, run['id'], run['run_attempt'])
             with TemporaryDirectory() as directory:
-                if subprocess.run(['oras', 'pull', ref, '--output', directory], check=False).returncode:
+                if subprocess.run(['oras', 'pull', ref, '--output', directory],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode:
+                    print(f'Could not read the Zot receipt for {entry["name"]}.', flush=True)
                     return False
                 receipt = Path(directory) / 'proof.json'
-                if not receipt.is_file() or receipt.stat().st_size > 4096:
-                    return False
-                proof = json.loads(receipt.read_text())
+                try:
+                    proof = json.loads(receipt.read_text()) if receipt.stat().st_size <= 4096 else None
+                except (OSError, ValueError):
+                    proof = None
+            if not isinstance(proof, dict):
+                print(f'Invalid Zot receipt for {entry["name"]}.', flush=True)
+                return False
             digest = proof.get('digest', '')
             if (proof.get('revision') != revision or proof.get('name') != entry['name']
-                    or proof.get('architecture') != arch or not DIGEST.fullmatch(digest)):
+                    or proof.get('architecture') != arch or not isinstance(digest, str)
+                    or not DIGEST.fullmatch(digest)):
+                print(f'Zot receipt does not match the release image {entry["name"]}.', flush=True)
                 return False
-            results.append((entry, digest, f'{image.rsplit(":", 1)[0]}@{digest}'))
+            image_digest = f'{image.rsplit(":", 1)[0]}@{digest}'
+            if subprocess.run(['oras', 'manifest', 'fetch', '--descriptor', image_digest],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode:
+                print(f'Could not read the verified image manifest from Zot for {entry["name"]}.', flush=True)
+                return False
+            results.append((entry, digest, image_digest))
         for entry, digest, ref in results:
             entry.update({'verified-architecture': arch, 'verified-digest': digest, 'verified-source': ref})
         return True
 
-    return find_candidate(repository, branch, revision, retrieve)
+    found, runs = find_candidate(repository, branch, revision, retrieve)
+    if found:
+        return True
+
+    server = os.environ.get('GITHUB_SERVER_URL', 'https://github.com')
+    actions = f'{server}/{repository}/actions'
+    print(f'::error title=Verified Zot image unavailable::Expected images from ci-docker on {branch} at {revision}.',
+          flush=True)
+    if runs:
+        run = runs[0]
+        url = f'{actions}/runs/{run["id"]}'
+        if run['status'] in ACTIVE:
+            print(f'Wait for ci-docker to finish at {url}.', flush=True)
+        else:
+            print(f'Open {url} and select Re-run all jobs for ci-docker. '
+                  'The image-cache-writer job builds, tests, and stores the release image in Zot.', flush=True)
+        print('After ci-docker succeeds and logs "Staged verified image receipt", '
+              'rerun this build-docker-image workflow.', flush=True)
+    else:
+        print(f'No ci-docker push run exists for this commit. Check {actions}/workflows/ci-docker.yaml '
+              f'and confirm ci-docker is enabled for pushes to {branch}. '
+              'Publish from a commit with a successful ci-docker push run that staged its images in Zot.', flush=True)
+    return False
 
 
 def publish_candidate(entry, directory, owner, revision, platforms):
@@ -144,7 +182,7 @@ def main(env):
     repository, branch = env['GITHUB_REPOSITORY'], env['DEFAULT_BRANCH']
     if registry:
         if not find_staged_images(repository, branch, revision, sources, platforms, registry):
-            raise ValueError('No verified Zot receipt from successful CI for this release')
+            return 1
     else:
         with TemporaryDirectory() as directory:
             if not find_archive(repository, branch, revision, directory):
@@ -166,4 +204,4 @@ if __name__ == '__main__':
             with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
                 print('value=true', file=out)
     else:
-        main(os.environ)
+        sys.exit(main(os.environ))
