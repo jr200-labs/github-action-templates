@@ -30,21 +30,23 @@ def find_candidate(repository, branch, revision, retrieve):
     attempted = set()
     while True:
         runs = gh_json(endpoint)['workflow_runs']
-        trusted = [run for run in runs
-                   if run.get('event') == 'push' and run.get('head_branch') == branch
-                   and run.get('head_sha') == revision
-                   and (run.get('head_repository') or {}).get('full_name') == repository
-                   and run.get('path', '').split('@', 1)[0] == '.github/workflows/ci-docker.yaml'
-                   and type(run.get('id')) is int]
-        for run in trusted:
+        matching_runs = [
+            run for run in runs
+            if run.get('event') == 'push' and run.get('head_branch') == branch
+            and run.get('head_sha') == revision
+            and (run.get('head_repository') or {}).get('full_name') == repository
+            and run.get('path', '').split('@', 1)[0] == '.github/workflows/ci-docker.yaml'
+            and type(run.get('id')) is int
+        ]
+        for run in matching_runs:
             if run['status'] != 'completed' or run['conclusion'] != 'success' or run['id'] in attempted:
                 continue
             attempted.add(run['id'])
             if retrieve(run):
                 print('Using verified Docker images from successful CI.', flush=True)
-                return True, trusted
-        if not any(run['status'] in ACTIVE for run in trusted) or time.monotonic() >= deadline:
-            return False, trusted
+                return True, matching_runs
+        if not any(run['status'] in ACTIVE for run in matching_runs) or time.monotonic() >= deadline:
+            return False, matching_runs
         print('Waiting for Docker CI on the exact release commit.', flush=True)
         time.sleep(20)
 
@@ -70,8 +72,9 @@ def find_staged_images(repository, branch, revision, sources, platforms, registr
             image = staging_image_ref(registry, repository, entry['name'], revision, arch)
             ref = staging_receipt_ref(image, run['id'], run['run_attempt'])
             with TemporaryDirectory() as directory:
-                if subprocess.run(['oras', 'pull', ref, '--output', directory], check=False).returncode:
-                    print(f'Could not read the Zot receipt for {entry["name"]} at {ref}.', flush=True)
+                if subprocess.run(['oras', 'pull', ref, '--output', directory],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode:
+                    print(f'Could not read the Zot receipt for {entry["name"]}.', flush=True)
                     return False
                 receipt = Path(directory) / 'proof.json'
                 try:
@@ -79,18 +82,18 @@ def find_staged_images(repository, branch, revision, sources, platforms, registr
                 except (OSError, ValueError):
                     proof = None
             if not isinstance(proof, dict):
-                print(f'Invalid Zot receipt for {entry["name"]} at {ref}.', flush=True)
+                print(f'Invalid Zot receipt for {entry["name"]}.', flush=True)
                 return False
             digest = proof.get('digest', '')
             if (proof.get('revision') != revision or proof.get('name') != entry['name']
                     or proof.get('architecture') != arch or not isinstance(digest, str)
                     or not DIGEST.fullmatch(digest)):
-                print(f'Zot receipt does not match the release image {entry["name"]} at {ref}.', flush=True)
+                print(f'Zot receipt does not match the release image {entry["name"]}.', flush=True)
                 return False
             image_digest = f'{image.rsplit(":", 1)[0]}@{digest}'
             if subprocess.run(['oras', 'manifest', 'fetch', '--descriptor', image_digest],
-                              stdout=subprocess.DEVNULL, check=False).returncode:
-                print(f'Could not read the verified image manifest from Zot at {image_digest}.', flush=True)
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode:
+                print(f'Could not read the verified image manifest from Zot for {entry["name"]}.', flush=True)
                 return False
             results.append((entry, digest, image_digest))
         for entry, digest, ref in results:

@@ -886,11 +886,15 @@ if sys.argv[-2:] == ['image', 'smoke']:
             self.assertIn('https://github.com/example/service/actions/runs/9', log.getvalue())
             self.assertIn('Re-run all jobs', log.getvalue())
             self.assertIn('rerun this build-docker-image workflow', log.getvalue())
+            self.assertNotIn('registry.example:5000', log.getvalue())
 
             proof['revision'] = 'c' * 40
             invalid = {'name': 'service'}
-            with redirect_stdout(StringIO()):
+            log = StringIO()
+            with redirect_stdout(log):
                 self.assertFalse(resolve(*args[:3], [invalid], *args[4:]))
+            self.assertIn('Zot receipt does not match the release image service', log.getvalue())
+            self.assertNotIn('registry.example:5000', log.getvalue())
             self.assertNotIn('verified-source', invalid)
 
     def test_seed_miss_falls_back_to_the_regular_image(self):
