@@ -13,7 +13,7 @@ import time
 import uuid
 
 from gat_seed import (bake_target, build_with_seed, probe_seed, seed_inputs_match,
-                      staging_image_ref, verified_release_eligible)
+                      staging_image_ref, staging_receipt_ref, verified_release_eligible)
 
 
 RUST_BAZEL_SEED_INPUTS = (
@@ -283,8 +283,9 @@ def seed_build(entry, tag, builder, revision, write):
             image['attest'] = ['type=provenance,disabled=true', 'type=sbom,disabled=true']
             registry = os.environ.get('GAT_DOCKER_STAGING_REGISTRY')
             if registry:
-                image['tags'] = [staging_image_ref(registry, os.environ['GITHUB_REPOSITORY'],
-                                                   entry['name'], revision, architecture)]
+                staged_image = staging_image_ref(registry, os.environ['GITHUB_REPOSITORY'],
+                                                 entry['name'], revision, architecture)
+                image['tags'] = [staged_image]
                 image['output'] = ['type=registry,oci-mediatypes=true']
             else:
                 image['output'] = [f'type=oci,dest={path / "image.tar"}']
@@ -305,11 +306,19 @@ def seed_build(entry, tag, builder, revision, write):
             if not re.fullmatch(r'sha256:[a-f0-9]{64}', digest):
                 raise ValueError('Verified image returned an invalid digest')
             metadata.unlink()
-            (path / 'proof.json').write_text(json.dumps({
-                'revision': revision, 'name': entry['name'], 'architecture': architecture,
+            receipt = path / 'proof.json'
+            receipt.write_text(json.dumps({
+                'revision': revision,
+                'name': entry['name'],
+                'architecture': architecture,
                 'digest': digest,
-                **({'transport': 'registry'} if registry else {}),
             }))
+            if registry:
+                ref = staging_receipt_ref(staged_image, os.environ['GITHUB_RUN_ID'],
+                                          os.environ['GITHUB_RUN_ATTEMPT'])
+                subprocess.run(['oras', 'push', ref, '--artifact-type', 'application/vnd.gat.release-proof.v1+json',
+                                'proof.json:application/json'], cwd=path, check=True)
+                print(f'Staged verified image receipt {ref}.', flush=True)
         # Bake builds the image dependency as part of the smoke target.
         elif not build_with_seed(bake, 'smoke' if smoke_stage else 'image'):
             print('Base seed evicted during the build; using the ordinary image build.', flush=True)

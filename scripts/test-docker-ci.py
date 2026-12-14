@@ -768,8 +768,12 @@ if sys.argv[-2:] == ['image', 'smoke']:
 
         (self.root / 'calls.bakes').unlink()
         self.log.unlink()
+        oras = self.bin / 'oras'
+        oras.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$ORAS_CALLS"\n')
+        oras.chmod(0o755)
         self.env.update(GAT_DOCKER_STAGING_REGISTRY='registry.example:5000',
-                        GAT_DOCKER_RELEASE_CANDIDATES=str(self.root / 'receipts'))
+                        GAT_DOCKER_RELEASE_CANDIDATES=str(self.root / 'receipts'),
+                        GITHUB_RUN_ID='12', GITHUB_RUN_ATTEMPT='2', ORAS_CALLS=str(self.root / 'oras.calls'))
         result = self.run_verifier()
         self.assertEqual(result.returncode, 0, result.stderr)
         graph = json.loads((self.root / 'calls.bakes').read_text().splitlines()[-1])['target']
@@ -781,8 +785,10 @@ if sys.argv[-2:] == ['image', 'smoke']:
         self.assertEqual(graph['smoke']['contexts']['gat-image'], 'target:image')
         receipt = self.root / 'receipts'
         self.assertEqual([path.name for path in receipt.glob('*/*')], ['proof.json'])
-        self.assertEqual(json.loads(next(receipt.glob('*/proof.json')).read_text()),
-                         {**proof, 'transport': 'registry'})
+        self.assertEqual(json.loads(next(receipt.glob('*/proof.json')).read_text()), proof)
+        ref = f'registry.example:5000/ci-staging/example/service/service:verified-{revision}-amd64'
+        self.assertEqual((self.root / 'oras.calls').read_text().splitlines()[:2],
+                         ['push', f'{ref}-receipt-12-2'])
 
     def test_release_candidate_promotion_defaults_on_and_honors_opt_out(self):
         helper = runpy.run_path(str(ROOT / 'actions/promote-docker-candidate/promote.py'))
@@ -839,28 +845,32 @@ if sys.argv[-2:] == ['image', 'smoke']:
             with self.assertRaisesRegex(ValueError, 'Registry digest differs'):
                 promote({'name': 'service'}, self.root, 'example', revision, ['linux/amd64'])
 
-    def test_promoter_copies_staged_images_by_digest_without_an_archive(self):
+    def test_promoter_reads_only_the_successful_ci_attempts_zot_receipt(self):
         helper = runpy.run_path(str(ROOT / 'actions/promote-docker-candidate/promote.py'))
         revision, digest = 'a' * 40, 'sha256:' + 'b' * 64
-        directory = self.root / hashlib.sha256(b'service').hexdigest()
-        directory.mkdir()
-        receipt = directory / 'proof.json'
-        proof = dict(revision=revision, name='service', architecture='amd64', digest=digest,
-                     transport='registry', registry='untrusted.example')
-        receipt.write_text(json.dumps(proof))
-        promote = helper['publish_candidate']
+        proof = dict(revision=revision, name='service', architecture='amd64', digest=digest)
+        run = dict(event='push', head_branch='main', head_sha=revision, status='completed',
+                   conclusion='success', head_repository={'full_name': 'example/service'},
+                   path='.github/workflows/ci-docker.yaml', id=9, run_attempt=2)
         entry = {'name': 'service'}
-        with patch('subprocess.run') as run, patch('subprocess.check_output') as inspect:
-            inspect.return_value = json.dumps({'digest': digest})
-            promote(entry, self.root, 'example', revision, ['linux/amd64'])
-            run.assert_not_called()
-            promote(entry, self.root, 'example', revision, ['linux/amd64'],
-                    repository='example/service', registry='registry.example:5000')
-            self.assertEqual(run.call_args.args[0], [
-                'oras', 'cp', f'registry.example:5000/ci-staging/example/service/service@{digest}',
-                f'ghcr.io/example/service:verified-{revision}-amd64',
-            ])
-            self.assertEqual(entry['verified-digest'], digest)
+        source = 'registry.example:5000/ci-staging/example/service/service'
+
+        def receive(command, **kwargs):
+            self.assertEqual(command[:3], ['oras', 'pull', f'{source}:verified-{revision}-amd64-receipt-9-2'])
+            (Path(command[-1]) / 'proof.json').write_text(json.dumps(proof))
+            return subprocess.CompletedProcess(command, 0)
+
+        resolve = helper['find_staged_images']
+        checks = {'gh_json': lambda _: {'workflow_runs': [dict(run, conclusion='failure', run_attempt=1), run]}}
+        with patch.dict(resolve.__globals__, checks), patch('subprocess.run', side_effect=receive) as invoke:
+            args = ('example/service', 'main', revision, [entry], ['linux/amd64'], 'registry.example:5000')
+            self.assertTrue(resolve(*args))
+            self.assertEqual(entry['verified-source'], f'{source}@{digest}')
+            invoke.assert_called_once()
+            proof['revision'] = 'c' * 40
+            invalid = {'name': 'service'}
+            self.assertFalse(resolve(*args[:3], [invalid], *args[4:]))
+            self.assertNotIn('verified-source', invalid)
 
     def test_seed_miss_falls_back_to_the_regular_image(self):
         self.seed_fixture()

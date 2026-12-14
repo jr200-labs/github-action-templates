@@ -484,11 +484,14 @@ reader read access to the same path. Configure the two usernames with
 environment and `DOCKER_STAGING_READ_PASSWORD` as a repository Actions
 secret. Sync the generated workflows before enabling staging.
 
-BuildKit pushes the native image in the same solve that smoke-tests it. CI
-uploads only a receipt after both targets succeed. The release workflow
-uses the configured registry and the receipt's digest to copy the image to
-GHCR. Retain staged images for at least the five-day receipt window. When
-staging is unconfigured, CI still exports the OCI archive.
+BuildKit pushes the native image to the staging registry in the same solve
+that smoke-tests it. After both targets succeed, CI saves a receipt in that
+registry under the exact CI run and attempt. The release workflow retrieves
+it only after Docker CI succeeds for the release commit, then copies that
+digest directly to the final GHCR version tag. Retain staged images and
+receipts for at least five days. This path requires a single, verified native
+release platform. A missing receipt stops the release before publication.
+When staging is unconfigured, CI still exports the OCI archive.
 
 For mixed catalogs, mark an image `ci-external: true` only when a separate
 job builds and exercises it. Its release inventory entry stays active.
