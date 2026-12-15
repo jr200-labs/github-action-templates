@@ -35,6 +35,22 @@
       "groupSlug": "all-minor-patch"
     },
     {
+      "description": "Group Cargo minor and patch updates together so the Bzlmod refresh runs once for the complete Rust dependency update.",
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "Rust dependencies",
+      "groupSlug": "rust-dependencies"
+    },
+    {
+      "description": "Regenerate the Bzlmod lockfile after Cargo lockfile updates in the shared Renovate workflow.",
+      "matchManagers": ["cargo"],
+      "postUpgradeTasks": {
+        "commands": ["/gat/scripts/refresh-renovate-bazel-lock.sh"],
+        "fileFilters": ["MODULE.bazel.lock"],
+        "executionMode": "branch"
+      }
+    },
+    {
       "description": "Ignore boto3 patch releases because they are published near-daily; minor releases provide a lower-noise update cadence.",
       "matchPackageNames": ["boto3"],
       "matchUpdateTypes": ["patch"],

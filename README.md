@@ -532,6 +532,13 @@ Renovate configuration refresh after merge. Consumers pinning the preset to a
 Git ref must update that ref. No consumer workflow synchronization is needed for
 this preset-only change.
 
+## Renovate Cargo and Bazel lockfiles
+
+The shared workflow groups Cargo minor and patch updates into a Rust PR and
+refreshes `MODULE.bazel.lock` after Renovate writes `Cargo.lock`. The refresh
+uses the repository's checked-in `.bazelversion` and `.bazel-checksums`. Cargo
+projects without a root Bazel lockfile skip this step.
+
 ## Renovate blocked update notifications
 
 The reusable Renovate workflow annotates existing PRs when its structured report

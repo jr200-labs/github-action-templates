@@ -152,6 +152,9 @@ jobs:
       - name: Test Renovate backlog reporting
         if: ${{ !cancelled() }}
         run: python3 scripts/test-renovate-backlog.py
+      - name: Test Renovate Cargo and Bazel lock refresh
+        if: ${{ !cancelled() }}
+        run: ./scripts/test-renovate-bazel-lock.sh
       - name: Lint shared ref rollout
         if: ${{ !cancelled() }}
         run: ./scripts/test-renovate-shared-ref-rollout.sh
