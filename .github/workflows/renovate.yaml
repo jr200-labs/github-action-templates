@@ -227,6 +227,15 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/.renovate-out/cache"
           chmod -R u+rwX,go+rwX "$GITHUB_WORKSPACE/.renovate-out"
 
+      - name: Checkout shared Renovate helpers
+        uses: actions/checkout@v7
+        with:
+          repository: jr200-labs/github-action-templates
+          ref: master
+          path: _gha_templates
+          token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
+          persist-credentials: false
+
       - name: Build targeted Renovate config
         id: targeted-config
         if: inputs.dependency-names != ''
@@ -310,16 +319,16 @@ jobs:
           # routing issues that cause ETIMEDOUT on api.github.com.
           docker-network: host
           # Mount the world-writable report dir into the container. The cache
-          # lives under /out/cache so renovatebot/github-action only needs one
-          # docker-volumes entry; multiple entries are passed to docker as one
-          # malformed --volume value by v46.1.16.
+          # lives under /out/cache. The action splits mounts on semicolons.
+          # Keep the shared post-upgrade helper read-only.
           # ARC dind shares `_work` (= github.workspace) with the runner
           # via emptyDir, so writes here are visible to subsequent
           # runner steps. The renovate container runs as `node` (uid
           # 1000) which can't write directly to the runner-owned
           # workspace; the prepared writable subdirs sidestep that.
-          docker-volumes: |
-            ${{ github.workspace }}/.renovate-out:/out
+          docker-volumes: >-
+            ${{ github.workspace }}/.renovate-out:/out;
+            ${{ github.workspace }}/_gha_templates:/gat:ro
           env-regex: '^(?:RENOVATE_\w+|LOG_LEVEL|GITHUB_COM_TOKEN|NODE_OPTIONS|NO_COLOR|(?:HTTPS?|NO)_PROXY|(?:https?|no)_proxy|PNPM_CONFIG_MINIMUM_RELEASE_AGE)$'
         env:
           LOG_LEVEL: ${{ inputs.log-level }}
@@ -348,7 +357,7 @@ jobs:
           # documented metadata-driven helper scripts without enabling broad
           # command execution. `uv lock` is allowed exactly so Python
           # dependency PRs can keep uv.lock synchronized with pyproject.toml.
-          RENOVATE_ALLOWED_COMMANDS: '^(?:uv lock(?: --refresh)?|\./\.renovate/[A-Za-z0-9_.-]+\.py|\./scripts/sync-shared)$'
+          RENOVATE_ALLOWED_COMMANDS: '^(?:uv lock(?: --refresh)?|\./\.renovate/[A-Za-z0-9_.-]+\.py|\./scripts/sync-shared|/gat/scripts/refresh-renovate-bazel-lock\.sh)$'
           # Optional dry-run for debugging without creating branches/PRs.
           RENOVATE_DRY_RUN: ${{ inputs.dry-run }}
           # Normal Renovate lockfile maintenance must not enforce the
@@ -398,8 +407,9 @@ jobs:
           token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           renovate-image: ${{ format('{0}:{1}', runner.environment == 'self-hosted' && inputs.renovate-image || 'ghcr.io/renovatebot/renovate', inputs.renovate-version) }}
           docker-network: host
-          docker-volumes: |
-            ${{ github.workspace }}/.renovate-out:/out
+          docker-volumes: >-
+            ${{ github.workspace }}/.renovate-out:/out;
+            ${{ github.workspace }}/_gha_templates:/gat:ro
           env-regex: '^(?:RENOVATE_\w+|LOG_LEVEL|GITHUB_COM_TOKEN|NODE_OPTIONS|NO_COLOR|(?:HTTPS?|NO)_PROXY|(?:https?|no)_proxy|PNPM_CONFIG_MINIMUM_RELEASE_AGE)$'
         env:
           LOG_LEVEL: ${{ inputs.log-level }}
@@ -412,21 +422,12 @@ jobs:
           RENOVATE_ONBOARDING: 'false'
           RENOVATE_REQUIRE_CONFIG: 'required'
           RENOVATE_HOST_RULES: '[{"matchHost":"ghcr.io","hostType":"docker","username":"x-access-token","password":"${{ github.token }}"}]'
-          RENOVATE_ALLOWED_COMMANDS: '^(?:uv lock(?: --refresh)?|\./\.renovate/[A-Za-z0-9_.-]+\.py|\./scripts/sync-shared)$'
+          RENOVATE_ALLOWED_COMMANDS: '^(?:uv lock(?: --refresh)?|\./\.renovate/[A-Za-z0-9_.-]+\.py|\./scripts/sync-shared|/gat/scripts/refresh-renovate-bazel-lock\.sh)$'
           PNPM_CONFIG_MINIMUM_RELEASE_AGE: '0'
           RENOVATE_CUSTOM_ENV_VARIABLES: '{"PNPM_CONFIG_MINIMUM_RELEASE_AGE":"0"}'
           RENOVATE_REPORT_TYPE: 'file'
           RENOVATE_REPORT_PATH: /out/pass2.report.json
           RENOVATE_CONFIG_FILE: ${{ steps.targeted-config.outputs.config-file || inputs.config-file }}
-
-      - name: Checkout shared repair scripts
-        if: success() && inputs.dry-run == ''
-        uses: actions/checkout@v7
-        with:
-          repository: jr200-labs/github-action-templates
-          ref: master
-          path: _gha_templates
-          token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
 
       - name: Report blocked Renovate updates
         # Run before repair helpers change the branches described by the report.

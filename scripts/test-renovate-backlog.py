@@ -259,10 +259,16 @@ class BacklogTests(unittest.TestCase):
             workflow.index("Report blocked Renovate updates"),
             workflow.index("Force-rebase Renovate branches"),
         )
-        checkout = workflow.split("      - name: Checkout shared repair scripts\n")[
+        checkout_name = "Checkout shared Renovate helpers"
+        checkout = workflow.split(f"      - name: {checkout_name}\n")[
             1
         ].split("\n      - name:")[0]
+        self.assertLess(
+            workflow.index(checkout_name),
+            workflow.index("Renovate (pass 1)"),
+        )
         self.assertNotIn("inputs.repair-branches", checkout)
+        self.assertNotIn("inputs.dry-run", checkout)
         self.assertNotIn("gitIgnoredAuthors", workflow)
 
 
