@@ -675,6 +675,7 @@ Define these package scripts:
 | `test:integration:prepare` | Optional. Prepares fixtures and builds any shared test inputs once. |
 | `test:integration:smoke` | Optional. Runs first on pull requests. |
 | `test:integration:fixture-key` | Optional with `prepare`. Prints one lowercase SHA-256 covering all inputs that affect the cached bundle. |
+| `test:integration:evidence-key` | Optional with `smoke`. Prints a lowercase SHA-256 of the full test inputs or prints nothing when reuse is ineligible. |
 
 Build or validate the immutable cache bundle at `GAT_INTEGRATION_FIXTURES`.
 The prepare script sees `GAT_INTEGRATION_FIXTURES_HIT=true` on an exact hit
@@ -685,3 +686,11 @@ trigger, and `GAT_INTEGRATION_SELECTION` carries the optional manual
 selection as data. Write failure evidence to `GAT_INTEGRATION_ARTIFACTS`;
 CI retains that directory for five days on failure. The job has a 25-minute
 timeout.
+
+An evidence key lets a same-repository default-branch PR reuse passing
+integration results after its current smoke tests pass. The opt-in script
+must only print a key for PRs where the full suite can safely be reused.
+The workflow passes `GAT_INTEGRATION_BASE_SHA`, `GAT_INTEGRATION_HEAD_REF`,
+and `GAT_INTEGRATION_HEAD_AUTHOR` to that script. A default-branch push
+records evidence only after the full integration suite succeeds. A missing
+or invalid cache record runs the full suite.

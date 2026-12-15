@@ -26,6 +26,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       - uses: actions/setup-node@v7
         with:
@@ -42,11 +43,14 @@ jobs:
           const version = /^pnpm@([0-9]+\.[0-9]+\.[0-9]+)(?:\+.*)?$/.exec(packageManager);
           if (!version) throw new Error('packageManager must pin pnpm');
           console.log('pnpm=' + version[1]);
-          for (const script of ['prepare', 'smoke', 'fixture-key']) {
+          for (const script of ['prepare', 'smoke', 'fixture-key', 'evidence-key']) {
             console.log(script + '=' + Boolean(scripts['test:integration:' + script]));
           }
           if (scripts['test:integration:fixture-key'] && !scripts['test:integration:prepare']) {
             throw new Error('A fixture key requires test:integration:prepare');
+          }
+          if (scripts['test:integration:evidence-key'] && !scripts['test:integration:smoke']) {
+            throw new Error('An integration evidence key requires test:integration:smoke');
           }
           NODE
           printf 'pnpm-ready=%s\n' "$(pnpm --version 2>/dev/null || true)" >> "$GITHUB_OUTPUT"
@@ -90,11 +94,81 @@ jobs:
         if: github.event_name == 'pull_request' && steps.scripts.outputs.smoke == 'true'
         run: pnpm run test:integration:smoke
 
+      - name: Compute integration evidence key
+        id: evidence-key
+        if: >-
+          inputs.selection == '' && steps.scripts.outputs.evidence-key == 'true' &&
+          ((github.event_name == 'pull_request' &&
+            github.event.pull_request.head.repo.full_name == github.repository &&
+            github.event.pull_request.base.ref == github.event.repository.default_branch &&
+            steps.smoke.outcome == 'success') ||
+           (github.event_name == 'push' &&
+            github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
+        shell: bash
+        env:
+          GAT_INTEGRATION_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GAT_INTEGRATION_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          GAT_INTEGRATION_HEAD_AUTHOR: ${{ github.event.pull_request.user.login }}
+          DEFAULT_BRANCH_REF: refs/heads/${{ github.event.repository.default_branch }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" != "$DEFAULT_BRANCH_REF" ]]; then
+            exit 0
+          fi
+          digest=$(pnpm --silent run test:integration:evidence-key)
+          if [[ -z "$digest" ]]; then
+            exit 0
+          fi
+          if [[ ! "$digest" =~ ^[a-f0-9]{64}$ ]]; then
+            echo 'test:integration:evidence-key must print one lowercase SHA-256 digest or nothing' >&2
+            exit 1
+          fi
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v6
+        id: evidence
+        continue-on-error: true
+        if: github.event_name == 'pull_request' && steps.evidence-key.outputs.digest != ''
+        with:
+          path: ${{ runner.temp }}/node-integration-success
+          key: node-integration-success-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.runner }}-${{ steps.evidence-key.outputs.digest }}
+
+      - name: Validate integration evidence
+        id: reuse
+        if: steps.evidence.outputs.cache-hit == 'true'
+        shell: bash
+        env:
+          EVIDENCE_DIGEST: ${{ steps.evidence-key.outputs.digest }}
+        run: |
+          if printf '%s\n' "$EVIDENCE_DIGEST" | cmp -s - "$RUNNER_TEMP/node-integration-success"; then
+            echo 'verified=true' >> "$GITHUB_OUTPUT"
+            echo 'Reusing passing default-branch integration tests for matching inputs.'
+          fi
+
       - name: Run integration tests
-        if: ${{ !cancelled() && (steps.smoke.outcome == 'failure' || success()) }}
+        id: integration
+        if: >-
+          ${{ !cancelled() && (steps.smoke.outcome == 'failure' || success()) &&
+              steps.reuse.outputs.verified != 'true' }}
         env:
           GAT_INTEGRATION_SMOKE_PASSED: ${{ steps.smoke.outcome == 'success' }}
         run: pnpm run test:integration
+
+      - name: Record successful full integration tests
+        id: record
+        if: >-
+          github.event_name == 'push' && steps.integration.outcome == 'success' &&
+          steps.evidence-key.outputs.digest != ''
+        shell: bash
+        env:
+          EVIDENCE_DIGEST: ${{ steps.evidence-key.outputs.digest }}
+        run: printf '%s\n' "$EVIDENCE_DIGEST" > "$RUNNER_TEMP/node-integration-success"
+
+      - uses: actions/cache/save@v6
+        if: steps.record.outcome == 'success'
+        continue-on-error: true
+        with:
+          path: ${{ runner.temp }}/node-integration-success
+          key: node-integration-success-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.runner }}-${{ steps.evidence-key.outputs.digest }}
 
       - uses: actions/cache/save@v6
         if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.fixtures.outputs.cache-primary-key != '' && steps.fixtures.outputs.cache-hit != 'true' }}
