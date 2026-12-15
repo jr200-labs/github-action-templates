@@ -244,4 +244,40 @@ if ! git show origin/renovate/shared-workflow-ref:pnpm-lock.yaml | grep -q 'lock
   exit 1
 fi
 
+git checkout -b renovate/lease-race master >/dev/null
+sed -i 's/actions\/checkout@v6/actions\/checkout@v7/' .github/workflows/drift-check.yaml
+cat >> scripts/sync-shared <<'SYNC'
+if [ -n "${REPAIR_TEST_REMOTE:-}" ]; then
+  git --git-dir="$REPAIR_TEST_REMOTE" update-ref refs/heads/renovate/lease-race "$REPAIR_TEST_HEAD"
+fi
+SYNC
+git add .github/workflows/drift-check.yaml scripts/sync-shared
+git commit -m "fix(deps): update a generated workflow" >/dev/null
+race_head="$(git rev-parse HEAD)"
+git push origin HEAD:refs/heads/renovate/lease-race >/dev/null 2>&1
+git checkout master >/dev/null
+
+for remote_head in 0000000000000000000000000000000000000000 "$(git rev-parse master)"; do
+  git --git-dir="$bare" update-ref refs/heads/renovate/lease-race "$race_head"
+  PATH="$fake_bin:$PATH" SYNC_REPAIR_ROOT_URL="file://$shared_root" \
+    REPAIR_TEST_REMOTE="$bare" REPAIR_TEST_HEAD="$remote_head" \
+    "$root/scripts/repair-renovate-shared-workflow-branches.sh" origin/master 'renovate/lease-race'
+  actual="$(git --git-dir="$bare" rev-parse --verify refs/heads/renovate/lease-race 2>/dev/null || true)"
+  if [ "$remote_head" = 0000000000000000000000000000000000000000 ]; then
+    test -z "$actual"
+  else
+    test "$actual" = "$remote_head"
+  fi
+done
+
+git --git-dir="$bare" update-ref refs/heads/renovate/lease-race "$race_head"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$bare/hooks/pre-receive"
+chmod +x "$bare/hooks/pre-receive"
+if PATH="$fake_bin:$PATH" SYNC_REPAIR_ROOT_URL="file://$shared_root" \
+  "$root/scripts/repair-renovate-shared-workflow-branches.sh" origin/master 'renovate/lease-race'; then
+  echo "expected a push rejection with an unchanged remote branch to fail" >&2
+  exit 1
+fi
+test "$(git --git-dir="$bare" rev-parse refs/heads/renovate/lease-race)" = "$race_head"
+
 echo "test-repair-renovate-shared-workflow-branches: ok"

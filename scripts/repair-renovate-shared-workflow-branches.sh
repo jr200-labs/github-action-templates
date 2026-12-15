@@ -101,6 +101,7 @@ while IFS= read -r remote_ref; do
     continue
   fi
 
+  expected_head="$(git rev-parse HEAD)"
   before_tree="$(git rev-parse HEAD^{tree})"
   refresh_sync_shared
   ./scripts/sync-shared
@@ -151,8 +152,21 @@ while IFS= read -r remote_ref; do
     continue
   fi
 
-  git push --force-with-lease origin "HEAD:${branch}"
-  repaired=$((repaired + 1))
+  target_ref="refs/heads/${branch}"
+  if git push --force-with-lease="${target_ref}:${expected_head}" origin "HEAD:${target_ref}"; then
+    repaired=$((repaired + 1))
+  else
+    push_status=$?
+    # GitHub can delete a merged branch or Renovate can move it during repair.
+    # A fresh read distinguishes that race from an actual push failure.
+    if remote_tip="$(git ls-remote --refs origin "$target_ref")" &&
+      [[ "${remote_tip%%$'\t'*}" != "$expected_head" ]]; then
+      echo "repair-renovate-shared-workflow: ${branch} changed or disappeared during repair; skipping" >&2
+    else
+      restore_base
+      exit "$push_status"
+    fi
+  fi
   restore_base
 done < <(git for-each-ref --format='%(refname)' 'refs/remotes/origin/renovate')
 
