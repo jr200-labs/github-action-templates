@@ -436,14 +436,18 @@ the image. On a miss, the verifier loads the production image and runs the
 required `smoke-test` command. Both paths should exercise the same behavior.
 Use the Docker-based check for assertions that require container-engine APIs.
 
-On default-branch pushes and manual runs, the Docker CI job builds the
-`ci-base-seed` Dockerfile target from the checked-out revision on the managed
-builder, then verifies the image from that seed in the same job. The instruction that compiles
-first-party sources must use `RUN --mount=type=secret,id=gat_seed_writer,required=true`.
-Only the seed preparation step supplies this presence marker. Same-repository
-PRs probe the PR base without the marker. Default-branch image verification
-probes the seed prepared for the current commit. A miss
-uses the regular production build. On a hit, Bake supplies the seed as the
+On ordinary default-branch runs with a writable remote Bazel cache, Docker CI
+verifies the checked-out revision using its first parent's seed if available.
+After verification succeeds, the job builds the current `ci-base-seed`
+target on managed BuildKit using outputs from the shared Bazel cache. Release
+handoffs and jobs without a writable remote cache prepare the current seed
+before image verification.
+
+The instruction that compiles first-party sources must use
+`RUN --mount=type=secret,id=gat_seed_writer,required=true`. Only seed
+preparation supplies this marker. Same-repository PRs probe the PR base
+without the marker. A seed miss uses the regular production build. On a hit,
+Bake supplies the seed as the
 named context `gat-seed` to `ci-seeded-image`. This target should inherit a
 private writable layer from the seed, synchronize changed and deleted inputs,
 and build the PR executable. Both paths use the image's ordinary smoke test.

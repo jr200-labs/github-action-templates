@@ -424,10 +424,20 @@ sys.exit(23 if name == 'first' else 0)
     def test_seed_preparation_receives_the_protected_cache_configuration(self):
         action = ROOT / 'actions/ci-docker-verify/action.yml'
         steps = json.loads(subprocess.check_output(['yq', '-o=json', str(action)], text=True))['runs']['steps']
-        seed = next(step for step in steps if step.get('name') == 'Prepare the current default-branch seed')
-        self.assertEqual(seed['env']['BAZEL_CACHE_AUTHORIZATION'], '${{ inputs.bazel-cache-authorization }}')
-        self.assertEqual(seed['env']['GAT_DEFAULT_BRANCH_REF'], 'refs/heads/${{ github.event.repository.default_branch }}')
-        self.assertEqual(seed['env']['GAT_DOCKER_SEED_MODE'], 'write')
+        names = [step.get('name') for step in steps]
+        before = names.index('Prepare the current default-branch seed')
+        verify = names.index('Build and smoke-test production images')
+        after = names.index('Prepare the current default-branch seed from verified outputs')
+        self.assertLess(before, verify)
+        self.assertLess(verify, after)
+        self.assertEqual(steps[before]['if'], "steps.push-seed.outputs.prepare-first == 'true'")
+        self.assertEqual(steps[after]['if'], "steps.push-seed.outputs.seed-revision != '' && "
+                         "steps.push-seed.outputs.prepare-first != 'true'")
+        for seed in (steps[before], steps[after]):
+            self.assertEqual(seed['env']['BAZEL_CACHE_AUTHORIZATION'], '${{ inputs.bazel-cache-authorization }}')
+            self.assertEqual(seed['env']['GAT_DEFAULT_BRANCH_REF'], 'refs/heads/${{ github.event.repository.default_branch }}')
+            self.assertEqual(seed['env']['GAT_DOCKER_SEED_MODE'], 'write')
+            self.assertEqual(seed['env']['GAT_DOCKER_SEED_REVISION'], '${{ steps.push-seed.outputs.seed-revision }}')
 
     def test_opt_in_caller_is_one_job_with_a_cold_build_budget(self):
         (self.root / '.github/.shared-config.yaml').write_text(
@@ -646,10 +656,18 @@ sys.exit(int(os.environ['BAZEL_STATUS']))
 
         output.unlink()
         env['SEED_BEFORE_VERIFY'] = 'true'
-        subprocess.run(['bash', '-e', '-c', script], cwd=self.root, env=env, check=True)
-        self.assertEqual(output.read_text().splitlines(), [f'revision={merged}', 'prepare=true'])
+        cases = (
+            ('ordinary writer', 'true', '', [f'revision={base}']),
+            ('release writer', 'true', 'true', [f'revision={merged}', 'prepare-first=true']),
+            ('no writable remote cache', 'false', '', [f'revision={merged}', 'prepare-first=true']),
+        )
+        for label, writable, release, expected in cases:
+            with self.subTest(label=label):
+                subprocess.run(['bash', '-e', '-c', script], cwd=self.root, check=True,
+                               env={**env, 'BAZEL_CACHE_WRITABLE': writable, 'RELEASE_IMAGES': release})
+                self.assertEqual(output.read_text().splitlines(), [f'seed-revision={merged}', *expected])
+                output.unlink()
 
-        output.unlink()
         env['GITHUB_REF'] = 'refs/heads/MAIN'
         subprocess.run(['bash', '-e', '-c', script], cwd=self.root, env=env, check=True)
         self.assertFalse(output.exists())
