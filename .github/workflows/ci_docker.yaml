@@ -53,7 +53,7 @@ jobs:
     steps: &image_steps
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'pull_request' && 3 || 2 }}
           persist-credentials: false
       - name: Connect to managed BuildKit if configured
         id: managed

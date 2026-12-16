@@ -692,7 +692,10 @@ if sys.argv[1:3] == ['buildx', 'bake']:
         out.write(json.dumps(definition) + chr(10))
     if sys.argv[-1] == 'smoke' and os.environ.get('FAIL_BUILDER_SMOKE'):
         sys.exit(19)
-    if sys.argv[-1] == 'seed' and os.environ.get('MISS_SEED'):
+    if sys.argv[-1] == 'seed' and (
+        os.environ.get('MISS_SEED')
+        or os.path.isfile(os.path.join(definition['target']['seed']['context'], 'seed-pending'))
+    ):
         sys.exit(1)
 """)
 
@@ -966,6 +969,40 @@ if sys.argv[-2:] == ['image', 'smoke']:
         self.assertFalse(output.exists())
         subprocess.run(command, env=dict(env, DOCKER_STAGING_REQUIRED='false'), check=True)
         self.assertEqual(output.read_text(), 'value=true\n')
+
+    def test_pr_seed_miss_reuses_only_a_compatible_first_parent(self):
+        self.seed_fixture(**{'ci-revision-arg': 'SOURCE_REVISION'})
+        parent = self.env['GAT_DOCKER_SEED_REVISION']
+
+        def commit(path, contents):
+            (self.root / path).write_text(contents)
+            subprocess.run(['git', 'add', path], cwd=self.root, check=True)
+            subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                            '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'test: update tree'],
+                           cwd=self.root, check=True)
+            return subprocess.check_output(['git', 'rev-parse', 'HEAD'],
+                                           cwd=self.root, text=True).strip()
+
+        base = commit('seed-pending', 'BuildKit has not prepared this base yet.')
+        revision = commit('app.rs', '// PR source')
+        self.env.update(GITHUB_EVENT_NAME='pull_request', GAT_DOCKER_SEED_REVISION=base)
+
+        result = self.run_verifier()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f'Building from immutable base seed {parent}', result.stdout)
+        self.assertEqual([call[-1] for call in self.calls()[:3]], ['seed', 'seed', 'image'])
+        bakes = [json.loads(line)['target'] for line in
+                 (self.root / 'calls.bakes').read_text().splitlines()]
+        self.assertTrue(all('secret' not in bake['seed'] for bake in bakes))
+        self.assertEqual(bakes[-1]['image']['context'], str(self.root))
+        self.assertEqual(bakes[-1]['image']['args']['SOURCE_REVISION'], revision)
+
+        self.log.unlink()
+        commit('Cargo.lock', 'incompatible dependency change')
+        result = self.run_verifier()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('seed inputs differ', result.stdout)
+        self.assertEqual(self.calls()[0][:2], ['buildx', 'build'])
 
     def test_seed_miss_fails_the_zot_release_handoff(self):
         self.seed_fixture(name='service', **{'publish-seed': True, 'ci-seeded-smoke-target': 'ci-smoke'})
