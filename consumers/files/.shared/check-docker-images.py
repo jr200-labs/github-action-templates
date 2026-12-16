@@ -243,7 +243,7 @@ def seed_build(entry, tag, builder, revision, write):
 
         print(f'BuildKit seed revision: {revision}.', flush=True)
         if not probe_seed(bake, write):
-            print('No usable immutable base seed on this builder; using the ordinary image build.', flush=True)
+            print('No usable immutable base seed on this builder.', flush=True)
             return False
         if write:
             print(f'Prepared immutable base seed for {revision}.', flush=True)
@@ -300,7 +300,7 @@ def seed_build(entry, tag, builder, revision, write):
             if not build_with_seed(export_bake, 'candidate'):
                 (path / 'image.tar').unlink(missing_ok=True)
                 metadata.unlink(missing_ok=True)
-                print('Base seed evicted during the build; using the ordinary image build.', flush=True)
+                print('Base seed evicted during the build.', flush=True)
                 return False
             digest = json.loads(metadata.read_text())['image']['containerimage.digest']
             if not re.fullmatch(r'sha256:[a-f0-9]{64}', digest):
@@ -321,7 +321,7 @@ def seed_build(entry, tag, builder, revision, write):
                 print(f'Staged verified image receipt {ref}.', flush=True)
         # Bake builds the image dependency as part of the smoke target.
         elif not build_with_seed(bake, 'smoke' if smoke_stage else 'image'):
-            print('Base seed evicted during the build; using the ordinary image build.', flush=True)
+            print('Base seed evicted during the build.', flush=True)
             return False
         if smoke_stage:
             print(f"Image build and smoke test on builder: {time.monotonic() - started:.1f}s", flush=True)
@@ -357,6 +357,21 @@ def checkout_revision():
     return subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
 
 
+def build_from_available_seed(entry, tag, builder, revision):
+    if seed_build(entry, tag, builder, revision, False):
+        return True
+    if (os.environ.get('GITHUB_EVENT_NAME') != 'pull_request'
+            or os.environ.get('GAT_DOCKER_RELEASE_CANDIDATES')):
+        return False
+
+    parent = subprocess.run(['git', 'rev-parse', '--verify', f'{revision}^1'],
+                            capture_output=True, text=True)
+    if parent.returncode:
+        return False
+    print('Trying the first parent of the PR base as a seed.', flush=True)
+    return seed_build(entry, tag, builder, parent.stdout.strip(), False)
+
+
 def verify_image(index, entry):
     if entry.get('ci-external'):
         return
@@ -386,8 +401,8 @@ def verify_image(index, entry):
     builder_smoke_passed = False
     try:
         started = time.monotonic()
-        seeded = managed and revision and 'ci-seed-inputs' in entry and seed_build(
-            entry, tag, managed, revision, False)
+        seeded = managed and revision and 'ci-seed-inputs' in entry and build_from_available_seed(
+            entry, tag, managed, revision)
         if (os.environ.get('GAT_DOCKER_STAGING_REGISTRY')
                 and os.environ.get('GAT_DOCKER_RELEASE_CANDIDATES')
                 and verified_release_eligible(entry)):
@@ -403,6 +418,8 @@ def verify_image(index, entry):
                 print('Using ordinary image build: seed inputs are not configured.', flush=True)
             elif not managed or not revision:
                 print('Using ordinary image build: managed builder or base revision unavailable.', flush=True)
+            else:
+                print('Using ordinary image build: no compatible seed was available.', flush=True)
             subprocess.run(command, check=True)
         print(f"Image {index + 1} build and load: {time.monotonic() - started:.1f}s", flush=True)
         if entry.get('smoke-test'):
