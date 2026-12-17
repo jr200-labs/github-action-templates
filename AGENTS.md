@@ -68,7 +68,7 @@ Current groups:
 | `npm-package` | publish-npm-package | repo publishes a Node package to npmjs.com on release (needs `secrets.NPMJS_API_TOKEN`) |
 | `go` | ci-go | repo has `go.mod` |
 | `rust` | ci-rust | repo has `Cargo.toml`; format, lint, test and build |
-| `rust-release-image` | shared Bazel installer and release build helper | repo builds a Linux Rust image. See [Rust release images](README.md#rust-release-images) |
+| `rust-release-image` | shared Rust bundle, unit runner and release helper | repo builds a Linux Rust image. See [Rust release images](README.md#rust-release-images) |
 | `swift-package` | ci-swift-package | repo has `Package.swift`; retains provisioned verification helpers |
 | `ios-app` | ci-ios-app | XcodeGen iOS app using the provisioned runner verifier |
 | `swift` | ci-swift | repo is a native Swift/Xcode app, including macOS app development |
@@ -76,7 +76,6 @@ Current groups:
 | `sparkle-development` | shared `.sparkle-public-key` | internal macOS app uses the common development-only Sparkle identity |
 | `docker` | build-docker-image | repo publishes a docker image to ghcr.io |
 | `docker-ci` | ci-docker + shared image verifier | repo validates production Docker builds on PRs; see [Docker CI](README.md#docker-ci) |
-| `docker-ci-seed` | seed preparation in ci-docker | add alongside `docker-ci` for immutable default-branch seeds on managed BuildKit. [Setup and acceptance](README.md#immutable-first-party-build-seeds) |
 | `quarto-docs` | publish-quarto-docs | repo publishes a Quarto site from `docs` to `gh-pages` |
 | `helm-chart` | build-helm-chart | repo publishes a Helm chart (needs `vars.HELM_CHART_REPO` + `secrets.CHARTS_WRITE_TOKEN`) |
 | `wheel` | publish-wheel | repo publishes a wheel to PyPI (needs `secrets.PYPI_API_TOKEN`) |
@@ -198,7 +197,7 @@ workflow.
 2. Add `consumers/groups/<group-name>.yaml` listing it under `includes:`. Optional supporting files live under `consumers/files/` and use repository-relative paths under the group's `files:` key.
 3. Update this doc.
 4. Open PR. Merge.
-5. The `release-shared-ref` workflow automatically tags the merged commit with the next `shared-vX.Y.Z` ref and publishes a GitHub Release with generated notes.
+5. The `release-shared-ref` workflow automatically tags a child of the merged commit that pins nested Docker actions with the next `shared-vX.Y.Z` ref and publishes a GitHub Release with generated notes.
 6. Repos opt in by adding `<group-name>` to their `.github/.shared-config.yaml`, bumping `ref:` to the new shared tag, and running `sync-shared`.
 
 ## Updating an existing canonical workflow

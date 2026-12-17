@@ -197,11 +197,6 @@ Declare the executables in `.bazel-release`, one Bazel label, path relative to
 Run `bash .shared/build-bazel-release.sh /out` from the workspace root. It
 builds all declared targets in one optimized invocation with strict lockfile
 handling and exports the executable files to the new output directory.
-For a seeded build, use a fresh output directory such as `/seeded-out` so
-the final image cannot inherit exports from the base revision. If the
-Docker build supplies `SOURCE_REVISION`, the helper forwards it as a Bazel
-define. The repository owns the target that consumes it and any revision
-smoke check.
 
 To skip optimizer work on a measured slow Rust test executable, load
 `unoptimized_rust_test_flags` from `//.shared/bazel:rust_test_flags.bzl` and
@@ -210,133 +205,52 @@ The helper applies in Bazel's optimized mode and preserves that mode's debug
 assertion setting. Keep the synced `.shared/bazel/` package in Docker inputs
 when a target loads it.
 
-### Build and test once in Docker CI
+### Build Rust once for CI and release
 
-To run Bazel tests in the same build that supplies the production binary, declare
-these arguments in the Dockerfile stage that invokes the shared build helper:
+Start with [the runnable example](examples/rust-image). Use a released
+shared ref containing these files. Declare `rust`, `rust-release-image`,
+`docker-ci` and `docker` in the shared config. Keep existing release and
+hygiene groups. Run the following in the consuming repository after adding
+the catalog and committing the Bazel lockfile.
 
-```dockerfile
-ARG GAT_BAZEL_TEST_TARGETS
-ARG GAT_BAZEL_CLIPPY
-RUN bash .shared/build-bazel-release.sh /out
+```bash
+bash scripts/sync-shared
+bash scripts/sync-shared --check
+python3 .shared/check-docker-images.py
 ```
 
-Add the test patterns to the corresponding entry in `.github/images.yaml`:
+Use one `rust` mapping at the root of `.github/images.yaml`. List test suites
+or patterns in `unit-targets`. List the Docker stages that execute tests in
+`integration-targets` so the verifier bypasses their result cache. Each image
+names its runtime stage in `ci-build-target` and smoke stage in `ci-smoke-target`.
+The runtime must depend on the integration result, for example by mounting
+the success marker from that stage. Run smoke checks in a separate stage
+based on `gat-image`. Build every runtime in the catalog from `gat-rust-bundle`.
+Buildx supplies those named contexts. Direct docker build lacks them.
 
-```yaml
-images:
-  - dockerfile: Dockerfile
-    ci-bazel-test-targets: ["//:service_test"]
-    ci-bazel-clippy: true
-```
+Keep a single `ci-rust-inputs` stage in the root Dockerfile with Python 3,
+Bazel, Bash, compiler prerequisites, the checked-out sources and the shared
+build helper at /src. Include .shared/run-rust-tests.py in your build context.
+Use the optional .bazel-ci-artifacts manifest for integration executables
+mounted from /out/ci. Copy only the required runtime files from /out.
+Pass SOURCE_REVISION to packaging, keeping it outside compiler inputs.
 
-Docker CI runs a single optimized Bazel invocation for the release and test
-targets and copies the resulting executable into the runtime image. The
-patterns must select tests. Enable `ci-bazel-clippy` for a Rust image that
-also owns Clippy. When that image is configured in a repo using the `rust`
-group, syncing moves `cargo fmt --all --check` into Docker CI, removes the
-generated standalone Rust workflow, and enables Docker CI on default branch
-pushes as well as pull requests. Repositories without that image coverage keep
-standalone Rust CI. Include all required Rust test targets
-in the image's list and remove Docker CI path exclusions so every PR is tested.
-For other Bazel images, omit `ci-bazel-clippy`. Keep image-level
-`smoke-test` configured for checks that need the packaged image. For a seeded
-image, declare the same arguments in the stage that runs the helper for the
-PR source. Publication runs the release build without the CI test arguments.
+One Bake invocation selects the unit and smoke targets. Its compile target
+builds optimized binaries, Clippy checks and the configured Rust test targets.
+The unit stage executes the test binaries from their Bazel runfiles trees.
+The runner supports conventional main-workspace rust_test targets with
+default arguments and standard size timeouts. Check parity for new consumers.
+Put custom command lines, services and ignored tests in the integration stage.
 
-### Test an image with executables from the workspace build
+Use a trusted managed BuildKit endpoint on protected branches and read-only
+remote Bazel access for PRs. Configure the protected cache writer and the
+organization Zot registry. Forks must use isolated builders. Native publishing
+requires the selected platform to match the runner. A successful default-branch
+push records an OCI digest per image. Release dispatch matches repository,
+commit, run attempt and platform and copies those digests. Missing proof stops
+publication. Never rebuild images in the release workflow.
 
-Use a Bazel test suite to select the ordinary tests for all packages in a
-workspace. For checks that need the runtime image, put the fixture setup and
-test command in a Dockerfile stage based on that image.
-
-```yaml
-images:
-  - dockerfile: Dockerfile
-    ci-bazel-test-targets: ["//:workspace_tests"]
-    ci-bazel-clippy: true
-    ci-bazel-artifacts: true
-    ci-build-target: ci-runtime-tests
-```
-
-Declare `ARG GAT_BAZEL_CI_ARTIFACTS` in the Bazel builder and include
-`.bazel-ci-artifacts` in its sources. This manifest uses the same format as
-`.bazel-release`. List executable targets or filegroups containing test
-executables. A filegroup lets Bazel compile a test executable without running
-it in the builder. The helper builds the extra targets in the same invocation
-as the workspace and exports their executables under `/out/ci/` for an
-output directory of `/out`.
-
-Copy release binaries into the production stage and copy or mount the test
-executables only in the CI stage. The CI stage should inherit the production
-image so it exercises the packaged runtime. For immutable seeds, also select
-a `ci-seeded-smoke-target` that runs the same checks with artifacts from the
-seeded builder. Declare the same CI arguments in that builder. The release
-workflow leaves the CI arguments unset.
-
-### Reuse Bazel outputs between image checks
-
-Docker CI and publication supply the runner's remote Bazel cache by default
-for local builds when the runner provides its configuration. Set
-`ci-bazel-cache: false` in `.github/images.yaml` to opt out. No immutable
-build seed is required. To use the cache, declare these mounts in the
-Dockerfile's Bazel build stage:
-
-```dockerfile
-ARG GAT_BAZEL_DISK_CACHE
-RUN --mount=type=cache,id=gat-bazel-disk-v1,target=/var/cache/gat-bazel \
-    --mount=type=secret,id=gat_bazel_cache_rc \
-    --mount=type=secret,id=gat_bazel_cache_ca,target=/etc/bazel-cache/ca.crt \
-    bash .shared/build-bazel-release.sh /out
-```
-
-For a runner with `/etc/bazel-cache/remote.bazelrc` and `ca.crt`, GAT
-passes that Bazel configuration and its CA into the image build. The
-builder must be able to reach the configured cache. Use a read-only
-configuration on runners that build pull requests. Cache writers can
-populate the same cache from trusted builds with the same Bazel and
-toolchain settings.
-
-Default-branch Docker CI uploads results during seed preparation and
-verification when the protected `bazel-cache-writer` GitHub environment
-provides the `BAZEL_CACHE_AUTHORIZATION` secret. Restrict the environment to
-the default branch. Set the repository variable `BAZEL_CACHE_WRITE=false` to
-keep builds read-only. Pull requests and builds without a writer credential
-use the runner's read-only configuration.
-
-Uploads happen when Bazel executes a cacheable action. A seed already stored
-by BuildKit does not publish its previous results after uploads are enabled.
-Verify cache population with a protected build that executes the seed's
-Bazel step, then check for remote cache hits on a read-only build.
-
-Docker CI logs the selected Bazel cache policy and times the BuildKit seed
-preparation or probe. For action-level comparison, set the GitHub Actions
-variable `BAZEL_CACHE_DIAGNOSTICS=true` for the writer and reader runs. On
-compatible Rust release helpers with Perl JSON and SHA support, the job log
-contains bounded records of action and input fingerprints, available cache
-digests, and execution outcomes. Raw commands, environment values, file paths
-and Bazel execution logs are excluded from the report. The report cannot
-recover actions skipped by Bazel's local action cache or a BuildKit layer hit.
-
-Seed stages that invoke Bazel directly can use
-`bash .shared/build-bazel-release.sh --bazel` followed by their existing Bazel
-arguments to produce the same evidence for the seed compilation. The wrapper
-runs the usual command without extra tracing when diagnostics are disabled.
-
-For a per-job CI builder without the runner configuration, a Dockerfile with
-`ARG GAT_BAZEL_DISK_CACHE` uses the GitHub Actions disk cache. Default-branch
-CI saves that cache after a successful run and pull requests can restore it.
-The cache key follows
-dependency and toolchain inputs, so app-only edits can use the same archive.
-Only cache outputs whose contents can be read by the repository's pull-request
-jobs. Check Bazel's process summary for cache hits after changing an app source
-file. The cache mount and the remote configuration stay in the builder stage.
-
-For images that already implement the immutable seed stages, set
-`ci-seed-preset: rust-bazel` on the image entry. GAT checks the standard Bazel
-and Cargo dependency inputs, the release manifest, and both synced helpers
-before reusing the seed in PR checks or publication. Use `ci-seed-inputs` for
-additional repository-specific inputs such as a native dependency patch.
+See [verification instructions](docs/rust-build-ci.md).
 
 ## Docker CI
 
@@ -346,8 +260,7 @@ The canonical caller uses the shared `ci_docker.yaml` reusable with contents-rea
 permission and the configured default runner. It builds and smoke-tests images
 without registry login, publication or artifact uploads. The ten-minute PR job limit includes smoke
 tests. Manual runs on the default branch have a 30-minute limit for cold cache
-seeding. The combined seed and image verification job has a 45-minute
-default limit on the default branch. Docker, Python 3 and yq must be installed on the runner.
+setup. Docker, Buildx, Python 3 and yq must be installed on the runner.
 
 The verifier uses `.github/images.yaml`, the same catalog as publication. Without
 a catalog, it builds `Dockerfile` or `docker/Dockerfile` with the repository root
@@ -367,211 +280,6 @@ argument to the smoke command, and removes the image on success or failure.
 Smoke commands execute directly without shell interpolation; consumer scripts
 own application-specific assertions and must remove containers they start.
 Build or smoke failures fail the check. The catalog is validated before any build.
-Set `ci-seed-dockerfile` to a repository-relative path when the
-`ci-base-seed` stage lives in a separate Dockerfile. GAT uses that file for
-seed preparation and compatibility checks. The normal `dockerfile` still
-builds and verifies the image under test. List any additional seed dependencies
-in `ci-seed-inputs`, including the main Dockerfile if the seed depends on it.
-
-Workspace commands that build a separate immutable seed can import `gat_seed`
-from the synced `.shared` directory. Use `seed_inputs_match` for the base
-compatibility check and `bake_target` to run a named Bake target.
-`probe_seed(bake, write)` checks the target named `seed`. After a hit,
-`build_with_seed(bake, name, write)` runs the requested target. A false
-return selects the ordinary build. Writer failures and verification failures
-with an available seed propagate to CI.
-
-Run `python3 .shared/check-docker-images.py` locally for the same check. Private
-build-time registry authentication and cross-platform execution remain in the
-release publisher. This PR lane validates the runner's native platform.
-
-Set `ci-cache: true` at the top level of `.github/images.yaml` to opt in to
-restoring BuildKit image layers. Sync the updated `docker-ci` group first.
-Dispatch `ci-docker` on the default branch to seed or refresh the cache after
-dependency or toolchain changes. Pull requests restore that cache. Default-branch
-dispatches export intermediate layers and save them after smoke tests pass.
-The cache is scoped to the repository and native runner architecture. Enable it
-only for image builds whose intermediate layers are safe for PRs to read.
-Buildx setup failures fall back to the local Docker build. Cache misses build
-normally.
-
-Set `ci-managed-buildkit: true` alongside `ci-cache: true` to prefer the
-runner-provided BuildKit service for same-repository pull requests and
-default-branch pushes. The image
-is loaded into local Docker for the same smoke test. If the managed builder
-cannot be configured or connected, the job uses the per-job builder and
-restores the archive. Manual default-branch dispatches seed the archive.
-
-Add generic build capabilities here and release them before adopting them in a
-consumer. A missing shared Docker check is a reason to extend GAT; application
-assertions belong in repository scripts called by the shared workflow.
-
-### Build Rust once for CI and release
-
-Use the `rust-release-image`, `docker-ci`, `docker-ci-seed` and `docker` groups
-for managed BuildKit and verified release staging. The seed group supplies
-the staging workflow. For an image with `ci-rust-bundle: true`, the verifier
-skips seed preparation and probing. A first build can start on an empty builder.
-Use the same root context, input stage and Bazel arguments across images that
-share a workspace so BuildKit can reuse the compilation layer.
-
-```yaml
-ci-managed-buildkit: true
-ci-cache: true
-images:
-  - name: service
-    ci-rust-bundle: true
-    ci-revision-arg: SOURCE_REVISION
-    ci-bazel-test-targets: ["//:workspace_tests"]
-    ci-bazel-clippy: true
-    ci-bazel-artifacts: true
-    ci-build-target: ci-runtime-tests
-    ci-seeded-smoke-target: ci-image-smoke
-    smoke-test: [./scripts/check-image]
-```
-
-1. Define `ci-rust-inputs` in the consumer Dockerfile with the Linux toolchain,
-   pinned Bazel, and the build inputs under `/src`. Include the synced build
-   helper, release manifest and CI manifest. Keep runtime-only assets out of
-   this stage. Include every file read by packaging tests.
-2. GAT supplies `.shared/Dockerfile.rust`. A single optimized Bazel test
-   invocation builds the release and CI targets, performs lint and runs unit
-   tests. BuildKit caches dependency downloads. Bazel uses the runner's remote
-   action cache when configured and the restored disk cache otherwise. Only
-   the compilation target receives cache credentials.
-3. Copy named executables from `gat-rust-bundle` into the runtime stage. Mount
-   the bundle for integration tests in a disposable stage. Make the candidate
-   depend on successful integration and run smoke checks on `gat-image`.
-   The existing smoke target key applies to both verification paths.
-
-```dockerfile
-FROM test-tools AS integration
-RUN --mount=type=bind,from=gat-rust-bundle,source=/out,target=/built \
-    /built/ci/check /built/service && touch /passed
-
-FROM runtime AS ci-runtime-tests
-COPY --from=gat-rust-bundle /out/service /usr/local/bin/service
-RUN --mount=type=bind,from=integration,source=/passed,target=/passed test -f /passed
-
-FROM gat-image AS ci-image-smoke
-RUN /usr/local/bin/service --version
-```
-
-Keep the standalone production stage last for local Docker builds. For a
-release, configure required Zot staging and a single native platform. CI
-exports the candidate and checks its smoke target in one Bake invocation.
-Publication requires a successful run and matching receipt for the release
-commit, then copies the verified digest. Compare cold and warm runs on the
-same builder using the Bazel elapsed time, action counts, integration timing
-and overall image time. Include concurrent pushes when evaluating cache reuse.
-
-### Immutable first-party build seeds
-
-For a Rust service, enable the `rust`, `docker-ci`, and `docker-ci-seed` groups
-in `.github/.shared-config.yaml` at a shared release containing the seed group
-(first released in `shared-v0.1.105`). Run `./scripts/sync-shared` and
-`./scripts/sync-shared --check`. The pin selects the distributed callers and
-verifier. The generated Rust and Docker callers invoke GAT reusable workflows
-at `@master`. Make shared changes in GAT and sync the consumer copies. The
-`docker-ci-seed` group adds seed preparation to `ci-docker`. Sync removes the
-older generated `ci-docker-seed.yaml` caller.
-
-Set `ci-cache: true` and `ci-managed-buildkit: true` at the top level of
-`.github/images.yaml`. The selected runner must have the managed BuildKit
-endpoint, server name and client TLS files. A PR can fall back to an ordinary
-build if the managed builder is unavailable. An opted-in seed writer requires
-that builder. If the managed builder is unavailable, the combined job skips
-seed preparation and verifies the ordinary build. Declare the image's smoke
-command and compatibility inputs under
-`images[]`. Spindle lists `Cargo.lock`, `Cargo.toml`, `:(glob)**/Cargo.toml`,
-`rust-toolchain.toml`, and `.cargo` in `ci-seed-inputs`. Changes to the
-Dockerfile or image catalog also select the ordinary build.
-
-For large images, an entry can set `ci-seeded-smoke-target` to a Dockerfile
-stage built `FROM gat-image`. On a seed hit, BuildKit binds that name to the
-complete PR image. Put the runtime assertions in a RUN in the named stage so
-they execute on every check. The runner receives the result without downloading
-the image. On a miss, the verifier loads the production image and runs the
-required `smoke-test` command. Both paths should exercise the same behavior.
-Use the Docker-based check for assertions that require container-engine APIs.
-
-On ordinary default-branch runs with a writable remote Bazel cache, Docker CI
-verifies the checked-out revision using its first parent's seed if available.
-After verification succeeds, the job builds the current `ci-base-seed`
-target on managed BuildKit using outputs from the shared Bazel cache. Release
-handoffs and jobs without a writable remote cache prepare the current seed
-before image verification.
-
-The instruction that compiles first-party sources must use
-`RUN --mount=type=secret,id=gat_seed_writer,required=true`. Only seed
-preparation supplies this marker. PR verification probes the PR base without
-the marker. If that seed is unavailable, it tries the base's first parent
-with the same compatibility checks. This lets a PR use the previous seed
-while preparation for the new base is still running. If neither is usable,
-the verifier uses the regular production build. On a hit, Bake supplies the
-seed as the named context `gat-seed` to `ci-seeded-image`. This target should inherit a
-private writable layer from the seed, synchronize changed and deleted inputs,
-and build the PR executable. Both paths use the image's ordinary smoke test.
-Seed artifacts stay on the managed builder and may be garbage-collected.
-
-An image can opt into release-time reuse with `publish-seed: true` on its
-catalog entry. The shared publisher probes the release commit's first parent
-on managed BuildKit for the selected native platform. It checks the existing
-seed compatibility inputs, then builds `ci-seeded-image` with the exact
-release revision. A missing or incompatible seed uses the ordinary publisher.
-The publish job never writes a seed. The seeded target must produce the same
-runtime image as the ordinary target, accept the release revision, and pass
-the same revision check. Custom build arguments or secrets use the ordinary
-path.
-
-Named images using `publish-seed` and `ci-seeded-smoke-target` publish the
-image that CI verified by default. Set `publish-verified: false` on an image
-entry to use the original publisher. Sync the `docker`, `docker-ci`, and
-`docker-ci-seed` groups from a shared ref containing this feature. The image target must produce a release-ready runtime image with
-the CI build arguments. Use a local build context without additional named
-contexts. The image keeps the source and revision labels set during verification.
-
-For a default-branch commit that changes `.release-please-manifest.json`,
-the CI job exports the native image and runs its smoke target in the same
-BuildKit invocation. The release workflow selects the artifact from successful
-Docker CI on the exact tagged commit, copies its OCI digest to GHCR, and uses
-that digest in the release manifest. PRs and manual builds use their usual
-paths. Unmatched platforms or missing, expired, or unusable artifacts use the
-ordinary publisher. The CI handoff is retained for five days.
-
-To keep the image handoff inside the runner network, set
-`DOCKER_STAGING_REGISTRY` to a TLS registry host and optional port. Trust its
-CA on the managed builder and runner. Grant the writer create, update, and
-read access only under `ci-staging/<owner>/<repository>/**`, and grant the
-reader read access to the same path. Configure the two usernames with
-`DOCKER_STAGING_WRITE_USER` and `DOCKER_STAGING_READ_USER`. Set
-`DOCKER_STAGING_WRITE_PASSWORD` only in the protected `bazel-cache-writer`
-environment and `DOCKER_STAGING_READ_PASSWORD` as a repository Actions
-secret. Sync the generated workflows before enabling staging.
-
-BuildKit pushes the native image to the staging registry in the same solve
-that smoke-tests it. After both targets succeed, CI saves a receipt in that
-registry under the exact CI run and attempt. The release workflow retrieves
-it only after Docker CI succeeds for the release commit, then copies that
-digest directly to the final GHCR version tag. Retain staged images and
-receipts for at least five days. This path requires a single, verified native
-release platform. A missing receipt stops the release before publication.
-When staging is unconfigured, CI still exports the OCI archive.
-
-For mixed catalogs, mark an image `ci-external: true` only when a separate
-job builds and exercises it. Its release inventory entry stays active.
-An image can set `ci-revision-arg` to the Docker build argument that receives
-the checked-out commit SHA on ordinary and seeded PR image builds.
-Repositories with measured cold builds beyond the default timeout can set
-the Actions variable `DOCKER_CI_TIMEOUT_MINUTES` to their cold-build budget.
-
-Use the service's real binary, workspace paths, build inputs and runtime image
-when implementing the two Dockerfile targets. Spindle's [Dockerfile](https://github.com/whengas/spindle/blob/6c80153/Dockerfile)
-and [image catalog](https://github.com/whengas/spindle/blob/6c80153/.github/images.yaml) show a working pair.
-After the first default-branch seed succeeds, compare a real Rust edit on a
-seed hit and a forced miss at the same PR revision. Check the edit is present,
-both smoke tests pass and binary hashes agree for a reproducible build. Record
-build/load time for each path and seed preparation time separately. [Spindle acceptance results](docs/rust-build-ci.md#spindle-immutable-seed-acceptance)
 
 ## Renovate rebase policy
 
@@ -700,7 +408,7 @@ app workflow.
 
 ### Parallel image checks on one runner
 
-Set `ci-workspace-check: [./scripts/check-workspace]` in `.github/images.yaml` to run a repository command once alongside image verification on the same runner. The job requires both the workspace check and all image checks to pass. For default-branch seed preparation, set the optional `ci-workspace-seed-check` command in the same catalog. It runs once alongside image seed preparation on the same runner. A failed command fails the job.
+Set `ci-workspace-check: [./scripts/check-workspace]` in `.github/images.yaml` to run a repository command once alongside image verification on the same runner. The job requires both the workspace check and all image checks to pass.
 
 Set `ci-image-parallelism: 2` in `.github/images.yaml` to build and smoke
 up to two catalog entries concurrently inside the Docker CI job. The default

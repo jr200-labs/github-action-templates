@@ -1,5 +1,4 @@
 """Promote the exact native OCI images from a successful default-branch CI run."""
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,7 +11,7 @@ import time
 
 SHARED = Path(__file__).resolve().parents[2] / 'consumers/files/.shared'
 sys.path.insert(0, str(SHARED))
-from gat_seed import staging_image_ref, staging_receipt_ref, verified_release_eligible
+from gat_images import staging_image_ref, staging_receipt_ref, verified_release_eligible
 
 SHA = re.compile(r'[a-f0-9]{40}')
 DIGEST = re.compile(r'sha256:[a-f0-9]{64}')
@@ -49,16 +48,6 @@ def find_candidate(repository, branch, revision, retrieve):
             return False, matching_runs
         print('Waiting for Docker CI on the exact release commit.', flush=True)
         time.sleep(20)
-
-
-def find_archive(repository, branch, revision, directory):
-    def download(run):
-        result = subprocess.run(['gh', 'run', 'download', str(run['id']), '--repo', repository,
-                                 '--name', f'docker-verified-v1-{revision}', '--dir', directory], check=False)
-        return result.returncode == 0
-
-    found, _ = find_candidate(repository, branch, revision, download)
-    return found
 
 
 def find_staged_images(repository, branch, revision, sources, platforms, registry):
@@ -125,33 +114,6 @@ def find_staged_images(repository, branch, revision, sources, platforms, registr
     return False
 
 
-def publish_candidate(entry, directory, owner, revision, platforms):
-    name = entry['name']
-    if not re.fullmatch(r'[a-z0-9]+(?:[._/-][a-z0-9]+)*', name):
-        return
-    path = Path(directory) / hashlib.sha256(name.encode()).hexdigest()
-    receipt = path / 'proof.json'
-    archive = path / 'image.tar'
-    if not receipt.is_file() or receipt.stat().st_size > 4096:
-        return
-    proof = json.loads(receipt.read_text())
-    arch, digest = proof['architecture'], proof['digest']
-    if (proof['revision'] != revision or proof['name'] != name
-            or arch not in ('amd64', 'arm64') or f'linux/{arch}' not in platforms
-            or not DIGEST.fullmatch(digest)):
-        return
-    # A deterministic staging tag keeps the uploaded digest available to the publisher.
-    ref = f'ghcr.io/{owner.lower()}/{name}:verified-{revision}-{arch}'
-    if 'transport' in proof or not archive.is_file():
-        return
-    subprocess.run(['oras', 'cp', '--from-oci-layout', f'{archive}@{digest}', ref], check=True)
-    descriptor = json.loads(subprocess.check_output(
-        ['oras', 'manifest', 'fetch', '--descriptor', ref], text=True))
-    if descriptor['digest'] != digest:
-        raise ValueError('Registry digest differs from the verified OCI digest')
-    entry.update({'verified-architecture': arch, 'verified-digest': digest})
-
-
 def main(env):
     matrix = json.loads(env['IMAGE_MATRIX'])
     revision = env['RELEASE_SHA']
@@ -161,9 +123,7 @@ def main(env):
         return
     if not SHA.fullmatch(revision) or revision != subprocess.check_output(
             ['git', 'rev-parse', 'HEAD'], text=True).strip():
-        if registry:
-            raise ValueError('Zot release checkout does not match the source revision')
-        return
+        raise ValueError('Zot release checkout does not match the source revision')
     platforms = env['RELEASE_PLATFORMS'].strip()
     try:
         platforms = json.loads(platforms)
@@ -176,23 +136,12 @@ def main(env):
     if not platforms or platforms == ['']:
         platforms = ['linux/amd64', 'linux/arm64']
     if not isinstance(platforms, list):
-        if registry:
-            raise ValueError('Invalid Zot release platform selection')
-        return
+        raise ValueError('Invalid Zot release platform selection')
     repository, branch = env['GITHUB_REPOSITORY'], env['DEFAULT_BRANCH']
-    if registry:
-        if not find_staged_images(repository, branch, revision, sources, platforms, registry):
-            return 1
-    else:
-        with TemporaryDirectory() as directory:
-            if not find_archive(repository, branch, revision, directory):
-                print('No verified image artifact for this release commit.')
-                return
-            for entry in sources:
-                try:
-                    publish_candidate(entry, directory, env['GITHUB_REPOSITORY_OWNER'], revision, platforms)
-                except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError):
-                    print('::warning::Could not promote a verified image. The publisher will build it.')
+    if not registry:
+        raise ValueError('Zot staging registry is required')
+    if not find_staged_images(repository, branch, revision, sources, platforms, registry):
+        return 1
     with open(env['GITHUB_OUTPUT'], 'a') as out:
         print(f'matrix={json.dumps(matrix, separators=(",", ":"))}', file=out)
 
@@ -201,10 +150,8 @@ def check_eligibility(env):
     matrix = json.loads(env['IMAGE_MATRIX'])
     if not any(verified_release_eligible(entry) for entry in matrix['include']):
         return 0
-    if env.get('DOCKER_STAGING_REQUIRED') == 'true' and not env.get('DOCKER_STAGING_REGISTRY'):
-        print('::error title=Zot staging is required::Configure DOCKER_STAGING_OIDC_REGISTRY '
-              'for the organization, then rerun the release CI. The GitHub artifact handoff '
-              'requires DOCKER_STAGING_MODE=artifact.', flush=True)
+    if not env.get('DOCKER_STAGING_REGISTRY'):
+        print('::error title=Zot staging is required::Configure DOCKER_STAGING_OIDC_REGISTRY.')
         return 1
     with open(env['GITHUB_OUTPUT'], 'a') as out:
         print('value=true', file=out)

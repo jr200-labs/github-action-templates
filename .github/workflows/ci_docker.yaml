@@ -10,15 +10,6 @@ on:
         description: Optional staging registry password from the protected cache writer environment.
         required: false
     inputs:
-      prepare-base-seed:
-        type: boolean
-        default: false
-      seed-before-verify:
-        type: boolean
-        default: false
-      require-release-staging:
-        type: boolean
-        default: false
       rust-format:
         type: boolean
         default: false
@@ -34,22 +25,14 @@ jobs:
     permissions:
       contents: read
     if: >-
-      (!inputs.prepare-base-seed ||
-       ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == github.event.repository.default_branch)) &&
-      !((vars.BAZEL_CACHE_WRITE != 'false' || (inputs.seed-before-verify && (vars.DOCKER_STAGING_MODE != 'artifact' && (vars.DOCKER_STAGING_OIDC_REGISTRY || vars.DOCKER_STAGING_REGISTRY) || '') != '')) &&
-        !inputs.prepare-base-seed &&
+      !((vars.BAZEL_CACHE_WRITE != 'false' || inputs.rust-format) &&
         (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     concurrency:
       group: ${{ format('image-ci:{0}:{1}', github.workflow_ref, github.event.pull_request.number || github.run_id) }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: >-
-      ${{ inputs.timeout-minutes || fromJSON(vars.DOCKER_CI_TIMEOUT_MINUTES || '0') ||
-          (inputs.seed-before-verify && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-            github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && 45) ||
-          ((inputs.prepare-base-seed || (github.event_name == 'workflow_dispatch' &&
-            github.ref_name == github.event.repository.default_branch)) && 30 || 10) }}
+    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.DOCKER_CI_TIMEOUT_MINUTES || '0') || 10 }}
     steps: &image_steps
       - uses: actions/checkout@v7
         with:
@@ -60,20 +43,14 @@ jobs:
         timeout-minutes: 1
         continue-on-error: true
         uses: jr200-labs/github-action-templates/actions/ci-docker-builder@master
-        with:
-          prepare-base-seed: ${{ inputs.prepare-base-seed }}
-          seed-before-verify: ${{ inputs.seed-before-verify }}
       - uses: jr200-labs/github-action-templates/actions/ci-docker-verify@master
         env:
           GAT_BAZEL_CACHE_WRITE_POLICY: ${{ vars.BAZEL_CACHE_WRITE }}
           BAZEL_CACHE_DIAGNOSTICS: ${{ vars.BAZEL_CACHE_DIAGNOSTICS }}
-          DOCKER_STAGING_REGISTRY: ${{ vars.DOCKER_STAGING_MODE != 'artifact' && (vars.DOCKER_STAGING_OIDC_REGISTRY || vars.DOCKER_STAGING_REGISTRY) || '' }}
-          DOCKER_STAGING_REQUIRED: ${{ inputs.require-release-staging }}
-          DOCKER_STAGING_OIDC: ${{ vars.DOCKER_STAGING_MODE != 'artifact' && vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
+          DOCKER_STAGING_REGISTRY: ${{ (vars.DOCKER_STAGING_OIDC_REGISTRY || vars.DOCKER_STAGING_REGISTRY) || '' }}
+          DOCKER_STAGING_OIDC: ${{ vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
           DOCKER_STAGING_WRITE_USER: ${{ vars.DOCKER_STAGING_WRITE_USER }}
         with:
-          prepare-base-seed: ${{ inputs.prepare-base-seed }}
-          seed-before-verify: ${{ inputs.seed-before-verify }}
           managed-builder: ${{ steps.managed.outcome == 'success' && steps.managed.outputs.builder || '' }}
           rust-format: ${{ inputs.rust-format }}
           bazel-cache-authorization: ${{ github.job == 'image-cache-writer' && secrets.BAZEL_CACHE_AUTHORIZATION || '' }}
@@ -81,12 +58,11 @@ jobs:
 
   image-cache-writer:
     if: >-
-      (vars.BAZEL_CACHE_WRITE != 'false' || (inputs.seed-before-verify && (vars.DOCKER_STAGING_MODE != 'artifact' && (vars.DOCKER_STAGING_OIDC_REGISTRY || vars.DOCKER_STAGING_REGISTRY) || '') != '')) &&
-      !inputs.prepare-base-seed &&
+      (vars.BAZEL_CACHE_WRITE != 'false' || inputs.rust-format) &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.DOCKER_CI_TIMEOUT_MINUTES || '0') || (inputs.seed-before-verify && 45) || (github.event_name == 'workflow_dispatch' && 30 || 10) }}
+    timeout-minutes: ${{ inputs.timeout-minutes || fromJSON(vars.DOCKER_CI_TIMEOUT_MINUTES || '0') || (github.event_name == 'workflow_dispatch' && 30 || 10) }}
     environment:
       name: bazel-cache-writer
     steps: *image_steps

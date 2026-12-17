@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ "${GAT_RUST_CI:-}" == true && "${GITHUB_REF:-}" == "${GAT_DEFAULT_BRANCH_REF:-}" &&
+      ( "${GITHUB_EVENT_NAME:-}" == push || "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ) &&
+      "${GAT_BAZEL_CACHE_WRITE_POLICY:-}" != false &&
+      ( "${GAT_BAZEL_REMOTE_CACHE:-}" != true || -z "${BAZEL_CACHE_AUTHORIZATION:-}" ) ]]; then
+    echo "::error::Rust cache writer requires the runner cache config and protected writer authorization."
+    exit 1
+fi
 unset GAT_BAZEL_CACHE_WRITE_RC
 if [[ -n "${BAZEL_CACHE_AUTHORIZATION:-}" &&
       "${GAT_BAZEL_REMOTE_CACHE:-}" == true &&

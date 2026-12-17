@@ -18,7 +18,7 @@ case "$mode" in
             --output type=cacheonly --file - "$directory" <<DOCKERFILE
 FROM busybox:1.37
 ARG CACHE_TRANSFER_NONCE
-RUN --mount=$mount --mount=type=bind,target=/seed test -n "\$CACHE_TRANSFER_NONCE" && cp -a /seed/. /var/cache/gat-bazel/
+RUN --mount=$mount --mount=type=bind,target=/restored test -n "\$CACHE_TRANSFER_NONCE" && cp -a /restored/. /var/cache/gat-bazel/
 DOCKERFILE
         ;;
     save)

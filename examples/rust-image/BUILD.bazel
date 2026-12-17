@@ -1,0 +1,14 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_test")
+
+rust_binary(
+    name = "example",
+    srcs = ["main.rs"],
+    edition = "2024",
+)
+
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = ["main.rs"],
+    edition = "2024",
+)

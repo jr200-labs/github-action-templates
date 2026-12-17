@@ -1,0 +1,9 @@
+ci-managed-buildkit: true
+ci-cache: true
+rust:
+  unit-targets: ["//:unit"]
+  integration-targets: [integration]
+images:
+  - name: example
+    ci-build-target: runtime
+    ci-smoke-target: smoke

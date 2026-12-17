@@ -1,12 +1,6 @@
 name: Verify production Docker images
 description: Verify production Docker images.
 inputs:
-  prepare-base-seed:
-    description: Prepare a default-branch seed.
-    default: 'false'
-  seed-before-verify:
-    description: Refresh the checked-out default-branch seed as part of verification.
-    default: 'false'
   managed-builder:
     description: Connected managed builder, when available.
     default: ''
@@ -55,13 +49,13 @@ runs:
         fi
 
     - name: Set up Buildx
-      if: ${{ inputs.prepare-base-seed != 'true' && (steps.image-cache.outputs.enabled == 'true' || steps.image-cache.outputs.bazel == 'disk') && !inputs.managed-builder }}
+      if: ${{ (steps.image-cache.outputs.enabled == 'true' || steps.image-cache.outputs.bazel == 'disk') && !inputs.managed-builder }}
       id: buildx
       uses: docker/setup-buildx-action@v4
       continue-on-error: true
 
     - name: Restore image layers
-      if: steps.image-cache.outputs.enabled == 'true' && steps.buildx.outcome == 'success'
+      if: inputs.rust-format != 'true' && steps.image-cache.outputs.enabled == 'true' && steps.buildx.outcome == 'success'
       id: restore
       uses: actions/cache/restore@v6
       continue-on-error: true
@@ -73,7 +67,7 @@ runs:
     # Cache versions are path-sensitive. Keep the restore and save paths
     # identical, then make the restored archive available to BuildKit.
     - name: Stage restored image layers
-      if: steps.image-cache.outputs.enabled == 'true' && steps.buildx.outcome == 'success'
+      if: inputs.rust-format != 'true' && steps.image-cache.outputs.enabled == 'true' && steps.buildx.outcome == 'success'
       shell: bash
       run: |
         cache="$RUNNER_TEMP/gat-image-cache"
@@ -82,7 +76,7 @@ runs:
         fi
 
     - name: Restore Bazel disk cache
-      if: steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success'
+      if: inputs.rust-format != 'true' && steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success'
       id: bazel-cache
       uses: actions/cache/restore@v6
       continue-on-error: true
@@ -105,63 +99,21 @@ runs:
     - name: Check staging configuration for this release
       id: release-images
       if: >-
-        github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
-        inputs.prepare-base-seed != 'true' &&
-        ((inputs.seed-before-verify == 'true' && inputs.managed-builder != '') || env.DOCKER_STAGING_REQUIRED == 'true')
+        github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
       shell: bash
       run: |
         set -euo pipefail
-        if [[ -f .github/images.yaml ]] &&
-           git cat-file -e HEAD:.release-please-manifest.json 2>/dev/null &&
-           git rev-parse --verify HEAD^1 >/dev/null 2>&1 &&
-           ! git diff --quiet HEAD^1 HEAD -- .release-please-manifest.json; then
+        if [[ -f .github/images.yaml ]]; then
           IMAGE_MATRIX=$(yq -o=json -I=0 '{"include": .images}' .github/images.yaml)
           export IMAGE_MATRIX
           python3 "$GITHUB_ACTION_PATH/../promote-docker-candidate/promote.py" eligible
-        fi
-
-    - name: Resolve the seed revision for a default-branch push
-      id: push-seed
-      if: >-
-        inputs.prepare-base-seed != 'true' && inputs.managed-builder != '' &&
-        (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.seed-before-verify == 'true')) &&
-        github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-      shell: bash
-      env:
-        DEFAULT_BRANCH_REF: refs/heads/${{ github.event.repository.default_branch }}
-        SEED_BEFORE_VERIFY: ${{ inputs.seed-before-verify }}
-        RELEASE_IMAGES: ${{ steps.release-images.outputs.value }}
-        BAZEL_CACHE_WRITABLE: >-
-          ${{ steps.runner-bazel.outputs.mode == 'remote' && inputs.bazel-cache-authorization != '' &&
-              env.GAT_BAZEL_CACHE_WRITE_POLICY != 'false' }}
-      run: |
-        if [[ "$GITHUB_REF" != "$DEFAULT_BRANCH_REF" ]]; then
-          exit 0
-        fi
-        if [[ "${SEED_BEFORE_VERIFY:-}" == true ]]; then
-          seed_revision=$(git rev-parse --verify HEAD)
-          echo "seed-revision=$seed_revision" >> "$GITHUB_OUTPUT"
-          if [[ "${RELEASE_IMAGES:-}" == true || "${BAZEL_CACHE_WRITABLE:-}" != true ]]; then
-            echo "revision=$seed_revision" >> "$GITHUB_OUTPUT"
-            echo "prepare-first=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-        fi
-        if revision=$(git rev-parse --verify HEAD^1 2>/dev/null); then
-          echo "revision=$revision" >> "$GITHUB_OUTPUT"
         fi
 
     - name: Select release image handoff
       id: release-candidate
       if: steps.release-images.outputs.value == 'true'
       shell: bash
-      env:
-        SEED_READY: ${{ steps.push-seed.outputs.prepare-first }}
       run: |
-        if [[ "$SEED_READY" != true ]]; then
-          echo "::error::Verified release images require managed BuildKit and the shared docker-ci-seed workflow."
-          exit 1
-        fi
         echo "path=$(mktemp -d "$RUNNER_TEMP/docker-verified.XXXXXXXX")" >> "$GITHUB_OUTPUT"
 
     - name: Configure Zot workload authentication
@@ -193,66 +145,25 @@ runs:
     - uses: oras-project/setup-oras@v2
       if: steps.staging-login.outcome == 'success' || steps.staging-oidc.outcome == 'success'
 
-    - name: Prepare the current default-branch seed
-      if: steps.push-seed.outputs.prepare-first == 'true'
-      env:
-        GAT_BAZEL_REMOTE_CACHE: ${{ steps.runner-bazel.outputs.mode == 'remote' }}
-        GAT_BAZEL_CACHE_READ_RC: ${{ steps.runner-bazel.outputs.config-file }}
-        GAT_DEFAULT_BRANCH_REF: refs/heads/${{ github.event.repository.default_branch }}
-        BAZEL_CACHE_AUTHORIZATION: ${{ inputs.bazel-cache-authorization }}
-        GAT_DOCKER_SEED_MODE: write
-        GAT_DOCKER_SEED_REVISION: ${{ steps.push-seed.outputs.seed-revision }}
-        GAT_DOCKER_SEED_BUILDER: ${{ inputs.managed-builder }}
-        GAT_DOCKER_BUILDER: ${{ inputs.managed-builder }}
-      shell: bash
-      run: bash "$GITHUB_ACTION_PATH/run-verifier.sh"
-
     - name: Build and smoke-test production images
       env:
-        GAT_BAZEL_DISK_CACHE: ${{ steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success' }}
+        GAT_BAZEL_DISK_CACHE: ${{ inputs.rust-format != 'true' && steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success' }}
         GAT_BAZEL_REMOTE_CACHE: ${{ steps.runner-bazel.outputs.mode == 'remote' }}
         GAT_BAZEL_CACHE_READ_RC: ${{ steps.runner-bazel.outputs.config-file }}
+        GAT_RUST_CI: ${{ inputs.rust-format }}
         GAT_DEFAULT_BRANCH_REF: refs/heads/${{ github.event.repository.default_branch }}
         BAZEL_CACHE_AUTHORIZATION: ${{ inputs.bazel-cache-authorization }}
         GAT_DOCKER_RELEASE_CANDIDATES: ${{ steps.release-candidate.outputs.path }}
         GAT_DOCKER_STAGING_REGISTRY: ${{ (steps.staging-login.outcome == 'success' || steps.staging-oidc.outcome == 'success') && env.DOCKER_STAGING_REGISTRY || '' }}
         RUNNER_ARCH: ${{ runner.arch }}
-        GAT_DOCKER_SEED_MODE: ${{ inputs.prepare-base-seed == 'true' && 'write' || 'read' }}
-        GAT_DOCKER_SEED_REVISION: ${{ inputs.prepare-base-seed == 'true' && github.sha || github.event.pull_request.base.sha || steps.push-seed.outputs.revision }}
-        GAT_DOCKER_SEED_BUILDER: ${{ inputs.managed-builder }}
         GAT_DOCKER_BUILDER: ${{ inputs.managed-builder || steps.buildx.outcome == 'success' && steps.buildx.outputs.name || '' }}
         GAT_DOCKER_CACHE_DIR: ${{ runner.temp }}/gat-image-cache
-        GAT_DOCKER_CACHE_EXPORT: ${{ steps.image-cache.outputs.enabled == 'true' && steps.buildx.outcome == 'success' && github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && steps.restore.outputs.cache-hit != 'true' }}
+        GAT_DOCKER_CACHE_EXPORT: ${{ inputs.rust-format != 'true' && steps.image-cache.outputs.enabled == 'true' && steps.buildx.outcome == 'success' && github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && steps.restore.outputs.cache-hit != 'true' }}
       shell: bash
       run: bash "$GITHUB_ACTION_PATH/run-verifier.sh"
-
-    - name: Prepare the current default-branch seed from verified outputs
-      if: steps.push-seed.outputs.seed-revision != '' && steps.push-seed.outputs.prepare-first != 'true'
-      env:
-        GAT_BAZEL_REMOTE_CACHE: ${{ steps.runner-bazel.outputs.mode == 'remote' }}
-        GAT_BAZEL_CACHE_READ_RC: ${{ steps.runner-bazel.outputs.config-file }}
-        GAT_DEFAULT_BRANCH_REF: refs/heads/${{ github.event.repository.default_branch }}
-        BAZEL_CACHE_AUTHORIZATION: ${{ inputs.bazel-cache-authorization }}
-        GAT_DOCKER_SEED_MODE: write
-        GAT_DOCKER_SEED_REVISION: ${{ steps.push-seed.outputs.seed-revision }}
-        GAT_DOCKER_SEED_BUILDER: ${{ inputs.managed-builder }}
-        GAT_DOCKER_BUILDER: ${{ inputs.managed-builder }}
-      shell: bash
-      run: bash "$GITHUB_ACTION_PATH/run-verifier.sh"
-
-    - name: Upload verified release handoff
-      if: steps.release-candidate.outputs.path != '' && env.DOCKER_STAGING_REGISTRY == '' && env.DOCKER_STAGING_REQUIRED != 'true'
-      continue-on-error: true
-      uses: actions/upload-artifact@v7
-      with:
-        name: docker-verified-v1-${{ github.sha }}
-        path: ${{ steps.release-candidate.outputs.path }}
-        retention-days: 5
-        compression-level: 0
-        if-no-files-found: ignore
 
     - name: Save image layers
-      if: steps.image-cache.outputs.enabled == 'true' && steps.buildx.outcome == 'success' && github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && steps.restore.outputs.cache-hit != 'true'
+      if: inputs.rust-format != 'true' && steps.image-cache.outputs.enabled == 'true' && steps.buildx.outcome == 'success' && github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       continue-on-error: true
       with:
@@ -261,7 +172,7 @@ runs:
 
     - name: Export Bazel outputs from BuildKit
       if: >-
-        steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success' &&
+        inputs.rust-format != 'true' && steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success' &&
         (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.ref_name == github.event.repository.default_branch && steps.bazel-cache.outputs.cache-hit != 'true' &&
         steps.bazel-cache.outputs.cache-primary-key != ''
