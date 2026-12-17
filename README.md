@@ -280,6 +280,18 @@ publication. Never rebuild images in the release workflow.
 
 See [verification instructions](docs/rust-build-ci.md).
 
+### Upgrading GAT with WhenGas Zot staging
+
+On same-repository Rust PRs that update the shared pin or Docker workflows,
+CI compares the annotated release tag and its commit with the running Zot
+mirror over TLS. A shallow checkout without the PR base also runs the check.
+The probe sends no registry credentials. A missing or different identity
+blocks verification. Review and merge the matching trust PR in
+`whengas/whengas-iac`, wait for Flux to replace the Zot pod, then rerun the
+consumer check. The IaC workflow `bespoke_zot-trust.yaml` accepts an exact
+tag for upgrades between scheduled checks. The first adoption requires the
+IaC mirror change before merging any consumer upgrades.
+
 ## Docker CI
 
 Opt into `docker-ci` for production-image validation on pull requests. Sync the
