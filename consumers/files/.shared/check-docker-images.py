@@ -91,6 +91,14 @@ def image_plan(data=None):
             and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', entry['ci-revision-arg'])
         ):
             raise ValueError('ci-revision-arg must name a Docker build argument')
+        if 'ci-rust-bundle' in entry and type(entry['ci-rust-bundle']) is not bool:
+            raise ValueError('ci-rust-bundle must be a boolean')
+        bundle = entry.get('ci-rust-bundle')
+        if bundle:
+            if ('ci-seed-inputs' in entry or entry.get('publish-seed') or contexts.strip()
+                    or entry.get('context', '.') != '.' or not entry.get('ci-bazel-test-targets')
+                    or not entry.get('ci-build-target') or not entry.get('ci-seeded-smoke-target')):
+                raise ValueError('ci-rust-bundle requires root context, Bazel tests, build and smoke stages, and no seed')
         if 'ci-bazel-test-targets' in entry:
             targets = entry['ci-bazel-test-targets']
             if (not isinstance(targets, list) or not targets or any(
@@ -100,7 +108,7 @@ def image_plan(data=None):
                 raise ValueError('ci-bazel-test-targets must be a nonempty list of Bazel target patterns')
             if entry.get('ci-external'):
                 raise ValueError('externally checked images cannot request Bazel tests')
-            dockerfile = Path(entry.get('dockerfile', 'Dockerfile')).read_text()
+            dockerfile = Path('.shared/Dockerfile.rust' if bundle else entry.get('dockerfile', 'Dockerfile')).read_text()
             if not re.search(r'^ARG GAT_BAZEL_TEST_TARGETS[ \t]*$', dockerfile, re.MULTILINE):
                 raise ValueError('declare ARG GAT_BAZEL_TEST_TARGETS in the Bazel builder stage')
             if entry.get('ci-bazel-clippy') and not re.search(
@@ -135,7 +143,7 @@ def image_plan(data=None):
             stage = entry['ci-seeded-smoke-target']
             if not isinstance(stage, str) or not re.fullmatch(r'[a-z][a-z0-9_-]*', stage):
                 raise ValueError('ci-seeded-smoke-target must name a Dockerfile stage')
-            if not smoke or 'ci-seed-inputs' not in entry:
+            if not smoke or (not bundle and 'ci-seed-inputs' not in entry):
                 raise ValueError('builder smoke requires ci-seed-inputs and a fallback smoke-test')
         if 'publish-verified' in entry and type(entry['publish-verified']) is not bool:
             raise ValueError('publish-verified must be a boolean')
@@ -232,6 +240,23 @@ def candidate_destination(entry, revision):
     return path, architecture
 
 
+def verify_rust_bundle(entry, builder, revision):
+    if os.environ.get('GAT_DOCKER_RELEASE_CANDIDATES') and verified_release_eligible(entry):
+        if revision != checkout_revision() or os.environ.get('RUNNER_ARCH') not in ('X64', 'ARM64'):
+            raise ValueError('Rust release candidate requires the checked-out revision and a supported architecture')
+
+    def target(root, stage):
+        return {'context': str(root), 'dockerfile': entry.get('dockerfile', 'Dockerfile'), 'target': stage}
+
+    inputs = target(Path.cwd(), 'ci-rust-inputs')
+    bundle = {'context': str(Path.cwd()), 'dockerfile': '.shared/Dockerfile.rust',
+              'target': 'bundle', 'contexts': {'gat-rust-inputs': 'target:inputs'}}
+    image = target(Path.cwd(), entry['ci-build-target'])
+    image['contexts'] = {'gat-rust-bundle': 'target:bundle'}
+    definitions = {'inputs': inputs, 'bundle': bundle, 'image': image}
+    return verify_bake(entry, None, builder, revision, definitions, [], target)
+
+
 def seed_build(entry, tag, builder, revision, write):
     with seed_targets(entry, revision, write) as prepared:
         if prepared is None:
@@ -248,84 +273,102 @@ def seed_build(entry, tag, builder, revision, write):
         if write:
             print(f'Prepared immutable base seed for {revision}.', flush=True)
             return True
-        image = definitions['image']
-        args = image_build_args(entry)
-        if args:
-            image['args'] = args
-        if secrets := bazel_cache_secrets():
-            image['secret'] = secrets
-            read_paths.extend(Path(secret['src']) for secret in secrets)
-        image.setdefault('contexts', {})['gat-seed'] = 'target:seed'
-        smoke_stage = entry.get('ci-seeded-smoke-target')
-        if smoke_stage:
-            image['output'] = ['type=cacheonly']
-        else:
-            image.update(tags=[tag], output=['type=docker'])
-        print(f'Building from immutable base seed {revision}.', flush=True)
-        started = time.monotonic()
-        if smoke_stage:
-            smoke = target(Path.cwd(), smoke_stage)
-            smoke.setdefault('contexts', {})['gat-image'] = 'target:image'
-            smoke['no-cache-filter'] = [smoke_stage]
-            smoke['output'] = ['type=cacheonly']
-            definitions['smoke'] = smoke
-        candidate = candidate_destination(entry, revision)
-        if candidate:
-            path, architecture = candidate
-            image['platforms'] = smoke['platforms'] = [f'linux/{architecture}']
-            image['args'] = {**args, 'BUILD_OS': 'linux', 'BUILD_ARCH': architecture,
-                             'SOURCE_REVISION': revision, 'SOURCE_DIRTY': 'false',
-                             'GAT_BUILD_TIMINGS': '1'}
-            image['labels'] = {
-                'org.opencontainers.image.revision': revision,
-                'org.opencontainers.image.source': f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}",
-            }
-            image['attest'] = ['type=provenance,disabled=true', 'type=sbom,disabled=true']
-            registry = os.environ.get('GAT_DOCKER_STAGING_REGISTRY')
-            if registry:
-                staged_image = staging_image_ref(registry, os.environ['GITHUB_REPOSITORY'],
-                                                 entry['name'], revision, architecture)
-                image['tags'] = [staged_image]
-                image['output'] = ['type=registry,oci-mediatypes=true']
-            else:
-                image['output'] = [f'type=oci,dest={path / "image.tar"}']
-            metadata = path / 'metadata.json'
-            # Export and smoke-test the same image target in a single solve.
-            def export_bake(name):
-                if name == 'candidate':
-                    return bake_target(builder, definitions, ['image', 'smoke'], read_paths,
-                                       metadata, write_path=path)
-                return bake(name)
+        return verify_bake(entry, tag, builder, revision, definitions, read_paths, target)
 
-            if not build_with_seed(export_bake, 'candidate'):
-                (path / 'image.tar').unlink(missing_ok=True)
-                metadata.unlink(missing_ok=True)
-                print('Base seed evicted during the build.', flush=True)
-                return False
-            digest = json.loads(metadata.read_text())['image']['containerimage.digest']
-            if not re.fullmatch(r'sha256:[a-f0-9]{64}', digest):
-                raise ValueError('Verified image returned an invalid digest')
-            metadata.unlink()
-            receipt = path / 'proof.json'
-            receipt.write_text(json.dumps({
-                'revision': revision,
-                'name': entry['name'],
-                'architecture': architecture,
-                'digest': digest,
-            }))
-            if registry:
-                ref = staging_receipt_ref(staged_image, os.environ['GITHUB_RUN_ID'],
-                                          os.environ['GITHUB_RUN_ATTEMPT'])
-                subprocess.run(['oras', 'push', ref, '--artifact-type', 'application/vnd.gat.release-proof.v1+json',
-                                'proof.json:application/json'], cwd=path, check=True)
-                print(f'Staged verified image receipt {ref}.', flush=True)
-        # Bake builds the image dependency as part of the smoke target.
-        elif not build_with_seed(bake, 'smoke' if smoke_stage else 'image'):
+
+def verify_bake(entry, tag, builder, revision, definitions, read_paths, target):
+    def bake(name):
+        return bake_target(builder, definitions, name, read_paths)
+
+    def verify(run, name):
+        if 'seed' in definitions:
+            return build_with_seed(run, name)
+        run(name).check_returncode()
+        return True
+
+    image = definitions['image']
+    args = image_build_args(entry)
+    if args:
+        image['args'] = args
+        if 'bundle' in definitions:
+            definitions['bundle']['args'] = args
+    if secrets := bazel_cache_secrets():
+        definitions.get('bundle', image)['secret'] = secrets
+        read_paths.extend(Path(secret['src']) for secret in secrets)
+    if 'seed' in definitions:
+        image.setdefault('contexts', {})['gat-seed'] = 'target:seed'
+        print(f'Building from immutable base seed {revision}.', flush=True)
+    smoke_stage = entry.get('ci-seeded-smoke-target')
+    if smoke_stage:
+        image['output'] = ['type=cacheonly']
+    else:
+        image.update(tags=[tag], output=['type=docker'])
+    started = time.monotonic()
+    if smoke_stage:
+        smoke = target(Path.cwd(), smoke_stage)
+        smoke.setdefault('contexts', {})['gat-image'] = 'target:image'
+        smoke['no-cache-filter'] = [smoke_stage]
+        smoke['output'] = ['type=cacheonly']
+        definitions['smoke'] = smoke
+    candidate = candidate_destination(entry, revision)
+    if candidate:
+        path, architecture = candidate
+        image['platforms'] = smoke['platforms'] = [f'linux/{architecture}']
+        if 'bundle' in definitions:
+            definitions['inputs']['platforms'] = definitions['bundle']['platforms'] = image['platforms']
+        image['args'] = {**args, 'BUILD_OS': 'linux', 'BUILD_ARCH': architecture,
+                         'SOURCE_REVISION': revision, 'SOURCE_DIRTY': 'false',
+                         'GAT_BUILD_TIMINGS': '1'}
+        image['labels'] = {
+            'org.opencontainers.image.revision': revision,
+            'org.opencontainers.image.source': f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}",
+        }
+        image['attest'] = ['type=provenance,disabled=true', 'type=sbom,disabled=true']
+        registry = os.environ.get('GAT_DOCKER_STAGING_REGISTRY')
+        if registry:
+            staged_image = staging_image_ref(registry, os.environ['GITHUB_REPOSITORY'],
+                                             entry['name'], revision, architecture)
+            image['tags'] = [staged_image]
+            image['output'] = ['type=registry,oci-mediatypes=true']
+        else:
+            image['output'] = [f'type=oci,dest={path / "image.tar"}']
+        metadata = path / 'metadata.json'
+        # Export and smoke-test the same image target in a single solve.
+        def export_bake(name):
+            if name == 'candidate':
+                return bake_target(builder, definitions, ['image', 'smoke'], read_paths,
+                                   metadata, write_path=path)
+            return bake(name)
+
+        if not verify(export_bake, 'candidate'):
+            (path / 'image.tar').unlink(missing_ok=True)
+            metadata.unlink(missing_ok=True)
             print('Base seed evicted during the build.', flush=True)
             return False
-        if smoke_stage:
-            print(f"Image build and smoke test on builder: {time.monotonic() - started:.1f}s", flush=True)
-        return True
+        digest = json.loads(metadata.read_text())['image']['containerimage.digest']
+        if not re.fullmatch(r'sha256:[a-f0-9]{64}', digest):
+            raise ValueError('Verified image returned an invalid digest')
+        metadata.unlink()
+        receipt = path / 'proof.json'
+        receipt.write_text(json.dumps({
+            'revision': revision,
+            'name': entry['name'],
+            'architecture': architecture,
+            'digest': digest,
+        }))
+        if registry:
+            ref = staging_receipt_ref(staged_image, os.environ['GITHUB_RUN_ID'],
+                                      os.environ['GITHUB_RUN_ATTEMPT'])
+            subprocess.run(['oras', 'push', ref, '--artifact-type', 'application/vnd.gat.release-proof.v1+json',
+                            'proof.json:application/json'], cwd=path, check=True)
+            print(f'Staged verified image receipt {ref}.', flush=True)
+    # Bake builds the image dependency as part of the smoke target.
+    elif not verify(bake, 'smoke' if smoke_stage else 'image'):
+        print('Base seed evicted during the build.', flush=True)
+        return False
+    if smoke_stage:
+        print(f"Image build and smoke test on builder: {time.monotonic() - started:.1f}s", flush=True)
+    return True
 
 
 def bazel_cache_secrets():
@@ -378,6 +421,10 @@ def verify_image(index, entry):
     write = os.environ.get('GAT_DOCKER_SEED_MODE') == 'write'
     revision = os.environ.get('GAT_DOCKER_SEED_REVISION')
     managed = os.environ.get('GAT_DOCKER_SEED_BUILDER')
+    if entry.get('ci-rust-bundle'):
+        if not write:
+            verify_rust_bundle(entry, managed or os.environ.get('GAT_DOCKER_BUILDER') or 'default', revision)
+        return
     if write:
         if 'ci-seed-inputs' in entry:
             if not managed or not revision:

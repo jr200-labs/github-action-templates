@@ -132,6 +132,9 @@ if [[ -r /run/secrets/gat_bazel_cache_rc ]]; then
 elif [[ -n "${GAT_BAZEL_DISK_CACHE:-}" ]]; then
     args+=(--disk_cache="$GAT_BAZEL_DISK_CACHE")
 fi
+if [[ -n "${GAT_BAZEL_REPOSITORY_CACHE:-}" ]]; then
+    args+=(--repository_cache="$GAT_BAZEL_REPOSITORY_CACHE")
+fi
 if [[ -n "${SOURCE_REVISION:-}" ]]; then
     args+=(--define="SOURCE_REVISION=$SOURCE_REVISION")
 fi

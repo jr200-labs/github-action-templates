@@ -211,7 +211,7 @@ print(json.dumps({
             'ref: fixture\nworkflows: [docker-ci, rust-release-image]\n')
         self.sync()
         self.sync('--check')
-        for name in ['install-ci-bazel.sh', 'build-bazel-release.sh',
+        for name in ['install-ci-bazel.sh', 'build-bazel-release.sh', 'Dockerfile.rust',
                      'bazel/BUILD.bazel', 'bazel/rust_test_flags.bzl']:
             relative = Path('.shared') / name
             self.assertEqual((self.root / relative).read_bytes(),
@@ -795,10 +795,57 @@ if sys.argv[1:3] == ['buildx', 'bake']:
         self.env['MISS_SEED'] = '1'
         self.assertNotEqual(self.run_verifier().returncode, 0)  # fallback /bin/false ran
 
+    def test_rust_bundle_checks_current_sources_without_seed_or_rebuild(self):
+        (self.root / '.github/.shared-config.yaml').write_text(
+            'ref: fixture\nworkflows: [docker-ci, rust-release-image]\n')
+        self.sync()
+        self.seed_fixture(explicit_inputs=False, name='service', **{
+            'ci-rust-bundle': True, 'ci-build-target': 'ci-runtime-tests',
+            'ci-bazel-test-targets': ['//...'], 'ci-bazel-artifacts': True,
+            'ci-revision-arg': 'SOURCE_REVISION', 'ci-seeded-smoke-target': 'ci-smoke',
+        })
+        revision = self.env.pop('GAT_DOCKER_SEED_REVISION')
+        self.env.update(GAT_DOCKER_SEED_MODE='write', GAT_BAZEL_REMOTE_CACHE='true')
+        result = self.run_verifier()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.log.exists())
+        self.env.update(GAT_DOCKER_SEED_MODE='read')
+        result = self.run_verifier()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([cmd[-1] for cmd in self.calls()], ['smoke'])
+        graph = json.loads((self.root / 'calls.bakes').read_text())['target']
+        self.assertEqual(set(graph), {'inputs', 'bundle', 'image', 'smoke'})
+        self.assertEqual(graph['bundle']['args']['SOURCE_REVISION'], revision)
+        self.assertEqual(graph['bundle']['args']['GAT_BAZEL_TEST_TARGETS'], '//...')
+        self.assertEqual(graph['bundle']['contexts']['gat-rust-inputs'], 'target:inputs')
+        self.assertEqual(graph['image']['contexts']['gat-rust-bundle'], 'target:bundle')
+        self.assertEqual(graph['smoke']['contexts']['gat-image'], 'target:image')
+        self.assertEqual([k for k in graph if 'secret' in graph[k]], ['bundle'])
+        self.env['FAIL_BUILDER_SMOKE'] = '1'
+        self.assertNotEqual(self.run_verifier().returncode, 0)
+        self.assertEqual([cmd[-1] for cmd in self.calls()], ['smoke', 'smoke'])
+        self.env.update(GAT_DOCKER_RELEASE_CANDIDATES=str(self.root / 'release'), RUNNER_ARCH='X64',
+                        GAT_DOCKER_SEED_REVISION='0' * 40)
+        self.assertIn('requires the checked-out revision', self.run_verifier().stderr)
+
+    def test_rust_bundle_exports_verified_digest(self):
+        (self.root / '.github/.shared-config.yaml').write_text(
+            'ref: fixture\nworkflows: [docker-ci, rust-release-image]\n')
+        self.sync()
+        self.seed_fixture(explicit_inputs=False, name='service', **{
+            'ci-rust-bundle': True, 'ci-build-target': 'ci-runtime-tests',
+            'ci-bazel-test-targets': ['//...'], 'ci-bazel-artifacts': True,
+            'ci-revision-arg': 'SOURCE_REVISION', 'ci-seeded-smoke-target': 'ci-smoke',
+        })
+        self.check_candidate_export(bundle=True)
+
     def test_release_candidate_exports_image_and_smoke_in_one_bake(self):
         self.seed_fixture(name='service', **{
             'publish-seed': True, 'ci-seeded-smoke-target': 'ci-smoke',
         })
+        self.check_candidate_export(bundle=False)
+
+    def check_candidate_export(self, *, bundle):
         with (self.bin / 'docker').open('a') as tool:
             tool.write("""
 if sys.argv[-2:] == ['image', 'smoke']:
@@ -816,8 +863,11 @@ if sys.argv[-2:] == ['image', 'smoke']:
                         IMAGE_DIGEST=digest)
         result = self.run_verifier()
         self.assertEqual(result.returncode, 0, result.stderr)
-        probe, bake = self.calls()
-        self.assertEqual(probe[-1], 'seed')
+        if bundle:
+            bake, = self.calls()
+        else:
+            probe, bake = self.calls()
+            self.assertEqual(probe[-1], 'seed')
         self.assertEqual(bake[-2:], ['image', 'smoke'])
         graph = json.loads((self.root / 'calls.bakes').read_text().splitlines()[-1])['target']
         self.assertEqual(graph['smoke']['contexts']['gat-image'], 'target:image')

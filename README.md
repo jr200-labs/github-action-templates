@@ -406,6 +406,65 @@ Add generic build capabilities here and release them before adopting them in a
 consumer. A missing shared Docker check is a reason to extend GAT; application
 assertions belong in repository scripts called by the shared workflow.
 
+### Build Rust once for CI and release
+
+Use the `rust-release-image`, `docker-ci`, `docker-ci-seed` and `docker` groups
+for managed BuildKit and verified release staging. The seed group supplies
+the staging workflow. For an image with `ci-rust-bundle: true`, the verifier
+skips seed preparation and probing. A first build can start on an empty builder.
+Use the same root context, input stage and Bazel arguments across images that
+share a workspace so BuildKit can reuse the compilation layer.
+
+```yaml
+ci-managed-buildkit: true
+ci-cache: true
+images:
+  - name: service
+    ci-rust-bundle: true
+    ci-revision-arg: SOURCE_REVISION
+    ci-bazel-test-targets: ["//:workspace_tests"]
+    ci-bazel-clippy: true
+    ci-bazel-artifacts: true
+    ci-build-target: ci-runtime-tests
+    ci-seeded-smoke-target: ci-image-smoke
+    smoke-test: [./scripts/check-image]
+```
+
+1. Define `ci-rust-inputs` in the consumer Dockerfile with the Linux toolchain,
+   pinned Bazel, and the build inputs under `/src`. Include the synced build
+   helper, release manifest and CI manifest. Keep runtime-only assets out of
+   this stage. Include every file read by packaging tests.
+2. GAT supplies `.shared/Dockerfile.rust`. A single optimized Bazel test
+   invocation builds the release and CI targets, performs lint and runs unit
+   tests. BuildKit caches dependency downloads. Bazel uses the runner's remote
+   action cache when configured and the restored disk cache otherwise. Only
+   the compilation target receives cache credentials.
+3. Copy named executables from `gat-rust-bundle` into the runtime stage. Mount
+   the bundle for integration tests in a disposable stage. Make the candidate
+   depend on successful integration and run smoke checks on `gat-image`.
+   The existing smoke target key applies to both verification paths.
+
+```dockerfile
+FROM test-tools AS integration
+RUN --mount=type=bind,from=gat-rust-bundle,source=/out,target=/built \
+    /built/ci/check /built/service && touch /passed
+
+FROM runtime AS ci-runtime-tests
+COPY --from=gat-rust-bundle /out/service /usr/local/bin/service
+RUN --mount=type=bind,from=integration,source=/passed,target=/passed test -f /passed
+
+FROM gat-image AS ci-image-smoke
+RUN /usr/local/bin/service --version
+```
+
+Keep the standalone production stage last for local Docker builds. For a
+release, configure required Zot staging and a single native platform. CI
+exports the candidate and checks its smoke target in one Bake invocation.
+Publication requires a successful run and matching receipt for the release
+commit, then copies the verified digest. Compare cold and warm runs on the
+same builder using the Bazel elapsed time, action counts, integration timing
+and overall image time. Include concurrent pushes when evaluating cache reuse.
+
 ### Immutable first-party build seeds
 
 For a Rust service, enable the `rust`, `docker-ci`, and `docker-ci-seed` groups

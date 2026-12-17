@@ -116,3 +116,74 @@ RUN --mount=type=cache,id=gat-bazel-disk-v1,target=/var/cache/gat-bazel \
     && grep -qx 'changed application' /marker
 DOCKER
 )
+
+# Verify the actual Rust Bake graph with a tiny stand-in for Bazel. Keep the
+# build and test artifacts distinct so smoke checks catch accidental leakage.
+(
+  cd "$fixture"
+  mkdir -p .shared
+  cp "$root"/consumers/files/.shared/{Dockerfile.rust,build-bazel-release.sh} .shared/
+  cat > Dockerfile <<'DOCKER'
+# syntax=docker/dockerfile:1
+FROM debian:bookworm-slim AS ci-rust-inputs
+WORKDIR /src
+COPY .shared/build-bazel-release.sh .shared/
+COPY .bazel-release .bazel-ci-artifacts marker ./
+COPY --chmod=755 bazel /usr/local/bin/bazel
+FROM busybox:1.37 AS ci-runtime-tests
+COPY --from=gat-rust-bundle /out/service /service
+RUN --network=none --mount=type=bind,from=gat-rust-bundle,source=/out,target=/built \
+    /built/ci/check && cmp /service /built/service
+FROM gat-image AS ci-smoke
+RUN --network=none test ! -e /ci && test ! -e /out && test ! -e /usr/local/bin/bazel && /service
+DOCKER
+  cat > bazel <<'BAZEL'
+#!/bin/bash
+set -eu
+[[ " $* " == *" test "* && " $* " == *" //:app //:check //:unit "* ]]
+[[ " $* " == *" --repository_cache=/var/cache/gat-downloads "* ]]
+mkdir bazel-bin
+printf '#!/bin/sh\nexit 0\n' > bazel-bin/app
+printf '#!/bin/sh\nexit %s\n' "$(cat marker)" > bazel-bin/check
+chmod +x bazel-bin/*
+echo executed-rust-fixture
+BAZEL
+  echo '//:app app service' > .bazel-release
+  echo '//:check check check' > .bazel-ci-artifacts
+  echo 0 > marker
+  cat > .github/images.yaml <<'YAML'
+images:
+  - name: fixture
+    ci-rust-bundle: true
+    ci-bazel-test-targets: ["//:unit"]
+    ci-bazel-artifacts: true
+    ci-build-target: ci-runtime-tests
+    ci-seeded-smoke-target: ci-smoke
+    smoke-test: [/bin/false]
+YAML
+  export GAT_DOCKER_BUILDER="${builders[0]}"
+  verifier="$root/consumers/files/.shared/check-docker-images.py"
+  verify_bundle() {
+    python3 "$verifier" >"$1" 2>&1 || { cat "$1"; return 1; }
+  }
+  verify_bundle cold.log
+  grep -q executed-rust-fixture cold.log
+  verify_bundle warm.log
+  if grep -q executed-rust-fixture warm.log; then
+    echo 'Warm image verification rebuilt the Rust fixture' >&2
+    exit 1
+  fi
+  echo 00 > marker
+  verify_bundle concurrent-one.log &
+  first=$!
+  verify_bundle concurrent-two.log &
+  second=$!
+  wait "$first"
+  wait "$second"
+  echo 1 > marker
+  if python3 "$verifier" >failed-integration.log 2>&1; then
+    echo 'A failing prebuilt integration check must block publication' >&2
+    exit 1
+  fi
+  grep -q 'CalledProcessError' failed-integration.log
+)
