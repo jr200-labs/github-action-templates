@@ -16,6 +16,16 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Check the deployed Zot policy before a GAT upgrade
+      if: >-
+        github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        inputs.rust-format == 'true' && env.DOCKER_STAGING_OIDC == 'true' &&
+        env.DOCKER_STAGING_REGISTRY == 'zot-ghcr.zot-cache.svc:5001'
+      shell: bash
+      env:
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      run: bash "$GITHUB_ACTION_PATH/check-zot-trust.sh"
     - uses: dtolnay/rust-toolchain@stable
       if: inputs.rust-format == 'true'
       with:

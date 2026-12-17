@@ -367,6 +367,48 @@ sys.exit(23 if name == 'first' else 0)
         self.assertIn('exit status 37', self.run_verifier().stderr)
         self.assertEqual(self.calls()[-1][:2], ['image', 'rm'])
 
+    def test_zot_upgrade_requires_deployed_tag_and_commit(self):
+        action = ROOT / 'actions/ci-docker-verify'
+        steps = json.loads(subprocess.check_output(['yq', '-o=json', str(action / 'action.yml')]))['runs']['steps']
+        self.assertIn('check-zot-trust.sh', steps[0]['run'])
+        self.assertIn('github.event.pull_request.head.repo.full_name == github.repository', steps[0]['if'])
+        self.assertIn("github.event_name == 'pull_request'", steps[0]['if'])
+        caller = self.root / '.github/workflows/ci-docker.yaml'
+        caller.parent.mkdir(exist_ok=True)
+        caller.write_text('jobs: {ci: {uses: org/reusable@shared-v1.2.3}}\n')
+        summary = self.root / 'summary'
+        env = dict(self.env, GITHUB_STEP_SUMMARY=str(summary), BASE_SHA='',
+                   GIT_AUTHOR_NAME='Bot', GIT_AUTHOR_EMAIL='bot@example.org',
+                   GIT_COMMITTER_NAME='Bot', GIT_COMMITTER_EMAIL='bot@example.org')
+        def git(*args):
+            return subprocess.check_output(['git', *args], cwd=self.root, env=env, text=True).strip()
+        git('add', '.github')
+        git('update-ref', 'HEAD', git('commit-tree', git('write-tree'), '-m', 'test: prepare release fixture'))
+        git('tag', '-a', 'shared-v1.2.3', '-m', 'release')
+        obj, commit = git('rev-parse', 'shared-v1.2.3'), git('rev-parse', 'HEAD')
+        probe = (action / 'check-zot-trust.sh').read_text().replace(
+            'https://github.com/jr200-labs/github-action-templates.git', '.')
+        curl = self.bin / 'curl'
+        curl.write_text('#!/bin/bash\nset -eu\n[[ "$*" == *"X-GAT-Ref: shared-v1.2.3"* ]]\necho "$RESPONSE"\n')
+        curl.chmod(0o755)
+        for code, pair, ok in [(401, f'{obj} {commit}', True), (200, f'{obj} {commit}', True),
+                               (401, '', False), (401, f'{commit} {obj}', False),
+                               (503, f'{obj} {commit}', False)]:
+            with self.subTest(code=code, pair=pair):
+                response = str(code) + ' ' + json.dumps({'x-zot-gat-identity': [pair]} if pair else {})
+                result = subprocess.run(['bash', '-c', probe], cwd=self.root,
+                                        env=dict(env, RESPONSE=response), capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, ok, result.stderr)
+        self.assertIn('shared-v1.2.3', summary.read_text())
+        publisher = caller.with_name('build-docker-image.yaml')
+        publisher.write_text('jobs: {main: {uses: org/publish@shared-v1.2.4}}\n')
+        result = subprocess.run(['bash', '-c', probe], cwd=self.root, env=env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('pins differ', result.stdout)
+        publisher.unlink()
+        # Unrelated PRs should not need network access to either service.
+        subprocess.run(['bash', '-c', probe], cwd=self.root, env=dict(env, BASE_SHA=commit), check=True)
+
     def test_managed_builder_selection(self):
         action = ROOT / 'actions/ci-docker-builder/action.yml'
         definition = json.loads(subprocess.check_output(['yq', '-o=json', str(action)]))
