@@ -265,9 +265,14 @@ The runner supports conventional main-workspace rust_test targets with
 default arguments and standard size timeouts. Check parity for new consumers.
 Put custom command lines, services and ignored tests in the integration stage.
 
-Use a trusted managed BuildKit endpoint on protected branches and read-only
-remote Bazel access for PRs. Configure the protected cache writer and the
-organization Zot registry. Forks must use isolated builders. Native publishing
+Set `ci-managed-buildkit: true` in `.github/images.yaml` to require the shared
+builder for same-repository PRs, branch dispatches and default-branch pushes.
+Missing runner configuration or a failed connection stops verification. Check
+the job summary for the builder selection. Fork PRs and tag dispatches stay
+isolated. To benchmark a PR, dispatch its branch and check for managed BuildKit.
+PRs and feature-branch dispatches have read-only remote Bazel access. Configure
+the protected default-branch cache writer and the organization Zot registry.
+Native publishing
 requires the selected platform to match the runner. A successful default-branch
 push records an OCI digest per image. Release dispatch matches repository,
 commit, run attempt and platform and copies those digests. Missing proof stops
