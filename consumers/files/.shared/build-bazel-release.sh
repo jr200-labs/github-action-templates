@@ -129,11 +129,12 @@ startup_args=(--batch)
 args=(--compilation_mode=opt --lockfile_mode=error)
 if [[ -r /run/secrets/gat_bazel_cache_rc ]]; then
     startup_args+=(--bazelrc=/run/secrets/gat_bazel_cache_rc)
-elif [[ -n "${GAT_BAZEL_DISK_CACHE:-}" ]]; then
+fi
+if [[ -n "${GAT_BAZEL_DISK_CACHE:-}" ]]; then
     args+=(--disk_cache="$GAT_BAZEL_DISK_CACHE")
 fi
-if [[ -n "${SOURCE_REVISION:-}" ]]; then
-    args+=(--define="SOURCE_REVISION=$SOURCE_REVISION")
+if [[ -n "${GAT_BAZEL_REPOSITORY_CACHE:-}" ]]; then
+    args+=(--repository_cache="$GAT_BAZEL_REPOSITORY_CACHE")
 fi
 # The image verifier passes test patterns through the builder stage's ARGs.
 # Test and export under the same Bazel configuration.
@@ -149,7 +150,9 @@ if [[ -n "${GAT_BAZEL_TEST_TARGETS:-}" ]]; then
         args+=(--aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect
             --output_groups=+clippy_checks --@rules_rust//rust/settings:clippy_flag=-Dwarnings)
     fi
-    run_release_bazel "${startup_args[@]}" test "${args[@]}" --nobuild_tests_only --test_output=errors -- "${targets[@]}" "${test_targets[@]}"
+    run_release_bazel "${startup_args[@]}" build "${args[@]}" \
+        --build_event_json_file="${GAT_TEST_EVENTS:-/tmp/rust-events.json}" \
+        --nobuild_event_json_file_path_conversion --experimental_build_event_upload_strategy=local -- "${targets[@]}" "${test_targets[@]}"
 else
     run_release_bazel "${startup_args[@]}" build "${args[@]}" "${targets[@]}"
 fi

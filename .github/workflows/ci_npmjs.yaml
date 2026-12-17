@@ -40,6 +40,7 @@ on:
         default: ''
 
 env:
+  GAT_MANAGED_CACHE: ${{ github.repository_owner == 'whengas' || vars.GAT_MANAGED_CACHE == 'true' }}
   # Disable Next.js anonymous telemetry on CI. No-op for non-Next consumers.
   NEXT_TELEMETRY_DISABLED: "1"
 
@@ -104,8 +105,9 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
+          package-manager-cache: ${{ env.GAT_MANAGED_CACHE == 'false' }}
           node-version: ${{ steps.toolchain.outputs.node-version }}
-          cache: pnpm
+          cache: ${{ env.GAT_MANAGED_CACHE == 'false' && 'pnpm' || '' }}
 
       - run: pnpm install --frozen-lockfile
         env:
@@ -124,7 +126,7 @@ jobs:
           NODE
 
       - name: Cache Next.js build
-        if: steps.ci-options.outputs.cache-nextjs == 'true'
+        if: env.GAT_MANAGED_CACHE == 'false' && steps.ci-options.outputs.cache-nextjs == 'true'
         uses: actions/cache@v6
         with:
           path: .next/cache
@@ -253,8 +255,9 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
+          package-manager-cache: ${{ env.GAT_MANAGED_CACHE == 'false' }}
           node-version: ${{ steps.toolchain.outputs.node-version }}
-          cache: pnpm
+          cache: ${{ env.GAT_MANAGED_CACHE == 'false' && 'pnpm' || '' }}
 
       - run: pnpm install --frozen-lockfile
         env:
@@ -294,8 +297,9 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
+          package-manager-cache: ${{ env.GAT_MANAGED_CACHE == 'false' }}
           node-version: ${{ steps.toolchain.outputs.node-version }}
-          cache: pnpm
+          cache: ${{ env.GAT_MANAGED_CACHE == 'false' && 'pnpm' || '' }}
 
       - run: pnpm install --frozen-lockfile
         env:

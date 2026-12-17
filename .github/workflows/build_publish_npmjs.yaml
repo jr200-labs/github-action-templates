@@ -42,6 +42,9 @@ on:
       npmjs_api_token:
         required: true
 
+env:
+  GAT_MANAGED_CACHE: ${{ github.repository_owner == 'whengas' || vars.GAT_MANAGED_CACHE == 'true' }}
+
 jobs:
   main:
     runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
@@ -65,6 +68,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
+          package-manager-cache: ${{ env.GAT_MANAGED_CACHE == 'false' }}
           node-version: ${{ steps.node-version.outputs.version }}
 
       - name: Set immutable preview version

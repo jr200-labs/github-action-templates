@@ -54,47 +54,6 @@ builders+=("$builder")
 )
 echo 'shared Docker CI restores layers on a fresh builder, smoke-tests, and rejects missing COPY inputs'
 
-(
-  cd "$fixture"
-  cat > Dockerfile <<'DOCKER'
-# syntax=docker/dockerfile:1
-FROM busybox:1.37 AS ci-base-seed
-RUN --mount=type=secret,id=gat_seed_writer,required=true touch /seed-ok
-FROM gat-seed AS ci-seeded-image
-COPY marker /marker
-FROM gat-image AS ci-smoke
-RUN --network=none test -f /seed-ok && grep -qx edited /marker && echo verified-edited-image
-FROM busybox:1.37 AS production
-COPY marker /marker
-DOCKER
-  cat > .github/images.yaml <<'YAML'
-images:
-  - ci-seed-inputs: [Cargo.lock]
-    ci-seeded-smoke-target: ci-smoke
-    smoke-test: [bash, smoke.sh]
-YAML
-  printf 'base\n' > marker
-  touch Cargo.lock
-  git init -q
-  git add Dockerfile marker Cargo.lock .dockerignore .github smoke.sh
-  git -c user.name=Fixture -c user.email=test@example.invalid commit -qm 'test: prepare base'
-  export GAT_DOCKER_SEED_REVISION
-  GAT_DOCKER_SEED_REVISION=$(git rev-parse HEAD)
-  export GAT_DOCKER_SEED_BUILDER="${builders[0]}"
-  verifier="$root/consumers/files/.shared/check-docker-images.py"
-  GAT_DOCKER_SEED_MODE=write python3 "$verifier"
-  printf 'edited\n' > marker
-  git -c user.name=Fixture -c user.email=test@example.invalid commit -qam 'test: edit marker'
-  python3 "$verifier" >builder-smoke.log 2>&1 || { cat builder-smoke.log; exit 1; }
-  grep -q 'Image build and smoke test on builder:' builder-smoke.log
-  printf 'wrong\n' > marker
-  if python3 "$verifier" >failed-smoke.log 2>&1; then
-    echo 'failed builder smoke must fail shared CI' >&2
-    exit 1
-  fi
-  grep -q 'CalledProcessError' failed-smoke.log
-)
-
 # Exercise the cache transfer with two fresh builders and a changed source file.
 (
   cd "$fixture"
@@ -115,4 +74,93 @@ RUN --mount=type=cache,id=gat-bazel-disk-v1,target=/var/cache/gat-bazel \
     grep -qx 'compiled dependencies' /var/cache/gat-bazel/dependency \
     && grep -qx 'changed application' /marker
 DOCKER
+)
+
+# Verify the actual Rust Bake graph with a tiny stand-in for Bazel. Keep the
+# build and test artifacts distinct so smoke checks catch accidental leakage.
+(
+  cd "$fixture"
+  git init -q
+  git -c user.name=Fixture -c user.email=test@example.invalid commit --allow-empty -qm 'test: current revision'
+  mkdir -p .shared
+  cp "$root"/consumers/files/.shared/{Dockerfile.rust,build-bazel-release.sh,run-rust-tests.py} .shared/
+  cat > Dockerfile <<'DOCKER'
+# syntax=docker/dockerfile:1
+FROM python:3.13-slim-bookworm AS ci-rust-inputs
+WORKDIR /src
+COPY .shared/build-bazel-release.sh .shared/
+COPY .bazel-release .bazel-ci-artifacts marker ./
+COPY --chmod=755 bazel /usr/local/bin/bazel
+FROM busybox:1.37 AS ci-runtime-tests
+COPY --from=gat-rust-bundle /out/service /service
+RUN --network=none --mount=type=bind,from=gat-rust-bundle,source=/out,target=/built \
+    /built/ci/check && cmp /service /built/service
+FROM gat-image AS ci-smoke
+RUN --network=none test ! -e /ci && test ! -e /out && test ! -e /usr/local/bin/bazel && /service
+DOCKER
+  cat > bazel <<'BAZEL'
+#!/bin/bash
+set -eu
+[[ " $* " == *" build "* && " $* " == *" //:app //:check //:unit "* ]]
+[[ " $* " == *" --repository_cache=/var/cache/gat-downloads "* ]]
+mkdir bazel-bin
+printf '#!/bin/sh\nexit 0\n' > bazel-bin/app
+printf '#!/bin/sh\nexit %s\n' "$(cat marker)" > bazel-bin/check
+chmod +x bazel-bin/*
+mkdir -p bazel-bin/unit.runfiles/_main
+cp bazel-bin/app bazel-bin/unit
+ln -s ../../unit bazel-bin/unit.runfiles/_main/unit
+echo '{"id":{"targetConfigured":{"label":"//:unit"}},"configured":{"targetKind":"rust_test rule","testSize":"SMALL"}}' >/tmp/rust-events.json
+echo '{"finished":{"overallSuccess":true}}' >>/tmp/rust-events.json
+echo executed-rust-fixture
+BAZEL
+  echo '//:app app service' > .bazel-release
+  echo '//:check check check' > .bazel-ci-artifacts
+  echo 0 > marker
+  cat > .github/images.yaml <<'YAML'
+rust:
+  unit-targets: ["//:unit"]
+  integration-targets: [ci-runtime-tests]
+images:
+  - name: fixture
+    ci-build-target: ci-runtime-tests
+    ci-smoke-target: ci-smoke
+    smoke-test: [/bin/false]
+YAML
+  export GAT_DOCKER_BUILDER="${builders[0]}"
+  verifier="$root/consumers/files/.shared/check-docker-images.py"
+  verify_bundle() {
+    python3 "$verifier" >"$1" 2>&1 || { cat "$1"; return 1; }
+  }
+  verify_bundle cold.log
+  grep -q executed-rust-fixture cold.log
+  verify_bundle warm.log
+  grep -q '1/1 Rust test targets passed' warm.log
+  if grep -q executed-rust-fixture warm.log; then
+    echo 'Warm image verification rebuilt the Rust fixture' >&2
+    exit 1
+  fi
+  echo 00 > marker
+  verify_bundle concurrent-one.log &
+  first=$!
+  verify_bundle concurrent-two.log &
+  second=$!
+  wait "$first"
+  wait "$second"
+  echo 1 > marker
+  if python3 "$verifier" >failed-integration.log 2>&1; then
+    echo 'A failing prebuilt integration check must block publication' >&2
+    exit 1
+  fi
+  grep -q 'CalledProcessError' failed-integration.log
+)
+
+# Exercise the pinned Rust toolchain and the real test runner on a clean builder.
+(
+  cd "$fixture"
+  cp -R "$root/examples/rust-image" real
+  cd real
+  mkdir -p .shared
+  cp "$root"/consumers/files/.shared/{Dockerfile.rust,build-bazel-release.sh,install-ci-bazel.sh,run-rust-tests.py} .shared/
+  GAT_DOCKER_BUILDER="${builders[1]}" python3 "$root/consumers/files/.shared/check-docker-images.py"
 )

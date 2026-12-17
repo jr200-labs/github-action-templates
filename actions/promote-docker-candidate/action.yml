@@ -16,12 +16,6 @@ runs:
       run: python3 "$GITHUB_ACTION_PATH/promote.py" eligible
     - uses: oras-project/setup-oras@v2
       if: steps.eligible.outputs.value == 'true'
-    - uses: docker/login-action@v4
-      if: steps.eligible.outputs.value == 'true' && env.DOCKER_STAGING_REGISTRY == ''
-      with:
-        registry: ghcr.io
-        username: ${{ github.actor }}
-        password: ${{ github.token }}
     - uses: jr200-labs/github-action-templates/actions/zot-release-login@master
       if: steps.eligible.outputs.value == 'true' && env.DOCKER_STAGING_OIDC == 'true'
       with:

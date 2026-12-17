@@ -21,7 +21,7 @@ class ProjectCI(unittest.TestCase):
         options = next(step for step in unit['steps'] if step.get('id') == 'ci-options')
         cache = next(step for step in unit['steps'] if step.get('name') == 'Cache Next.js build')
         inline = next(step for step in unit['steps'] if step.get('name') == 'Integration tests')
-        self.assertEqual(cache['if'], "steps.ci-options.outputs.cache-nextjs == 'true'")
+        self.assertEqual(cache['if'], "env.GAT_MANAGED_CACHE == 'false' && steps.ci-options.outputs.cache-nextjs == 'true'")
         self.assertEqual(inline['if'], "inputs.run-integration && steps.ci-options.outputs.inline-integration == 'true'")
         self.assertEqual(unit['outputs']['inline-integration'], '${{ steps.ci-options.outputs.inline-integration }}')
         self.assertEqual(unit['outputs']['external-integration'], '${{ steps.ci-options.outputs.external-integration }}')
@@ -71,7 +71,7 @@ class ProjectCI(unittest.TestCase):
                     self.assertEqual(save['if'], '${{ !cancelled() && steps.get_actionlint.outcome == \'success\' && ' + cache_miss + ' }}')
                 else:
                     self.assertEqual(install['if'], cache_miss)
-                    self.assertEqual(save['if'], install['if'])
+                    self.assertEqual(save['if'], "env.GAT_MANAGED_CACHE == 'false' && " + install['if'])
                 self.assertEqual(save['with']['path'], cache['with']['path'])
                 self.assertEqual(save['with']['key'], '${{ steps.' + cache_id + '.outputs.cache-primary-key }}')
                 self.assertLess(steps.index(cache), steps.index(install))

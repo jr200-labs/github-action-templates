@@ -126,6 +126,9 @@ concurrency:
   queue: max
   cancel-in-progress: false
 
+env:
+  GAT_MANAGED_CACHE: ${{ github.repository_owner == 'whengas' || vars.GAT_MANAGED_CACHE == 'true' }}
+
 jobs:
   renovate:
     runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
@@ -212,8 +215,8 @@ jobs:
       - name: Restore Renovate cache
         # A manual run means "check upstream now". Restoring the datasource
         # cache can hide a release published moments earlier until Renovate's
-        # soft TTL expires. Scheduled runs retain the cache for efficiency.
-        if: github.event_name != 'workflow_dispatch' && inputs.dependency-names == ''
+        # soft TTL expires. Managed runners keep this cache local to the job.
+        if: github.event_name != 'workflow_dispatch' && inputs.dependency-names == '' && env.GAT_MANAGED_CACHE == 'false'
         uses: actions/cache@v6
         with:
           path: .renovate-out/cache
@@ -456,6 +459,8 @@ jobs:
       - name: Set up uv for Python branch repair
         if: success() && inputs.dry-run == '' && inputs.repair-branches && hashFiles('pyproject.toml') != ''
         uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: ${{ env.GAT_MANAGED_CACHE == 'true' && 'false' || 'auto' }}
 
       - name: Repair stale uv.lock on Renovate Python branches
         if: success() && inputs.dry-run == '' && inputs.repair-branches && hashFiles('pyproject.toml') != ''
@@ -484,6 +489,7 @@ jobs:
         if: success() && inputs.dry-run == '' && inputs.repair-branches && hashFiles('pnpm-lock.yaml') != ''
         uses: actions/setup-node@v7
         with:
+          package-manager-cache: ${{ env.GAT_MANAGED_CACHE == 'false' }}
           node-version: ${{ steps.repair-node-version.outputs.version }}
 
       - name: Repair stale pnpm lockfiles on Renovate branches

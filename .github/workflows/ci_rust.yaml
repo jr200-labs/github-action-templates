@@ -19,6 +19,9 @@ on:
         default: '["//..."]'
 permissions:
   contents: read
+env:
+  GAT_MANAGED_CACHE: ${{ github.repository_owner == 'whengas' || vars.GAT_MANAGED_CACHE == 'true' }}
+
 jobs:
   check:
     runs-on: ${{ inputs.runner }}
@@ -43,7 +46,9 @@ jobs:
         if: inputs.bazel && !inputs.format-only
         shell: bash
         run: |
-          if [[ "$RUNNER_OS" == Linux && -r /etc/bazel.bazelrc && \
+          if [[ "$GAT_MANAGED_CACHE" == true ]]; then
+            echo 'archives=false' >> "$GITHUB_OUTPUT"
+          elif [[ "$RUNNER_OS" == Linux && -r /etc/bazel.bazelrc && \
                 -r /etc/bazel-cache/remote.bazelrc && -r /etc/bazel-cache/ca.crt ]] &&
              mountpoint -q "$HOME/.cache/bazel-repository/content_addressable"; then
             echo 'archives=false' >> "$GITHUB_OUTPUT"
@@ -98,7 +103,7 @@ jobs:
         if: ${{ !inputs.bazel && !inputs.format-only }}
         run: test -f Cargo.lock || cargo generate-lockfile
       - name: Cache Cargo dependencies
-        if: ${{ !inputs.bazel && !inputs.format-only }}
+        if: ${{ env.GAT_MANAGED_CACHE == 'false' && !inputs.bazel && !inputs.format-only }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-bin: "false"

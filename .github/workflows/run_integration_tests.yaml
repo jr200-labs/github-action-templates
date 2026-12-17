@@ -41,6 +41,9 @@ on:
         required: true
         description: "GitHub App private key for cross-repo token generation"
 
+env:
+  GAT_MANAGED_CACHE: ${{ github.repository_owner == 'whengas' || vars.GAT_MANAGED_CACHE == 'true' }}
+
 jobs:
   discover-services:
     runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
@@ -133,6 +136,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: ${{ env.GAT_MANAGED_CACHE == 'true' && 'false' || 'auto' }}
 
       - name: Install Python and sync dependencies
         env:

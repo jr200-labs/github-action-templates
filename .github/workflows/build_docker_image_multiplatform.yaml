@@ -112,6 +112,7 @@ on:
           BuildKit secrets to forward to docker/build-push-action's `secrets:` field. Multiline string of `id=value` (or `id=...,env=VAR` / `id=...,src=path`) lines. Use for cross-private-repo fetches at build time (e.g. `oras pull` from GHCR with the caller's GITHUB_TOKEN). Consumed in Dockerfile via `RUN --mount=type=secret,id=<id> ...`. Must be passed via the call's `secrets:` block — secret-typed values are stripped to empty when interpolated into `with:` inputs across the reusable-workflow boundary.
 
 env:
+  GAT_MANAGED_CACHE: ${{ github.repository_owner == 'whengas' || vars.GAT_MANAGED_CACHE == 'true' }}
   IMAGE_NAME: ${{ inputs.image_name }}
   DOCKER_BUILD_RECORD_UPLOAD: "false"
   # Honor inputs.image_name when set (monorepo image-variant layouts need
@@ -258,6 +259,8 @@ jobs:
       - name: Set up QEMU
         if: steps.verified.outputs.complete != 'true' && steps.platforms.outputs.needs_qemu == 'true'
         uses: docker/setup-qemu-action@v4
+        with:
+          cache-image: false
 
       - name: Extract Docker metadata
         if: steps.verified.outputs.complete != 'true'
@@ -301,6 +304,7 @@ jobs:
         continue-on-error: true
         uses: docker/setup-buildx-action@v4
         with:
+          cache-binary: false
           driver: remote
           endpoint: ${{ steps.buildkit_config.outputs.endpoint }}
           driver-opts: |
@@ -328,6 +332,8 @@ jobs:
       - name: Set up per-job Docker Buildx
         if: steps.buildkit.outputs.mode == 'ephemeral'
         uses: docker/setup-buildx-action@v4
+        with:
+          cache-binary: false
 
       - name: Log into registry ${{ inputs.registry_name }}
         uses: docker/login-action@v4
@@ -413,35 +419,9 @@ jobs:
             echo 'Bazel cache policy: no runner remote cache selected for release builds.'
           fi
 
-      - name: Try immutable release build seed
-        id: seeded-build
-        if: >-
-          steps.buildkit.outputs.mode == 'remote' && inputs.source-sha != '' &&
-          ((runner.arch == 'X64' && steps.verified.outputs.architecture != 'amd64') ||
-           (runner.arch == 'ARM64' && steps.verified.outputs.architecture != 'arm64'))
-        uses: jr200-labs/github-action-templates/actions/publish-docker-seed@master
-        env:
-          GAT_BAZEL_REMOTE_CACHE: ${{ steps.runner-bazel.outputs.mode == 'remote' }}
-          GAT_BAZEL_CACHE_READ_RC: ${{ steps.runner-bazel.outputs.config-file }}
-          RUNNER_ARCH: ${{ runner.arch }}
-          PUBLISH_AMD64: ${{ steps.platforms.outputs.amd64 }}
-          PUBLISH_ARM64: ${{ steps.platforms.outputs.arm64 }}
-          PUBLISH_BUILDER: ${{ steps.remote_buildkit.outputs.name }}
-          PUBLISH_DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          PUBLISH_SOURCE_SHA: ${{ inputs.source-sha }}
-          PUBLISH_DIRTY: ${{ steps.source-provenance.outputs.dirty }}
-          PUBLISH_IMAGE: ${{ inputs.image_name }}
-          PUBLISH_DOCKERFILE: ${{ steps.detect-dockerfile.outputs.dockerfile }}
-          PUBLISH_CONTEXT: ${{ inputs.context }}
-          PUBLISH_CONTEXTS: ${{ inputs.build-contexts }}
-          PUBLISH_BUILD_ARGS: ${{ inputs.build-args }}
-          PUBLISH_LABELS: ${{ steps.meta.outputs.json }}
-          PUBLISH_SECRETS: ${{ secrets.build_secrets }}
-          PUBLISH_TOKEN: ${{ github.token }}
-
       - name: Build and push linux/amd64 image
         id: build-amd64
-        if: steps.platforms.outputs.amd64 == 'true' && steps.verified.outputs.architecture != 'amd64' && steps.seeded-build.outputs.architecture != 'amd64'
+        if: steps.platforms.outputs.amd64 == 'true' && steps.verified.outputs.architecture != 'amd64'
         continue-on-error: true
         uses: docker/build-push-action@v7
         with:
@@ -452,9 +432,9 @@ jobs:
           context: ${{ inputs.context }}
           provenance: false
           cache-from: |
-            ${{ steps.buildkit.outputs.mode == 'ephemeral' && format('type=registry,ref={0}:buildcache-amd64', env.REGISTRY_IMAGE) || '' }}
-            ${{ steps.buildkit.outputs.mode == 'ephemeral' && format('type=gha,scope={0}-linux/amd64', inputs.image_name) || '' }}
-          cache-to: ${{ steps.buildkit.outputs.mode == 'ephemeral' && inputs.enable-gha-cache-export && format('type=registry,ref={0}:buildcache-amd64,mode=max,image-manifest=true,oci-mediatypes=true', env.REGISTRY_IMAGE) || '' }}
+            ${{ env.GAT_MANAGED_CACHE == 'false' && steps.buildkit.outputs.mode == 'ephemeral' && format('type=registry,ref={0}:buildcache-amd64', env.REGISTRY_IMAGE) || '' }}
+            ${{ env.GAT_MANAGED_CACHE == 'false' && steps.buildkit.outputs.mode == 'ephemeral' && format('type=gha,scope={0}-linux/amd64', inputs.image_name) || '' }}
+          cache-to: ${{ env.GAT_MANAGED_CACHE == 'false' && steps.buildkit.outputs.mode == 'ephemeral' && inputs.enable-gha-cache-export && format('type=registry,ref={0}:buildcache-amd64,mode=max,image-manifest=true,oci-mediatypes=true', env.REGISTRY_IMAGE) || '' }}
           build-args: |
             BUILD_OS=linux
             BUILD_ARCH=amd64
@@ -472,7 +452,7 @@ jobs:
 
       - name: Build and push linux/arm64 image
         id: build-arm64
-        if: steps.platforms.outputs.arm64 == 'true' && steps.verified.outputs.architecture != 'arm64' && steps.seeded-build.outputs.architecture != 'arm64'
+        if: steps.platforms.outputs.arm64 == 'true' && steps.verified.outputs.architecture != 'arm64'
         continue-on-error: true
         uses: docker/build-push-action@v7
         with:
@@ -483,9 +463,9 @@ jobs:
           context: ${{ inputs.context }}
           provenance: false
           cache-from: |
-            ${{ steps.buildkit.outputs.mode == 'ephemeral' && format('type=registry,ref={0}:buildcache-arm64', env.REGISTRY_IMAGE) || '' }}
-            ${{ steps.buildkit.outputs.mode == 'ephemeral' && format('type=gha,scope={0}-linux/arm64', inputs.image_name) || '' }}
-          cache-to: ${{ steps.buildkit.outputs.mode == 'ephemeral' && inputs.enable-gha-cache-export && format('type=registry,ref={0}:buildcache-arm64,mode=max,image-manifest=true,oci-mediatypes=true', env.REGISTRY_IMAGE) || '' }}
+            ${{ env.GAT_MANAGED_CACHE == 'false' && steps.buildkit.outputs.mode == 'ephemeral' && format('type=registry,ref={0}:buildcache-arm64', env.REGISTRY_IMAGE) || '' }}
+            ${{ env.GAT_MANAGED_CACHE == 'false' && steps.buildkit.outputs.mode == 'ephemeral' && format('type=gha,scope={0}-linux/arm64', inputs.image_name) || '' }}
+          cache-to: ${{ env.GAT_MANAGED_CACHE == 'false' && steps.buildkit.outputs.mode == 'ephemeral' && inputs.enable-gha-cache-export && format('type=registry,ref={0}:buildcache-arm64,mode=max,image-manifest=true,oci-mediatypes=true', env.REGISTRY_IMAGE) || '' }}
           build-args: |
             BUILD_OS=linux
             BUILD_ARCH=arm64
@@ -505,9 +485,9 @@ jobs:
         if: always()
         env:
           AMD64_SELECTED: ${{ steps.platforms.outputs.amd64 }}
-          AMD64_OUTCOME: ${{ (steps.verified.outputs.architecture == 'amd64' || steps.seeded-build.outputs.architecture == 'amd64') && 'success' || steps.build-amd64.outcome }}
+          AMD64_OUTCOME: ${{ (steps.verified.outputs.architecture == 'amd64') && 'success' || steps.build-amd64.outcome }}
           ARM64_SELECTED: ${{ steps.platforms.outputs.arm64 }}
-          ARM64_OUTCOME: ${{ (steps.verified.outputs.architecture == 'arm64' || steps.seeded-build.outputs.architecture == 'arm64') && 'success' || steps.build-arm64.outcome }}
+          ARM64_OUTCOME: ${{ (steps.verified.outputs.architecture == 'arm64') && 'success' || steps.build-arm64.outcome }}
         run: |
           set -euo pipefail
           failed=()
@@ -555,9 +535,9 @@ jobs:
         env:
           IMAGE_TAG: ${{ inputs.tag }}
           AMD64_SELECTED: ${{ steps.platforms.outputs.amd64 }}
-          AMD64_DIGEST: ${{ steps.verified.outputs.architecture == 'amd64' && steps.verified.outputs.digest || steps.seeded-build.outputs.architecture == 'amd64' && steps.seeded-build.outputs.digest || steps.build-amd64.outputs.digest }}
+          AMD64_DIGEST: ${{ steps.verified.outputs.architecture == 'amd64' && steps.verified.outputs.digest || steps.build-amd64.outputs.digest }}
           ARM64_SELECTED: ${{ steps.platforms.outputs.arm64 }}
-          ARM64_DIGEST: ${{ steps.verified.outputs.architecture == 'arm64' && steps.verified.outputs.digest || steps.seeded-build.outputs.architecture == 'arm64' && steps.seeded-build.outputs.digest || steps.build-arm64.outputs.digest }}
+          ARM64_DIGEST: ${{ steps.verified.outputs.architecture == 'arm64' && steps.verified.outputs.digest || steps.build-arm64.outputs.digest }}
         run: |
           set -euo pipefail
           sources=()
@@ -647,11 +627,11 @@ jobs:
 
       - name: Collect Docker build timing reports
         id: build-timings
-        if: ${{ !cancelled() && (steps.seeded-build.outputs.architecture != '' || steps.build-amd64.outcome == 'success' || steps.build-arm64.outcome == 'success') }}
+        if: ${{ !cancelled() && env.GAT_MANAGED_CACHE == 'false' && (steps.build-amd64.outcome == 'success' || steps.build-arm64.outcome == 'success') }}
         continue-on-error: true
         env:
-          AMD64_METADATA: ${{ steps.seeded-build.outputs.architecture == 'amd64' && steps.seeded-build.outputs.metadata || steps.build-amd64.outputs.metadata }}
-          ARM64_METADATA: ${{ steps.seeded-build.outputs.architecture == 'arm64' && steps.seeded-build.outputs.metadata || steps.build-arm64.outputs.metadata }}
+          AMD64_METADATA: ${{ steps.build-amd64.outputs.metadata }}
+          ARM64_METADATA: ${{ steps.build-arm64.outputs.metadata }}
         run: |
           set -euo pipefail
           reports=$(mktemp -d "$RUNNER_TEMP/docker-build-timings.XXXXXXXX")
@@ -681,7 +661,7 @@ jobs:
           fi
 
       - name: Upload Docker build timing reports
-        if: ${{ !cancelled() && steps.build-timings.outputs.path != '' }}
+        if: ${{ !cancelled() && env.GAT_MANAGED_CACHE == 'false' && steps.build-timings.outputs.path != '' }}
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:

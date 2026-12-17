@@ -5,3 +5,5 @@ files:
   - .shared/build-bazel-release.sh
   - .shared/bazel/BUILD.bazel
   - .shared/bazel/rust_test_flags.bzl
+  - .shared/Dockerfile.rust
+  - .shared/run-rust-tests.py

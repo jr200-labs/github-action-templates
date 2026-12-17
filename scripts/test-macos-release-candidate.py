@@ -433,7 +433,7 @@ class WorkflowTest(unittest.TestCase):
                    if step.get('uses', '').startswith('actions/upload-artifact@')]
         [(resolver, staging), (signer, upload)] = uploads
         self.assertEqual((resolver, signer), ('resolve', 'sign'))
-        self.assertEqual(staging['if'], "inputs.generate-appcast && steps.config.outputs.appcast != ''")
+        self.assertEqual(staging['if'], "env.GAT_MANAGED_CACHE == 'false' && inputs.generate-appcast && steps.config.outputs.appcast != ''")
         self.assertEqual(upload['with']['path'].splitlines(), [
             '${{ runner.temp }}/macos-release/${{ needs.resolve.outputs.appcast }}',
             '${{ runner.temp }}/macos-release/publication.json',

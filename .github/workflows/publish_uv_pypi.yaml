@@ -27,6 +27,9 @@ on:
       pypi_api_token:
         required: true
 
+env:
+  GAT_MANAGED_CACHE: ${{ github.repository_owner == 'whengas' || vars.GAT_MANAGED_CACHE == 'true' }}
+
 jobs:
   main:
     runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
@@ -38,6 +41,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: ${{ env.GAT_MANAGED_CACHE == 'true' && 'false' || 'auto' }}
 
       - name: Build wheel
         run: uv build ${{ inputs.build-args }}

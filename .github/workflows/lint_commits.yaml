@@ -28,6 +28,9 @@ on:
         type: string
         default: ''
 
+env:
+  GAT_MANAGED_CACHE: ${{ github.repository_owner == 'whengas' || vars.GAT_MANAGED_CACHE == 'true' }}
+
 jobs:
   commitlint:
     runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
@@ -178,6 +181,8 @@ jobs:
         id: workflow-lint-setup
         if: ${{ !cancelled() && steps.lint-tools.outcome == 'success' }}
         uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: ${{ env.GAT_MANAGED_CACHE == 'true' && 'false' || 'auto' }}
 
       - name: Check workflow runner policy
         id: runners

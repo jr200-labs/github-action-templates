@@ -17,6 +17,9 @@ on:
 permissions:
   contents: read
 
+env:
+  GAT_MANAGED_CACHE: ${{ github.repository_owner == 'whengas' || vars.GAT_MANAGED_CACHE == 'true' }}
+
 jobs:
   lint-workflow-runners:
     runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
@@ -31,6 +34,8 @@ jobs:
           ref: ${{ github.repository == 'jr200-labs/github-action-templates' && github.sha || 'master' }}
           path: _gha_templates
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: ${{ env.GAT_MANAGED_CACHE == 'true' && 'false' || 'auto' }}
       - name: Validate workflow runner selection and effective variables
         env:
           WORKFLOWS_DIR: ${{ inputs.workflows-dir }}

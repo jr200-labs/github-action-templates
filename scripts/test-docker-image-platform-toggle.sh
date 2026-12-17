@@ -197,7 +197,7 @@ GITHUB_OUTPUT="$TMPDIR/local-mode.out" REMOTE_REQUESTED=false REMOTE_OUTCOME=ski
 grep -qx 'mode=ephemeral' "$TMPDIR/local-mode.out"
 
 fallback_step=$(yq -o=json -I=0 '.jobs.publish.steps[] | select(.name == "Set up per-job Docker Buildx")' "$reusable")
-jq -e '.if == "steps.buildkit.outputs.mode == '\''ephemeral'\''" and (.with == null)' <<<"$fallback_step" >/dev/null
+jq -e '.if == "steps.buildkit.outputs.mode == '\''ephemeral'\''" and (.with."cache-binary" == false)' <<<"$fallback_step" >/dev/null
 remote_step=$(yq -o=json -I=0 '.jobs.publish.steps[] | select(.name == "Connect to runner-provided BuildKit")' "$reusable")
 jq -e '
   .if == "steps.buildkit_config.outputs.requested == '\''true'\''" and
@@ -218,7 +218,7 @@ assert_build_step() {
     local step
     step=$(yq -o=json -I=0 ".jobs.publish.steps[] | select(.id == \"$id\")" "$reusable")
     jq -e --arg platform "$platform" --arg arch "$arch" '
-      .if == ("steps.platforms.outputs." + $arch + " == '\''true'\'' && steps.verified.outputs.architecture != '\''" + $arch + "'\'' && steps.seeded-build.outputs.architecture != '\''" + $arch + "'\''") and
+      .if == ("steps.platforms.outputs." + $arch + " == '\''true'\'' && steps.verified.outputs.architecture != '\''" + $arch + "'\''") and
       ."continue-on-error" == true and
       .with.platforms == $platform and
       (.with.outputs | contains("push-by-digest=true")) and

@@ -3,4 +3,4 @@ includes:
   - ci-docker
 files:
   - .shared/check-docker-images.py
-  - .shared/gat_seed.py
+  - .shared/gat_images.py

@@ -1,3 +1,0 @@
-# Prepare and verify the immutable seed in the Docker CI job.
-includes:
-  - ci-docker

@@ -29,6 +29,9 @@ concurrency:
   group: "pages"
   cancel-in-progress: true
 
+env:
+  GAT_MANAGED_CACHE: ${{ github.repository_owner == 'whengas' || vars.GAT_MANAGED_CACHE == 'true' }}
+
 jobs:
   build:
     name: Build and assemble main document
@@ -41,6 +44,8 @@ jobs:
           fetch-depth: 0
 
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: ${{ env.GAT_MANAGED_CACHE == 'true' && 'false' || 'auto' }}
 
       - uses: quarto-dev/quarto-actions/setup@v2.2.0
 

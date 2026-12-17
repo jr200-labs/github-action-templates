@@ -14,6 +14,9 @@ on:
 permissions:
   contents: read
 
+env:
+  GAT_MANAGED_CACHE: ${{ github.repository_owner == 'whengas' || vars.GAT_MANAGED_CACHE == 'true' }}
+
 jobs:
   integration:
     runs-on: ${{ inputs.runner }}
@@ -73,7 +76,7 @@ jobs:
 
       - uses: actions/cache/restore@v6
         id: fixtures
-        if: steps.fixture-key.outputs.digest != ''
+        if: env.GAT_MANAGED_CACHE == 'false' && steps.fixture-key.outputs.digest != ''
         with:
           path: ${{ env.GAT_INTEGRATION_FIXTURES }}
           key: node-integration-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.fixture-key.outputs.digest }}
@@ -97,13 +100,13 @@ jobs:
         run: pnpm run test:integration
 
       - uses: actions/cache/save@v6
-        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && steps.fixtures.outputs.cache-primary-key != '' && steps.fixtures.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && env.GAT_MANAGED_CACHE == 'false' && steps.prepare.outcome == 'success' && steps.fixtures.outputs.cache-primary-key != '' && steps.fixtures.outputs.cache-hit != 'true' }}
         with:
           path: ${{ env.GAT_INTEGRATION_FIXTURES }}
           key: ${{ steps.fixtures.outputs.cache-primary-key }}
 
       - name: Retain integration failure evidence
-        if: failure()
+        if: failure() && env.GAT_MANAGED_CACHE == 'false'
         uses: actions/upload-artifact@v7
         with:
           name: node-integration-failures
