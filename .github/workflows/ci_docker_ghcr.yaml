@@ -51,8 +51,8 @@ jobs:
         id: managed
         timeout-minutes: 1
         continue-on-error: true
-        uses: jr200-labs/github-action-templates/actions/ci-docker-builder@master
-      - uses: jr200-labs/github-action-templates/actions/ci-docker-verify@master
+        uses: jr200-labs/github-action-templates/actions/ci-docker-builder@shared-v0.1.145
+      - uses: jr200-labs/github-action-templates/actions/ci-docker-verify@shared-v0.1.145
         env:
           GAT_BAZEL_CACHE_WRITE_POLICY: ${{ vars.BAZEL_CACHE_WRITE }}
           BAZEL_CACHE_DIAGNOSTICS: ${{ vars.BAZEL_CACHE_DIAGNOSTICS }}
