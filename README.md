@@ -446,13 +446,14 @@ before image verification.
 The instruction that compiles first-party sources must use
 `RUN --mount=type=secret,id=gat_seed_writer,required=true`. Only seed
 preparation supplies this marker. PR verification probes the PR base without
-the marker. If that seed is unavailable, it tries the base's first parent
-with the same compatibility checks. This lets a PR use the previous seed
-while preparation for the new base is still running. If neither is usable,
-the verifier uses the regular production build. On a hit, Bake supplies the
-seed as the named context `gat-seed` to `ci-seeded-image`. This target should inherit a
-private writable layer from the seed, synchronize changed and deleted inputs,
-and build the PR executable. Both paths use the image's ordinary smoke test.
+the marker. Each PR seed probe has a five-second deadline so it can move on
+if another build is preparing the seed. If the exact seed is unavailable or
+the probe times out, the verifier tries the base's first parent with the same
+compatibility checks. If neither is usable, the verifier uses the regular
+production build. On a hit, Bake supplies the seed as the named context
+`gat-seed` to `ci-seeded-image`. This target should inherit a private writable
+layer from the seed, synchronize changed and deleted inputs, and build the PR
+executable. Both paths use the image's ordinary smoke test.
 Seed artifacts stay on the managed builder and may be garbage-collected.
 
 An image can opt into release-time reuse with `publish-seed: true` on its

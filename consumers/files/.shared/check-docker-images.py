@@ -16,6 +16,9 @@ from gat_seed import (bake_target, build_with_seed, probe_seed, seed_inputs_matc
                       staging_image_ref, staging_receipt_ref, verified_release_eligible)
 
 
+PR_SEED_PROBE_TIMEOUT_SECONDS = 5
+
+
 RUST_BAZEL_SEED_INPUTS = (
     '.bazel-checksums',
     '.bazel-release',
@@ -238,11 +241,19 @@ def seed_build(entry, tag, builder, revision, write):
             return False
         definitions, read_paths, target = prepared
 
+        pr_reader = (not write and os.environ.get('GITHUB_EVENT_NAME') == 'pull_request'
+                     and not os.environ.get('GAT_DOCKER_RELEASE_CANDIDATES'))
+
         def bake(name):
-            return bake_target(builder, definitions, name, read_paths)
+            timeout = PR_SEED_PROBE_TIMEOUT_SECONDS if pr_reader and name == 'seed' else None
+            return bake_target(builder, definitions, name, read_paths, timeout=timeout)
 
         print(f'BuildKit seed revision: {revision}.', flush=True)
-        if not probe_seed(bake, write):
+        try:
+            seed_ready = probe_seed(bake, write)
+        except subprocess.TimeoutExpired:
+            return False
+        if not seed_ready:
             print('No usable immutable base seed on this builder.', flush=True)
             return False
         if write:

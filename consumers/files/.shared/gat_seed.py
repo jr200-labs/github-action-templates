@@ -1,6 +1,8 @@
 """Shared BuildKit seed operations for image and workspace checks."""
 import json
+import os
 import re
+import signal
 import subprocess
 import time
 
@@ -35,7 +37,7 @@ def seed_inputs_match(revision, inputs):
     return subprocess.run(['git', 'diff', '--quiet', revision, 'HEAD', '--', *inputs]).returncode == 0
 
 
-def bake_target(builder, targets, name, read_paths, metadata_file=None, *, write_path=None):
+def bake_target(builder, targets, name, read_paths, metadata_file=None, *, write_path=None, timeout=None):
     command = ['docker', 'buildx', 'bake', '--builder', builder, '--progress=plain']
     if metadata_file is not None:
         command.extend(['--metadata-file', str(metadata_file)])
@@ -44,15 +46,33 @@ def bake_target(builder, targets, name, read_paths, metadata_file=None, *, write
     if write_path is not None:
         command.extend(['--allow', f'fs.write={write_path}'])
     names = [name] if isinstance(name, str) else name
-    return subprocess.run([*command, '-f', '-', *names], text=True,
-                          input=json.dumps({'target': targets}))
+    command.extend(['-f', '-', *names])
+    definition = json.dumps({'target': targets})
+    if timeout is None:
+        return subprocess.run(command, text=True, input=definition)
+    with subprocess.Popen(command, text=True, stdin=subprocess.PIPE, start_new_session=True) as proc:
+        try:
+            proc.communicate(definition, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            # Stop both the Docker CLI and its Buildx plugin on the runner.
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait()
+            raise
+        return subprocess.CompletedProcess(command, proc.returncode)
 
 
 def probe_seed(bake, write):
     phase = 'prepare' if write else 'probe'
     started = time.monotonic()
     print(f'BuildKit seed {phase} started.', flush=True)
-    result = bake('seed')
+    try:
+        result = bake('seed')
+    except subprocess.TimeoutExpired as error:
+        print(f'BuildKit seed {phase} timed out after {error.timeout}s.', flush=True)
+        raise
     elapsed = time.monotonic() - started
     print(f'BuildKit seed {phase} finished in {elapsed:.1f}s (exit {result.returncode}).', flush=True)
     if write:
@@ -62,8 +82,13 @@ def probe_seed(bake, write):
 
 def build_with_seed(bake, name, write=False):
     result = bake(name)
-    if result.returncode and not write and not probe_seed(bake, write=False):
-        # A reader may fall back only if the base disappeared during the build.
-        return False
+    if result.returncode and not write:
+        try:
+            if not probe_seed(bake, write=False):
+                # A reader may fall back only if the base disappeared during the build.
+                return False
+        except subprocess.TimeoutExpired:
+            # A stalled probe cannot establish that the seed disappeared.
+            pass
     result.check_returncode()
     return True

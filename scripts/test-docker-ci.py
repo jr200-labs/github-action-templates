@@ -696,6 +696,9 @@ if sys.argv[1:3] == ['buildx', 'bake']:
         os.environ.get('MISS_SEED')
         or os.path.isfile(os.path.join(definition['target']['seed']['context'], 'seed-pending'))
     ):
+        if os.environ.get('BLOCK_PENDING_SEED'):
+            import subprocess
+            subprocess.run([sys.executable, '-c', 'import time; time.sleep(7)'], check=True)
         sys.exit(1)
 """)
 
@@ -970,7 +973,7 @@ if sys.argv[-2:] == ['image', 'smoke']:
         subprocess.run(command, env=dict(env, DOCKER_STAGING_REQUIRED='false'), check=True)
         self.assertEqual(output.read_text(), 'value=true\n')
 
-    def test_pr_seed_miss_reuses_only_a_compatible_first_parent(self):
+    def test_pr_seed_timeout_reuses_only_a_compatible_first_parent(self):
         self.seed_fixture(**{'ci-revision-arg': 'SOURCE_REVISION'})
         parent = self.env['GAT_DOCKER_SEED_REVISION']
 
@@ -985,10 +988,12 @@ if sys.argv[-2:] == ['image', 'smoke']:
 
         base = commit('seed-pending', 'BuildKit has not prepared this base yet.')
         revision = commit('app.rs', '// PR source')
-        self.env.update(GITHUB_EVENT_NAME='pull_request', GAT_DOCKER_SEED_REVISION=base)
+        self.env.update(GITHUB_EVENT_NAME='pull_request', GAT_DOCKER_SEED_REVISION=base,
+                        BLOCK_PENDING_SEED='1')
 
         result = self.run_verifier()
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('BuildKit seed probe timed out after 5s.', result.stdout)
         self.assertIn(f'Building from immutable base seed {parent}', result.stdout)
         self.assertEqual([call[-1] for call in self.calls()[:3]], ['seed', 'seed', 'image'])
         bakes = [json.loads(line)['target'] for line in
