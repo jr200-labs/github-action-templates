@@ -214,6 +214,7 @@ print(json.dumps({
                 self.assertFalse(Path(output['path']).exists())
 
         for overrides in [{'GITHUB_EVENT_NAME': 'pull_request'},
+                          {'GITHUB_EVENT_NAME': 'workflow_dispatch', 'GITHUB_REF': 'refs/heads/feature'},
                           {'GITHUB_REF': 'refs/heads/Main'},
                           {'GAT_BAZEL_REMOTE_CACHE': 'false'},
                           {'BAZEL_CACHE_AUTHORIZATION': ''},
@@ -366,6 +367,68 @@ sys.exit(23 if name == 'first' else 0)
         self.assertIn('exit status 37', self.run_verifier().stderr)
         self.assertEqual(self.calls()[-1][:2], ['image', 'rm'])
 
+    def test_managed_builder_selection(self):
+        action = ROOT / 'actions/ci-docker-builder/action.yml'
+        definition = json.loads(subprocess.check_output(['yq', '-o=json', str(action)]))
+        select, setup, confirm = definition['runs']['steps']
+        self.assertNotIn('if', select)
+        self.assertFalse(setup.get('continue-on-error'))
+        self.assertEqual(setup['with']['driver'], 'remote')
+        self.assertEqual(setup['if'], "steps.managed-config.outputs.endpoint != ''")
+        self.assertEqual(confirm['if'], setup['if'])
+        catalog = self.root / '.github/images.yaml'
+        catalog.write_text('ci-managed-buildkit: true\n')
+        summary, output = self.root / 'summary', self.root / 'output'
+        for name in ('ca.crt', 'tls.crt', 'tls.key'):
+            (self.root / name).write_text('fixture')
+        env = dict(self.env, GITHUB_REPOSITORY='org/app', DEFAULT_BRANCH_REF='refs/heads/main',
+                   GITHUB_STEP_SUMMARY=str(summary), GITHUB_OUTPUT=str(output),
+                   BUILDKIT_TLS_DIR=str(self.root), BUILDKIT_SERVER_NAME='builder',
+                   BUILDKIT_ENDPOINT='tcp://builder:1234')
+
+        def choose(event='workflow_dispatch', ref='refs/heads/topic', head='', **overrides):
+            output.write_text('')
+            summary.write_text('')
+            return subprocess.run(['bash', '-c', select['run']], cwd=self.root,
+                                  env=dict(env, GITHUB_EVENT_NAME=event, GITHUB_REF=ref,
+                                           PR_HEAD_REPO=head, **overrides), capture_output=True, text=True)
+
+        for event, ref, head, managed in [
+            ('pull_request', 'refs/pull/1/merge', 'org/app', True),
+            ('pull_request', 'refs/pull/1/merge', 'fork/app', False),
+            ('pull_request_target', 'refs/heads/main', 'org/app', False),
+            ('push', 'refs/heads/main', '', True),
+            ('push', 'refs/heads/Main', '', False),
+            ('workflow_dispatch', 'refs/heads/topic/one', '', True),
+            ('workflow_dispatch', 'refs/heads/main', '', True),
+            ('workflow_dispatch', 'refs/tags/main', '', False),
+            ('workflow_dispatch', 'refs/pull/1/head', '', False),
+        ]:
+            with self.subTest(event=event, ref=ref, head=head):
+                result = choose(event, ref, head)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('managed remote' if managed else 'per-job', summary.read_text())
+                if managed:
+                    self.assertIn('endpoint=tcp://builder:1234', output.read_text())
+                else:
+                    self.assertEqual(output.read_text(), '')
+
+        self.assertNotEqual(choose(BUILDKIT_ENDPOINT='').returncode, 0)
+        (self.root / 'tls.key').unlink()
+        self.assertNotEqual(choose().returncode, 0)
+        self.assertEqual(choose('pull_request', head='fork/app').returncode, 0)
+        for contents in ('ci-managed-buildkit: false', 'images: []', None):
+            if contents:
+                catalog.write_text(contents)
+            else:
+                catalog.unlink()
+            self.assertEqual(choose().returncode, 0)
+            self.assertEqual(output.read_text(), '')
+        for builder in ('', 'remote-builder'):
+            result = subprocess.run(['bash', '-c', confirm['run']], env=dict(env, BUILDER=builder),
+                                    capture_output=True)
+            self.assertEqual(result.returncode == 0, bool(builder))
+
     def test_docker_callers_forward_only_the_named_cache_writer_secret(self):
         config = self.root / '.github/.shared-config.yaml'
         caller = self.root / '.github/workflows/ci-docker.yaml'
@@ -393,6 +456,9 @@ sys.exit(23 if name == 'first' else 0)
                               writer['if'])
                 verify = next(step for step in writer['steps']
                               if '/actions/ci-docker-verify@' in step.get('uses', ''))
+                connect = next(step for step in writer['steps'] if step.get('id') == 'managed')
+                self.assertFalse(connect.get('continue-on-error'))
+                self.assertEqual(verify['with']['managed-builder'], '${{ steps.managed.outputs.builder }}')
                 self.assertIn("github.job == 'image-cache-writer'",
                               verify['with']['bazel-cache-authorization'])
                 self.assertIn("github.job == 'image-cache-writer'", verify['with']['staging-password'])

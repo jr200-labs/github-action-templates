@@ -44,7 +44,6 @@ jobs:
       - name: Connect to managed BuildKit if configured
         id: managed
         timeout-minutes: 1
-        continue-on-error: true
         uses: jr200-labs/github-action-templates/actions/ci-docker-builder@master
       - uses: jr200-labs/github-action-templates/actions/ci-docker-verify@master
         env:
@@ -54,7 +53,7 @@ jobs:
           DOCKER_STAGING_OIDC: ${{ vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
           DOCKER_STAGING_WRITE_USER: ${{ vars.DOCKER_STAGING_WRITE_USER }}
         with:
-          managed-builder: ${{ steps.managed.outcome == 'success' && steps.managed.outputs.builder || '' }}
+          managed-builder: ${{ steps.managed.outputs.builder }}
           rust-format: ${{ inputs.rust-format }}
           bazel-cache-authorization: ${{ github.job == 'image-cache-writer' && secrets.BAZEL_CACHE_AUTHORIZATION || '' }}
           staging-password: ${{ github.job == 'image-cache-writer' && secrets.DOCKER_STAGING_WRITE_PASSWORD || '' }}

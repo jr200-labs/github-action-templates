@@ -3,41 +3,45 @@ description: Detect the managed Docker CI builder.
 outputs:
   builder:
     description: Name of the connected builder.
-    value: ${{ steps.managed.outcome == 'success' && steps.managed.outputs.name || '' }}
+    value: ${{ steps.managed.outputs.name }}
 runs:
   using: composite
   steps:
-    - name: Read image cache settings
-      id: image-cache
-      shell: bash
-      run: |
-        if [ -f .github/images.yaml ] && yq -e '.["ci-managed-buildkit"] == true' .github/images.yaml >/dev/null; then
-          echo 'managed=true' >> "$GITHUB_OUTPUT"
-        fi
-
-    - name: Detect runner-provided BuildKit
+    - name: Select BuildKit for this event
       id: managed-config
-      if: >-
-        steps.image-cache.outputs.managed == 'true' &&
-        ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
-         ((github.event_name == 'push' || (github.event_name == 'workflow_dispatch')) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)))
       shell: bash
       env:
         DEFAULT_BRANCH_REF: refs/heads/${{ github.event.repository.default_branch }}
+        PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
       run: |
-        # GitHub expressions compare strings case-insensitively. Git refs do not.
-        if [[ ( "$GITHUB_EVENT_NAME" == push || "$GITHUB_EVENT_NAME" == workflow_dispatch ) &&
-              "$GITHUB_REF" != "$DEFAULT_BRANCH_REF" ]]; then
+        set -euo pipefail
+        isolated() {
+          echo "BuildKit selection — per-job ($1)" >> "$GITHUB_STEP_SUMMARY"
           exit 0
-        fi
-        if [ -z "${BUILDKIT_ENDPOINT:-}" ] || [ -z "${BUILDKIT_SERVER_NAME:-}" ] || [ -z "${BUILDKIT_TLS_DIR:-}" ]; then
-          echo "::notice::Runner-provided BuildKit is unavailable. Using the per-job builder."
-          exit 0
+        }
+        # A dispatch selects a ref in the caller repository. Reject tags and PR refs.
+        case "$GITHUB_EVENT_NAME" in
+          pull_request) [[ "$PR_HEAD_REPO" == "$GITHUB_REPOSITORY" ]] || isolated "external PR" ;;
+          workflow_dispatch) [[ "$GITHUB_REF" == refs/heads/?* ]] || isolated "non-branch dispatch" ;;
+          push) [[ "$GITHUB_REF" == "$DEFAULT_BRANCH_REF" ]] || isolated "non-default push" ;;
+          *) isolated "unsupported event" ;;
+        esac
+        [[ -f .github/images.yaml ]] || isolated "no catalog"
+        setting=$(yq -r '."ci-managed-buildkit" | to_json' .github/images.yaml)
+        case "$setting" in
+          true) ;;
+          false|null) isolated "managed builder disabled" ;;
+          *) echo "::error::ci-managed-buildkit must be a boolean"; exit 1 ;;
+        esac
+        echo 'BuildKit selection — managed remote required' >> "$GITHUB_STEP_SUMMARY"
+        if [[ -z "${BUILDKIT_ENDPOINT:-}" || -z "${BUILDKIT_SERVER_NAME:-}" || -z "${BUILDKIT_TLS_DIR:-}" ]]; then
+          echo "::error::Managed BuildKit requires runner endpoint, server name and TLS directory."
+          exit 1
         fi
         for file in ca.crt tls.crt tls.key; do
-          if [ ! -r "$BUILDKIT_TLS_DIR/$file" ]; then
-            echo "::notice::Runner-provided BuildKit TLS configuration is incomplete. Using the per-job builder."
-            exit 0
+          if [[ ! -r "$BUILDKIT_TLS_DIR/$file" || ! -s "$BUILDKIT_TLS_DIR/$file" ]]; then
+            echo "::error::Missing or unreadable managed BuildKit TLS file $file."
+            exit 1
           fi
         done
         {
@@ -50,7 +54,6 @@ runs:
       id: managed
       if: steps.managed-config.outputs.endpoint != ''
       uses: docker/setup-buildx-action@v4
-      continue-on-error: true
       with:
         cache-binary: false
         driver: remote
@@ -60,3 +63,14 @@ runs:
           cert=${{ steps.managed-config.outputs.tls-dir }}/tls.crt
           key=${{ steps.managed-config.outputs.tls-dir }}/tls.key
           servername=${{ steps.managed-config.outputs.server-name }}
+    - name: Confirm managed builder
+      if: steps.managed-config.outputs.endpoint != ''
+      shell: bash
+      env:
+        BUILDER: ${{ steps.managed.outputs.name }}
+      run: |
+        if [[ -z "$BUILDER" ]]; then
+          echo "::error::Buildx returned no managed builder."
+          exit 1
+        fi
+        echo 'Managed BuildKit connected.' >> "$GITHUB_STEP_SUMMARY"
