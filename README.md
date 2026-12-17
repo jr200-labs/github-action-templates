@@ -113,6 +113,29 @@ Conventional commits, PR metadata, workflow policies, and shared drift are
 always checked on pull requests. Scheduled hygiene workflows and
 language-specific lint in language CI continue to use their existing triggers.
 
+### Managed cache policy
+
+Whengas uses managed caches automatically. Other organisations can set the
+Actions variable `GAT_MANAGED_CACHE=true` once for all participating repositories.
+The policy remains active when a builder or cache is unavailable.
+
+Keep compiler outputs in Bazel and layers in BuildKit. Rust Docker releases
+stage the tested image and receipt in Zot and copy only the final image to
+GHCR. Standalone crates publish directly with Cargo. Renovate keeps its cache
+inside the job, so scheduled runs may perform more upstream lookups.
+Shared workflows skip GitHub cache transfers, diagnostic archives, Docker
+records and intermediate Actions artifacts. The macOS release workflow
+requires an artifact handoff for signing and fails explicitly in this mode.
+
+Both hygiene paths check workflow YAML and local composite actions for known
+storage actions, implicit caches and Docker cache exports. Run the check locally
+with `GAT_MANAGED_CACHE=true uv run --script scripts/lint-artifact-retention.py`.
+The check cannot inspect arbitrary third-party code or prevent an API call in
+a separate script. Require the hygiene check before merging and keep workflow
+pins current. Existing caches and artifacts retain their expiry dates.
+
+### Artifact retention
+
 Artifact retention is capped at five days. The universal runner-policy check also scans every consumer workflow and local composite action, including bespoke workflows, and rejects implicit or longer artifact retention and uncapped Buildx records. The `hygiene` group installs scheduled cleanup of artifacts older than five days from completed runs; manual runs default to a dry run. GitHub organization/repository retention settings must also be reconciled: workflow changes do not alter existing artifacts or erase already accrued storage billing. Release assets belong in releases rather than PR workflow artifacts.
 
 The `release` group installs daily release-asset cleanup. Superseded assets expire after 14 days; the current release, the newest stable and prerelease for each versioned component, drafts, immutable releases, and explicitly protected tags are preserved. Release records and Git tags remain. Add versions still needed by deployments or other projects to `.github/release-asset-retention.json`, for example `{"protected_tags": ["v1.2.3"]}`. Unknown non-versioned tag families are preserved conservatively. Manual runs default to dry run. This release-asset cleanup is separate from Actions storage billing and its five-day artifact ceiling.
@@ -170,8 +193,8 @@ for the dev profile. On Linux and macOS it also sets
 unless it supplies its own. Incremental files can be reused within the CI job.
 Existing generated workflows continue using Cargo until synced. Configure any
 shared remote Bazel cache on the runners or in the repository's Bazel settings.
-The shared Rust workflow restores Bazel downloads and build outputs by default
-and saves them from the default branch.
+Outside managed mode, the Rust workflow can restore Bazel archives and save
+them from the default branch when runner caches are unavailable.
 
 ## Rust release images
 

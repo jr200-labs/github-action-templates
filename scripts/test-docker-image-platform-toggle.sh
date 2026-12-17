@@ -197,7 +197,7 @@ GITHUB_OUTPUT="$TMPDIR/local-mode.out" REMOTE_REQUESTED=false REMOTE_OUTCOME=ski
 grep -qx 'mode=ephemeral' "$TMPDIR/local-mode.out"
 
 fallback_step=$(yq -o=json -I=0 '.jobs.publish.steps[] | select(.name == "Set up per-job Docker Buildx")' "$reusable")
-jq -e '.if == "steps.buildkit.outputs.mode == '\''ephemeral'\''" and (.with == null)' <<<"$fallback_step" >/dev/null
+jq -e '.if == "steps.buildkit.outputs.mode == '\''ephemeral'\''" and (.with."cache-binary" == false)' <<<"$fallback_step" >/dev/null
 remote_step=$(yq -o=json -I=0 '.jobs.publish.steps[] | select(.name == "Connect to runner-provided BuildKit")' "$reusable")
 jq -e '
   .if == "steps.buildkit_config.outputs.requested == '\''true'\''" and

@@ -76,6 +76,9 @@ on:
       patch:
         value: ${{ jobs.release-please.outputs.patch }}
 
+env:
+  GAT_MANAGED_CACHE: ${{ github.repository_owner == 'whengas' || vars.GAT_MANAGED_CACHE == 'true' }}
+
 jobs:
   release-please:
     runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
@@ -377,6 +380,8 @@ jobs:
       - name: Set up uv for release PR lockfiles
         if: (steps.release.outcome == 'success' || steps.release-retry.outcome == 'success') && steps.uv-lockfiles.outputs.present == 'true'
         uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: ${{ env.GAT_MANAGED_CACHE == 'true' && 'false' || 'auto' }}
 
       - name: Detect Bazel lockfile
         id: bazel-lockfile
@@ -394,6 +399,7 @@ jobs:
         uses: bazel-contrib/setup-bazel@0.19.2
         with:
           bazelisk-version: 1.31.0
+          cache-save: false
 
       - name: Refresh lockfiles on release PR
         if: (steps.release.outcome == 'success' || steps.release-retry.outcome == 'success') && (steps.uv-lockfiles.outputs.present == 'true' || steps.bazel-lockfile.outputs.present == 'true')

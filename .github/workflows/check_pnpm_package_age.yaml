@@ -25,6 +25,7 @@ on:
         default: ""
 
 env:
+  GAT_MANAGED_CACHE: ${{ github.repository_owner == 'whengas' || vars.GAT_MANAGED_CACHE == 'true' }}
   NEXT_TELEMETRY_DISABLED: "1"
 
 concurrency:
@@ -47,8 +48,9 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
+          package-manager-cache: ${{ env.GAT_MANAGED_CACHE == 'false' }}
           node-version: ${{ inputs.node-version }}
-          cache: pnpm
+          cache: ${{ env.GAT_MANAGED_CACHE == 'false' && 'pnpm' || '' }}
 
       - name: Check package age policy
         run: pnpm install --frozen-lockfile

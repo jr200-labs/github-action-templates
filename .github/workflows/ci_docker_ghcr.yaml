@@ -20,6 +20,9 @@ on:
         type: string
         required: true
 
+env:
+  GAT_MANAGED_CACHE: ${{ github.repository_owner == 'whengas' || vars.GAT_MANAGED_CACHE == 'true' }}
+
 jobs:
   image:
     permissions:

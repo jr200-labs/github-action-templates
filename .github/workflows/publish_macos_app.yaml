@@ -28,6 +28,9 @@ on:
     secrets:
       SPARKLE_EDDSA_PRIVATE_KEY:
         required: false
+env:
+  GAT_MANAGED_CACHE: ${{ github.repository_owner == 'whengas' || vars.GAT_MANAGED_CACHE == 'true' }}
+
 jobs:
   resolve:
     runs-on: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
@@ -45,6 +48,11 @@ jobs:
       archive-sha256: ${{ steps.promoted.outputs.archive-sha256 }}
       checksum-sha256: ${{ steps.promoted.outputs.checksum-sha256 }}
     steps:
+      - name: Require artifact handoff for macOS publishing
+        if: env.GAT_MANAGED_CACHE == 'true'
+        run: |
+          echo "::error::This release requires GitHub Actions artifacts, disabled by managed cache policy."
+          exit 1
       - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ inputs.release-tag }}
@@ -72,6 +80,7 @@ jobs:
           release-tag: ${{ inputs.release-tag }}
           token: ${{ github.token }}
       - name: Download fully verified candidate
+        if: env.GAT_MANAGED_CACHE == 'false'
         uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ steps.candidate.outputs.artifact-id }}
@@ -89,7 +98,7 @@ jobs:
           artifact-id: ${{ steps.candidate.outputs.artifact-id }}
           token: ${{ github.token }}
       - name: Retain publication input for isolated Sparkle signing
-        if: inputs.generate-appcast && steps.config.outputs.appcast != ''
+        if: env.GAT_MANAGED_CACHE == 'false' && inputs.generate-appcast && steps.config.outputs.appcast != ''
         uses: actions/upload-artifact@v7
         with:
           name: ${{ format('macos-promoted-{0}-{1}', github.run_id, github.run_attempt) }}
@@ -108,8 +117,11 @@ jobs:
           ref: refs/tags/${{ inputs.release-tag }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: ${{ env.GAT_MANAGED_CACHE == 'true' && 'false' || 'auto' }}
         if: needs.resolve.outputs.setup-uv == 'true'
       - name: Download promoted publication input
+        if: env.GAT_MANAGED_CACHE == 'false'
         uses: actions/download-artifact@v8
         with:
           name: ${{ needs.resolve.outputs.bundle-name }}
@@ -130,6 +142,7 @@ jobs:
           release-tag: ${{ inputs.release-tag }}
           appcast: ${{ needs.resolve.outputs.appcast }}
       - name: Retain signed appcast and publication proof
+        if: env.GAT_MANAGED_CACHE == 'false'
         uses: actions/upload-artifact@v7
         with:
           name: ${{ format('macos-appcast-{0}-{1}', github.run_id, github.run_attempt) }}
@@ -156,6 +169,7 @@ jobs:
           ref: refs/tags/${{ inputs.release-tag }}
           persist-credentials: false
       - name: Download original verified candidate
+        if: env.GAT_MANAGED_CACHE == 'false'
         uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.resolve.outputs.artifact-id }}
@@ -172,7 +186,7 @@ jobs:
           artifact-id: ${{ needs.resolve.outputs.artifact-id }}
           token: ${{ github.token }}
       - name: Download signed appcast and publication proof
-        if: needs.sign.result == 'success'
+        if: env.GAT_MANAGED_CACHE == 'false' && needs.sign.result == 'success'
         uses: actions/download-artifact@v8
         with:
           name: ${{ needs.sign.outputs.appcast-artifact }}

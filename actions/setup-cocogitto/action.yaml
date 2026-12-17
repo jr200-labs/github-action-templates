@@ -18,7 +18,7 @@ runs:
           echo "binary=$binary" >> "$GITHUB_OUTPUT"
         fi
     - id: cache
-      if: steps.preinstalled.outputs.binary == ''
+      if: env.GAT_MANAGED_CACHE == 'false' && steps.preinstalled.outputs.binary == ''
       uses: actions/cache/restore@v6
       with:
         path: ${{ runner.temp }}/cocogitto/bin
@@ -38,7 +38,7 @@ runs:
         binary=${PREINSTALLED_COG:-$COCOGITTO_BIN/cog}
         "$binary" --version
         dirname "$binary" >> "$GITHUB_PATH"
-    - if: steps.preinstalled.outputs.binary == '' && steps.cache.outputs.cache-hit != 'true'
+    - if: env.GAT_MANAGED_CACHE == 'false' && steps.preinstalled.outputs.binary == '' && steps.cache.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
       with:
         path: ${{ runner.temp }}/cocogitto/bin

@@ -41,6 +41,9 @@ on:
       SPARKLE_EDDSA_PRIVATE_KEY:
         description: Optional private key used by a configured Sparkle appcast generator
         required: false
+env:
+  GAT_MANAGED_CACHE: ${{ github.repository_owner == 'whengas' || vars.GAT_MANAGED_CACHE == 'true' }}
+
 jobs:
   release:
     if: inputs.publish-release
@@ -72,6 +75,8 @@ jobs:
           APP_CONFIG: ${{ inputs.config-path }}
         run: python3 .shared/package-macos-app.py metadata --config "$APP_CONFIG" >> "$GITHUB_OUTPUT"
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: ${{ env.GAT_MANAGED_CACHE == 'true' && 'false' || 'auto' }}
         if: steps.config.outputs.portable == 'true' && steps.config.outputs.setup_uv == 'true'
       - name: Verify portable inputs
         id: checked
@@ -131,6 +136,8 @@ jobs:
           APP_CONFIG: ${{ inputs.config-path }}
         run: python3 .shared/package-macos-app.py metadata --config "$APP_CONFIG" >> "$GITHUB_OUTPUT"
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: ${{ env.GAT_MANAGED_CACHE == 'true' && 'false' || 'auto' }}
         if: steps.config.outputs.setup_uv == 'true'
       - name: Resolve verification inputs
         id: verification
@@ -164,6 +171,11 @@ jobs:
           release-tag: ${{ inputs.release-tag }}
           key: ${{ steps.verification.outputs.key }}
           spent: ${{ steps.checks.outputs.execution-seconds || '0' }}
+      - name: Require artifact handoff for macOS publishing
+        if: env.GAT_MANAGED_CACHE == 'true' && env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
+        run: |
+          echo "::error::This release requires GitHub Actions artifacts, disabled by managed cache policy."
+          exit 1
       - name: Seal fully verified release candidate
         if: env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
         id: candidate
@@ -174,7 +186,7 @@ jobs:
           key: ${{ steps.verification.outputs.key }}
           full: 'true'
       - name: Retain fully verified release candidate
-        if: env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
+        if: env.GAT_MANAGED_CACHE == 'false' && env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.candidate.outputs.name }}

@@ -24,6 +24,9 @@ on:
         type: string
         default: ''
 
+env:
+  GAT_MANAGED_CACHE: ${{ github.repository_owner == 'whengas' || vars.GAT_MANAGED_CACHE == 'true' }}
+
 jobs:
   test:
     runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
@@ -37,6 +40,7 @@ jobs:
         id: go
         uses: actions/setup-go@v7
         with:
+          cache: ${{ env.GAT_MANAGED_CACHE == 'false' }}
           go-version-file: ${{ inputs.go-version-file }}
 
       - name: Sync shared lint config
@@ -80,7 +84,7 @@ jobs:
           fi
 
       - name: Cache golangci-lint binary
-        if: steps.golangci-preinstalled.outputs.binary == ''
+        if: env.GAT_MANAGED_CACHE == 'false' && steps.golangci-preinstalled.outputs.binary == ''
         id: golangci-cache
         uses: actions/cache/restore@v6
         with:
@@ -109,7 +113,7 @@ jobs:
           dirname "$binary" >> "$GITHUB_PATH"
 
       - name: Save golangci-lint binary
-        if: steps.golangci-preinstalled.outputs.binary == '' && steps.golangci-cache.outputs.cache-hit != 'true'
+        if: env.GAT_MANAGED_CACHE == 'false' && steps.golangci-preinstalled.outputs.binary == '' && steps.golangci-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/golangci-lint/bin
@@ -118,6 +122,7 @@ jobs:
       - name: Lint
         uses: golangci/golangci-lint-action@v9
         with:
+          skip-cache: ${{ env.GAT_MANAGED_CACHE }}
           install-mode: none
           args: --config .shared/.golangci.yml
 
