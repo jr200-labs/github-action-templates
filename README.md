@@ -115,8 +115,8 @@ language-specific lint in language CI continue to use their existing triggers.
 
 ### Managed cache policy
 
-Whengas uses managed caches automatically. Other organisations can set the
-Actions variable `GAT_MANAGED_CACHE=true` once for all participating repositories.
+Set the Actions variable `GAT_MANAGED_CACHE=true` once for all
+participating repositories.
 The policy remains active when a builder or cache is unavailable.
 
 Keep compiler outputs in Bazel and layers in BuildKit. Rust Docker releases
@@ -151,7 +151,7 @@ Manual `--apply` prints the exact deletion plan (IDs, names, release tags where 
 
 Authentication uses `GH_TOKEN`, then `GITHUB_TOKEN`. Interactive manual runs without either token can reuse the existing local GitHub CLI login for `github.com`; credentials stay in memory and CLI output is captured without logging it. CI/noninteractive runs require an explicit environment token and never consult the local login. SSH Git keys alone cannot authorize REST API deletion. Cleanup does not log in, upload SSH keys, read private key files, or change accounts automatically.
 
-To rank live Actions storage by repository, run `python3 scripts/report-actions-storage.py --owner whengas` from this templates checkout. It uses the same interactive authentication, paginates organization repositories and their artifacts directly, and prints live counts, MiB and bytes older than five days. It only makes GET requests. Add `--json` for a machine-readable report. Unreadable repositories are reported and produce a nonzero exit status; they are excluded from verified totals. These are current artifact bytes, not accrued billing, release assets, caches or package storage.
+To rank live Actions storage by repository, run `python3 scripts/report-actions-storage.py --owner YOUR_ORGANIZATION` from this templates checkout. It uses the same interactive authentication, paginates organization repositories and their artifacts directly, and prints live counts, MiB and bytes older than five days. It only makes GET requests. Add `--json` for a machine-readable report. Unreadable repositories are reported and produce a nonzero exit status; they are excluded from verified totals. These are current artifact bytes, not accrued billing, release assets, caches or package storage.
 
 Publication-triggered Renovate runs filter by exact dependency name (`depName`)
 while preserving the enabled/disabled policy from presets and repository rules.
@@ -278,20 +278,20 @@ push records an OCI digest per image. Release dispatch matches repository,
 commit, run attempt and platform and copies those digests. Missing proof stops
 publication. Never rebuild images in the release workflow.
 
-WhenGas X64 Docker CI opts into the shared Rust builder by adding
+Docker CI on X64 runners opts into the shared Rust builder by adding
 `FROM ${GAT_RUST_BUILDER} AS ci-rust-inputs-prebuilt` to the root Dockerfile.
 Declare the build argument before the first `FROM` and copy the same sources
 as `ci-rust-inputs`. Keep `ci-rust-inputs` for local builds outside CI.
 
-The GAT release pin selects the builder digest served by Zot. The WhenGas
-builder workflow reuses the same image when the recipe inputs are unchanged. Rustfmt runs in the pinned image. Bazel uses the image's
+The GAT release pin selects the builder digest served by Zot. The registry
+publisher reuses the same image when the recipe inputs are unchanged. Rustfmt runs in the pinned image. Bazel uses the image's
 toolchain archives to seed its persistent repository cache. GitHub Actions
 does not store the builder or toolchain cache. The image publication gate
 requires a fresh offline probe of Bazel, GCC, Rust and Clippy.
 
 See [verification instructions](docs/rust-build-ci.md).
 
-### Upgrading GAT with WhenGas Zot staging
+### Upgrading GAT with Zot staging
 
 On same-repository Rust PRs that update the shared pin or Docker workflows,
 CI compares the annotated Git tag and commit with the immutable release
@@ -300,19 +300,18 @@ needs no credentials. An unverified tag or mismatched SHA blocks CI.
 The staging endpoint also checks the job's GitHub OIDC identity and
 repository permissions during release writes and reads.
 
-The GAT release publisher settings are declared in whengas-iac. From the
-reviewed `master` checkout of that repository, the owner runs
-`make reconcile-gat-release-policy`. It applies and verifies the immutable
-release setting, protected tag rules, and release App identity. GitHub may
-prompt the owner to approve the App's read-only Administration grant.
-See [the repository settings policy](https://github.com/whengas/whengas-iac/blob/master/scripts/github-repository-settings.md#gat-release-publisher).
+Repository administrators enable immutable releases, protect shared tags, and
+set `GAT_RELEASE_APP_ID` to the approved release App's ID. The release App
+needs repository Administration read access to verify the policy. Only the
+release App may create shared tags. A separate ruleset blocks tag updates
+and deletions.
 
 For the initial cutover, publish a fresh immutable release and coordinate the
 Zot rollout with consumer pin updates. Earlier mutable pins cannot stage
 images after the Zot policy changes.
 
 Each future legitimate release passes the same live verification. Its
-Rust builder becomes available after the WhenGas builder publisher runs.
+Rust builder becomes available after the registry publisher runs.
 
 
 ## Docker CI

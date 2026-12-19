@@ -6,8 +6,8 @@ app_id=${RELEASE_APP_ID:?Set GAT_RELEASE_APP_ID to the release GitHub App ID}
 [[ "$app_id" =~ ^[1-9][0-9]*$ ]]
 gh api "repos/$repo/immutable-releases" | jq -e '.enabled == true' >/dev/null
 rulesets=$(gh api --paginate "repos/$repo/rulesets?includes_parents=false" | jq -sc 'add')
-# GitHub omits bypass actors for read-only tokens. The whengas-iac owner
-# reconciler verifies the exact list without granting this App write access.
+# GitHub omits bypass actors for read-only tokens. Repository administrators
+# verify the exact list when applying the tag rules.
 for name in gat-shared-release-creation gat-shared-release-integrity; do
   id=$(jq -er --arg name "$name" '.[] | select(.name == $name and .target == "tag") | .id' <<< "$rulesets")
   gh api "repos/$repo/rulesets/$id" | jq -e --arg name "$name" --argjson app "$app_id" '
