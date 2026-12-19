@@ -300,20 +300,16 @@ needs no credentials. An unverified tag or mismatched SHA blocks CI.
 The staging endpoint also checks the job's GitHub OIDC identity and
 repository permissions during release writes and reads.
 
-One-time setup for this repository
+The GAT release publisher settings are declared in whengas-iac. From the
+reviewed `master` checkout of that repository, the owner runs
+`make reconcile-gat-release-policy`. It applies and verifies the immutable
+release setting, protected tag rules, and release App identity. GitHub may
+prompt the owner to approve the App's read-only Administration grant.
+See [the repository settings policy](https://github.com/whengas/whengas-iac/blob/master/scripts/github-repository-settings.md#gat-release-publisher).
 
-1. Enable immutable releases in GitHub repository settings. The existing
-   mutable releases cannot satisfy the new Zot policy.
-2. Set `GAT_RELEASE_APP_ID` to the numeric ID of the GitHub App that
-   publishes GAT releases. Give the App repository Administration read
-   access so the release job can inspect the live policy.
-3. Create both repository tag rulesets in `rulesets/gat-shared-release-*.json`.
-   Substitute the release App ID for the null actor ID in the creation
-   ruleset before importing it. Only that App may create shared release
-   tags. The separate integrity ruleset blocks updates and deletions.
-4. Publish a fresh shared release. Deploy the Zot verifier and update
-   consumers to the new release in the same rollout window. Older mutable
-   pins cannot stage images after the Zot policy changes.
+For the initial cutover, publish a fresh immutable release and coordinate the
+Zot rollout with consumer pin updates. Earlier mutable pins cannot stage
+images after the Zot policy changes.
 
 Each future legitimate release passes the same live verification. Its
 Rust builder becomes available after the WhenGas builder publisher runs.
