@@ -21,6 +21,7 @@ on:
         required: true
 
 env:
+  GAT_RUST_BUILDER_REGISTRY: ${{ vars.GAT_RUST_BUILDER_REGISTRY || vars.DOCKER_STAGING_OIDC_REGISTRY || 'ghcr.io' }}
   GAT_MANAGED_CACHE: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
 
 jobs:

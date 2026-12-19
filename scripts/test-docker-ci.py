@@ -806,6 +806,17 @@ esac
         select = next(step for step in steps if step.get('id') == 'runner-bazel')
         self.assertEqual(select['env']['BAZEL_CACHE_DIAGNOSTICS'], '${{ vars.BAZEL_CACHE_DIAGNOSTICS }}')
 
+    def test_builder_registry_variables_are_resolved_by_workflows(self):
+        action = ROOT / 'actions/resolve-rust-builder/action.yml'
+        self.assertNotIn('${{ vars.', action.read_text())
+        for filename in ('ci_docker.yaml', 'ci_docker_ghcr.yaml'):
+            workflow = ROOT / '.github/workflows' / filename
+            parsed = json.loads(subprocess.check_output(['yq', '-o=json', str(workflow)], text=True))
+            self.assertEqual(
+                parsed['env']['GAT_RUST_BUILDER_REGISTRY'],
+                "${{ vars.GAT_RUST_BUILDER_REGISTRY || vars.DOCKER_STAGING_OIDC_REGISTRY || 'ghcr.io' }}",
+            )
+
     def test_cache_diagnostics_reports_comparable_actions_without_raw_data(self):
         config = self.root / 'remote.bazelrc'
         config.write_text('# gat-bazel-cache-diagnostics-v1\n')
