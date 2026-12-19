@@ -400,7 +400,7 @@ jobs:
       - name: Select the runner Bazel cache
         if: steps.verified.outputs.complete != 'true'
         id: runner-bazel
-        uses: jr200-labs/github-action-templates/actions/docker-bazel-cache@master
+        uses: jr200-labs/github-action-templates/actions/docker-bazel-cache@shared-v0.1.153
         env:
           BAZEL_CACHE_DIAGNOSTICS: ${{ vars.BAZEL_CACHE_DIAGNOSTICS }}
         with:
@@ -505,7 +505,7 @@ jobs:
       - uses: oras-project/setup-oras@v2
         if: inputs.verified-source != ''
 
-      - uses: jr200-labs/github-action-templates/actions/zot-release-login@master
+      - uses: jr200-labs/github-action-templates/actions/zot-release-login@shared-v0.1.153
         if: inputs.verified-source != '' && inputs.staging-oidc
         with:
           registry: ${{ inputs.staging-registry }}

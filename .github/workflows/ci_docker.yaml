@@ -34,7 +34,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: jr200-labs/github-action-templates/actions/ci-rust-format@master
+      - uses: jr200-labs/github-action-templates/actions/ci-rust-format@shared-v0.1.153
 
   image:
     permissions:
@@ -56,8 +56,8 @@ jobs:
       - name: Connect to managed BuildKit if configured
         id: managed
         timeout-minutes: 1
-        uses: jr200-labs/github-action-templates/actions/ci-docker-builder@master
-      - uses: jr200-labs/github-action-templates/actions/ci-docker-verify@master
+        uses: jr200-labs/github-action-templates/actions/ci-docker-builder@shared-v0.1.153
+      - uses: jr200-labs/github-action-templates/actions/ci-docker-verify@shared-v0.1.153
         env:
           GAT_SHARED_RUST_BUILDER: 'true'
           GAT_BAZEL_CACHE_WRITE_POLICY: ${{ vars.BAZEL_CACHE_WRITE }}
