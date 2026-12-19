@@ -283,9 +283,8 @@ WhenGas X64 Docker CI opts into the shared Rust builder by adding
 Declare the build argument before the first `FROM` and copy the same sources
 as `ci-rust-inputs`. Keep `ci-rust-inputs` for local builds outside CI.
 
-The GAT release pin selects the reviewed builder digest served by Zot. The
-organization's existing GAT trust workflow publishes a new builder only when
-its recipe changes. Rustfmt runs in the pinned image. Bazel uses the image's
+The GAT release pin selects the builder digest served by Zot. The WhenGas
+builder workflow reuses the same image when the recipe inputs are unchanged. Rustfmt runs in the pinned image. Bazel uses the image's
 toolchain archives to seed its persistent repository cache. GitHub Actions
 does not store the builder or toolchain cache. The image publication gate
 requires a fresh offline probe of Bazel, GCC, Rust and Clippy.
@@ -295,14 +294,30 @@ See [verification instructions](docs/rust-build-ci.md).
 ### Upgrading GAT with WhenGas Zot staging
 
 On same-repository Rust PRs that update the shared pin or Docker workflows,
-CI compares the annotated release tag and its commit with the running Zot
-mirror over TLS. A shallow checkout without the PR base also runs the check.
-The probe sends no registry credentials. A missing or different identity
-blocks verification. Review and merge the matching trust PR in
-`whengas/whengas-iac`, wait for Flux to replace the Zot pod, then rerun the
-consumer check. The IaC workflow `bespoke_zot-trust.yaml` accepts an exact
-tag for upgrades between scheduled checks. The first adoption requires the
-IaC mirror change before merging any consumer upgrades.
+CI compares the annotated Git tag and commit with the immutable release
+identity returned by the running Zot verifier over TLS. The preflight
+needs no credentials. An unverified tag or mismatched SHA blocks CI.
+The staging endpoint also checks the job's GitHub OIDC identity and
+repository permissions during release writes and reads.
+
+One-time setup for this repository
+
+1. Enable immutable releases in GitHub repository settings. The existing
+   mutable releases cannot satisfy the new Zot policy.
+2. Set `GAT_RELEASE_APP_ID` to the numeric ID of the GitHub App that
+   publishes GAT releases. Give the App repository Administration read
+   access so the release job can inspect the live policy.
+3. Create both repository tag rulesets in `rulesets/gat-shared-release-*.json`.
+   Substitute the release App ID for the null actor ID in the creation
+   ruleset before importing it. Only that App may create shared release
+   tags. The separate integrity ruleset blocks updates and deletions.
+4. Publish a fresh shared release. Deploy the Zot verifier and update
+   consumers to the new release in the same rollout window. Older mutable
+   pins cannot stage images after the Zot policy changes.
+
+Each future legitimate release passes the same live verification. Its
+Rust builder becomes available after the WhenGas builder publisher runs.
+
 
 ## Docker CI
 

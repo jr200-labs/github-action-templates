@@ -26,15 +26,18 @@ if [[ -f "$publisher" ]]; then
     exit 1
   fi
 fi
-response=$(curl --silent --show-error --max-time 10 --retry 2 --cacert /etc/release-staging-ca/ca.crt \
-  --output /dev/null --write-out '%{http_code} %{header_json}' \
-  --header "X-GAT-Ref: $tag" https://zot-ghcr.zot-cache.svc:5000/v2/)
-case "${response%% *}" in
-  200|401) ;;
-  *) echo "::error::Zot mirror returned HTTP ${response%% *} while resolving the Rust builder."; exit 1 ;;
-esac
-if ! digest=$(jq -er '.["x-zot-gat-builder"] | select(length == 1) | .[0] | select(test("^sha256:[0-9a-f]{64}$"))' <<< "${response#* }"); then
-  echo "::error::Zot has no reviewed Rust builder for $tag. Run the GAT trust workflow and wait for Flux."
+if ! identity=$(curl --fail --silent --show-error --max-time 15 \
+    --cacert /etc/release-staging-ca/ca.crt \
+    "https://zot-ghcr.zot-cache.svc:5000/gat/releases/$tag") ||
+   ! commit=$(jq -er --arg tag "$tag" 'select(.tag == $tag) | .commit | select(test("^[0-9a-f]{40}$"))' <<< "$identity"); then
+  echo "::error::Zot could not establish the immutable GitHub release identity for $tag."
   exit 1
 fi
-echo "image=zot-ghcr.zot-cache.svc:5001/build-tools/gat/rust@$digest" >> "$GITHUB_OUTPUT"
+repo=zot-ghcr.zot-cache.svc:5001/build-tools/gat/rust
+if ! manifest=$(docker buildx imagetools inspect "$repo:release-$commit"); then
+  echo "::error::The Rust builder for $tag ($commit) has not been published to Zot."
+  exit 1
+fi
+digest=$(awk '$1 == "Digest:" {print $2}' <<< "$manifest")
+[[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+echo "image=$repo@$digest" >> "$GITHUB_OUTPUT"

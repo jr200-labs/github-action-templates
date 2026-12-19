@@ -34,17 +34,14 @@ if [[ ! "$object" =~ ^[0-9a-f]{40}$ || ! "$commit" =~ ^[0-9a-f]{40}$ || "$object
   exit 1
 fi
 
-# A registry ping normally returns an authentication challenge. No credentials
-# or OIDC token are needed. Never follow redirects or disable TLS verification.
-response=$(curl --silent --show-error --max-time 10 --retry 2 --cacert /etc/release-staging-ca/ca.crt \
-  --output /dev/null --write-out '%{http_code} %{header_json}' \
-  --header "X-GAT-Ref: $tag" https://zot-ghcr.zot-cache.svc:5000/v2/)
-case "${response%% *}" in
-  200|401) ;;
-  *) echo "::error::Zot mirror returned HTTP ${response%% *} during GAT verification."; exit 1 ;;
-esac
-if ! jq -e --arg pair "$object $commit" '.["x-zot-gat-identity"] == [$pair]' <<< "${response#* }" >/dev/null; then
-  echo "::error::Zot has not confirmed $tag ($object / $commit). Run bespoke_zot-trust.yaml in whengas/whengas-iac for $tag, review the policy PR, wait for Flux and rerun this check."
+# Query the deployed verifier over TLS. It checks GitHub's immutable
+# release and exact tag object before returning the released commit.
+if ! identity=$(curl --fail --silent --show-error --max-time 15 \
+    --cacert /etc/release-staging-ca/ca.crt \
+    "https://zot-ghcr.zot-cache.svc:5000/gat/releases/$tag") ||
+   ! jq -e --arg tag "$tag" --arg object "$object" --arg commit "$commit" \
+        '.tag == $tag and .tag_object == $object and .commit == $commit' <<< "$identity" >/dev/null; then
+  echo "::error::Zot could not establish the immutable GitHub release identity for $tag."
   exit 1
 fi
-echo "Zot staging policy matches $tag ($commit)." >> "$GITHUB_STEP_SUMMARY"
+echo "Zot verified immutable GAT release $tag ($commit)." >> "$GITHUB_STEP_SUMMARY"

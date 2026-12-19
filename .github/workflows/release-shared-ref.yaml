@@ -16,6 +16,8 @@ on:
       - .github/workflows/ci_docker*.yaml
       - .github/workflows/build_docker_image_multiplatform.yaml
       - scripts/pin-image-actions.sh
+      - scripts/check-gat-release-policy.sh
+      - .github/workflows/release-shared-ref.yaml
   workflow_dispatch:
 
 permissions:
@@ -27,6 +29,7 @@ concurrency:
 
 jobs:
   release:
+    if: github.ref == 'refs/heads/master' && github.repository == 'jr200-labs/github-action-templates'
     runs-on: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
     steps:
       - name: Mint app token
@@ -36,6 +39,7 @@ jobs:
           client-id: ${{ vars.INTEGRATION_CLIENT_ID }}
           private-key: ${{ secrets.INTEGRATION_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
+          permission-administration: read
           permission-contents: write
           permission-workflows: write
 
@@ -43,6 +47,12 @@ jobs:
         with:
           fetch-depth: 0
           token: ${{ steps.app-token.outputs.token }}
+
+      - name: Require immutable releases and protected tag creation
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          RELEASE_APP_ID: ${{ vars.GAT_RELEASE_APP_ID }}
+        run: bash scripts/check-gat-release-policy.sh
 
       - name: Release next shared ref
         env:
@@ -58,14 +68,18 @@ jobs:
           existing=""
           while read -r candidate commit parent subject; do
             [[ "$candidate" =~ ^shared-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
-            if [[ "$commit" == "$GITHUB_SHA" ]] ||
-               [[ "$parent" == "$GITHUB_SHA" && "$subject" == "chore(release): pin image actions for $candidate" ]]; then
+            if [[ "$parent" == "$GITHUB_SHA" && "$subject" == "chore(release): pin image actions for $candidate" ]]; then
               existing="$candidate"
               break
             fi
           done < <(git for-each-ref --sort=-version:refname --format='%(refname:short) %(*objectname) %(*parent) %(*subject)' 'refs/tags/shared-v*')
           if [ -n "$existing" ]; then
             next="$existing"
+            bash scripts/pin-image-actions.sh "$next"
+            if [[ $(git write-tree) != "$(git rev-parse "$next^{tree}")" ]]; then
+              echo "::error::Existing tag $next does not contain the expected workflow pins."
+              exit 1
+            fi
             echo "Source already released as ${next}; ensuring the GitHub Release exists."
           else
             latest="$(git tag --list 'shared-v[0-9]*.[0-9]*.[0-9]*' --sort=-version:refname | head -1)"
@@ -86,13 +100,9 @@ jobs:
             echo "Published tag ${next}"
           fi
 
-          if gh release view "$next" >/dev/null 2>&1; then
-            echo "GitHub Release ${next} already exists."
-            exit 0
+          if ! gh release view "$next" >/dev/null 2>&1; then
+            gh release create "$next" --verify-tag --title "$next" --generate-notes
           fi
-
-          gh release create "$next" \
-            --verify-tag \
-            --title "$next" \
-            --generate-notes
-          echo "Published GitHub Release ${next}"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$next" \
+            | jq -e --arg tag "$next" '.tag_name == $tag and .immutable == true and .draft == false and .prerelease == false and .author.id == 273732104' >/dev/null
+          echo "Verified immutable GitHub Release ${next}"
