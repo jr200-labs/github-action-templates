@@ -40,7 +40,7 @@ run should execute tests again with no compiler work. A UI edit should leave
 Rust dependencies untouched. Check a single Rust edit and a lockfile change.
 
 Run two PRs together and verify each binary and receipt against its own
-checkout. Require the same padd binary hash in worker and app. Inspect runtime
+checkout. Compare the binary hash across runtime images that ship it. Inspect runtime
 layers for test outputs and secrets. Break a unit test, smoke check and
 staging configuration separately. Each must block promotion. Confirm that
 a release rerun copies the same digest without invoking a compiler.

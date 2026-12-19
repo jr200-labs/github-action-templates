@@ -1,8 +1,0 @@
-{
-  "name": "gat-shared-release-creation",
-  "target": "tag",
-  "enforcement": "active",
-  "conditions": {"ref_name": {"include": ["refs/tags/shared-v*"], "exclude": []}},
-  "bypass_actors": [{"actor_id": null, "actor_type": "Integration", "bypass_mode": "always"}],
-  "rules": [{"type": "creation"}]
-}

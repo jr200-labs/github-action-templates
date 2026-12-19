@@ -53,7 +53,7 @@ def report(targets, token, now):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--owner', default='whengas', help='GitHub organization (default: whengas)')
+    parser.add_argument('--owner', required=True, help='GitHub organization')
     parser.add_argument('--json', action='store_true', help='Print JSON instead of the table')
     args = parser.parse_args()
     token = cleanup.resolve_token()
