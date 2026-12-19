@@ -134,7 +134,17 @@ def verify_rust(config, entries):
                       'contexts': {'gat-rust-inputs': 'target:inputs'}, 'args': args, 'secret': secrets}
     output_target = {'context': root, 'dockerfile': '.shared/Dockerfile.rust',
                      'contexts': {'gat-compiled': 'target:compile'}}
-    graph = {'inputs': {'context': root, 'dockerfile': 'Dockerfile', 'target': 'ci-rust-inputs'},
+    rust_inputs = {'context': root, 'dockerfile': 'Dockerfile', 'target': 'ci-rust-inputs'}
+    image = os.environ.get('GAT_RUST_BUILDER_IMAGE', '')
+    shared_stage = 'FROM ${GAT_RUST_BUILDER} AS ci-rust-inputs-prebuilt'
+    dockerfile = Path('Dockerfile')
+    uses_shared_builder = dockerfile.is_file() and shared_stage in dockerfile.read_text().splitlines()
+    if uses_shared_builder and (image or os.environ.get('GITHUB_ACTIONS') == 'true'):
+        if not re.fullmatch(r'zot-ghcr\.zot-cache\.svc:5001/build-tools/gat/rust@sha256:[a-f0-9]{64}', image):
+            raise ValueError('The shared Rust builder requires a deployed Zot digest')
+        rust_inputs.update(target='ci-rust-inputs-prebuilt', args={'GAT_RUST_BUILDER': image})
+
+    graph = {'inputs': rust_inputs,
              'compile': {**compile_target, 'target': 'compile'},
              'bundle': {**output_target, 'target': 'bundle'},
              'unit': {**output_target, 'target': 'unit', 'no-cache-filter': ['unit'],

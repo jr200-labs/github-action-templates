@@ -5,8 +5,11 @@ on:
     branches: [master]
     paths:
       - consumers/**
+      - builders/rust/**
       - shared/**
       - actions/ci-docker-*/**
+      - actions/ci-rust-format/**
+      - actions/resolve-rust-builder/**
       - actions/docker-bazel-cache/**
       - actions/promote-docker-candidate/**
       - actions/zot-release-login/**

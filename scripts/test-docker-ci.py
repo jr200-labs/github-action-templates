@@ -128,6 +128,23 @@ sys.exit(int(os.getenv('FAIL', '0')))
         for key in ['image0', 'image1']:
             self.assertEqual(graph[key]['contexts']['gat-rust-bundle'], 'target:bundle')
             self.assertEqual(graph[key]['no-cache-filter'], ['integration'])
+        (self.root / 'Dockerfile').write_text(
+            'ARG GAT_RUST_BUILDER=rust:1.100.1-slim-bookworm\n'
+            'FROM ${GAT_RUST_BUILDER} AS ci-rust-inputs-prebuilt\n')
+        self.env['GITHUB_ACTIONS'] = 'true'
+        missing = self.run_verifier()
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn('requires a deployed Zot digest', missing.stderr)
+        image = 'zot-ghcr.zot-cache.svc:5001/build-tools/gat/rust@sha256:' + 'b'*64
+        self.env['GAT_RUST_BUILDER_IMAGE'] = image
+        result = self.run_verifier()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        inputs = json.loads((self.root / 'graph').read_text())['target']['inputs']
+        self.assertEqual(inputs['target'], 'ci-rust-inputs-prebuilt')
+        self.assertEqual(inputs['args'], {'GAT_RUST_BUILDER': image})
+        (self.root / 'calls').unlink()
+        # Preserve the existing release assertions against the first graph.
+        self.assertEqual(self.run_verifier().returncode, 0)
         self.env.update(GAT_DOCKER_RELEASE_CANDIDATES=str(self.root / 'release'), RUNNER_ARCH='X64',
                         GITHUB_SHA='0'*40, GITHUB_REPOSITORY='org/app', GITHUB_RUN_ID='7',
                         GITHUB_RUN_ATTEMPT='1', GITHUB_SERVER_URL='https://github.com',
@@ -548,7 +565,8 @@ sys.exit(23 if name == 'first' else 0)
                 self.assertEqual(formatter['if'], "inputs.rust-format && github.event_name == 'pull_request'")
                 self.assertEqual(formatter['steps'][0]['with'].get('ref'),
                                  '${{ github.event.pull_request.head.sha || github.sha }}' if ghcr_read else None)
-                self.assertEqual(formatter['steps'][-1]['run'], 'cargo fmt --all --check')
+                self.assertEqual(formatter['steps'][-1]['uses'],
+                                 'jr200-labs/github-action-templates/actions/ci-rust-format@master')
                 self.assertNotIn('needs', jobs['image'])
                 writer = definition['jobs']['image-cache-writer']
                 self.assertEqual(writer['environment']['name'], 'bazel-cache-writer')

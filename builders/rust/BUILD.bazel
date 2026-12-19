@@ -1,0 +1,7 @@
+load("@rules_rust//rust:defs.bzl", "rust_binary")
+
+rust_binary(
+    name = "probe",
+    srcs = ["probe.rs"],
+    edition = "2024",
+)
