@@ -159,6 +159,9 @@ sys.exit(int(os.getenv('FAIL', '0')))
             '#!/bin/bash\n'
             'printf "%s\\n" "$@" >> "$CALLS"\n'
             'if [[ "${FAIL_TEST:-}" ]]; then exit 3; fi\n'
+            'for arg in "$@"; do\n'
+            '  if [[ "$arg" == --profile=* ]]; then gzip -c "$TIMING_FIXTURE" > "${arg#*=}"; fi\n'
+            'done\n'
             'mkdir -p bazel-bin\n'
             'printf "optimized binary" > bazel-bin/service\n'
             'cp bazel-bin/service bazel-bin/runtime_test\n'
@@ -169,8 +172,25 @@ sys.exit(int(os.getenv('FAIL', '0')))
         command = ['bash', str(helper)]
         env = dict(self.env, GAT_BAZEL_TEST_TARGETS='//:service_test', GAT_BAZEL_CLIPPY='1',
                    GAT_BAZEL_DISK_CACHE='/var/cache/gat-bazel', GAT_BAZEL_CI_ARTIFACTS='1')
-        subprocess.run([*command, 'out'], cwd=self.root, env=env, check=True)
-        self.assertEqual(self.log.read_text().splitlines(), [
+        fixture = self.root / 'timings.json'
+        fixture.write_text(json.dumps({'traceEvents': [
+            {'cat': 'build phase marker', 'name': 'Initialize command', 'ph': 'i', 'ts': 0},
+            {'cat': 'build phase marker', 'name': 'Execute', 'ph': 'i', 'ts': 2_000_000},
+            {'cat': 'build phase marker', 'name': 'Complete build', 'ph': 'i', 'ts': 10_000_000},
+            {'cat': 'action processing', 'name': 'Compiling Rust rlib service (10 files)',
+             'ph': 'X', 'dur': 7_000_000, 'args': {'mnemonic': 'Rustc', 'command': 'private path'}},
+        ]}))
+        env['TIMING_FIXTURE'] = str(fixture)
+        built = subprocess.run([*command, 'out'], cwd=self.root, env=env, check=True,
+                               capture_output=True, text=True)
+        self.assertIn('Bazel timing: command 10.00s', built.stdout)
+        self.assertIn('Bazel timing: before execution 2.00s', built.stdout)
+        self.assertIn('Bazel timing: Rustc service 7.00s', built.stdout)
+        self.assertNotIn('private path', built.stdout)
+        argv = self.log.read_text().splitlines()
+        profile, = [arg for arg in argv if arg.startswith('--profile=')]
+        self.assertFalse(Path(profile.split('=', 1)[1]).exists())
+        self.assertEqual([arg for arg in argv if arg != profile], [
             '--batch', 'build', '--compilation_mode=opt', '--lockfile_mode=error',
             '--disk_cache=/var/cache/gat-bazel',
             '--aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect',

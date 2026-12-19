@@ -67,6 +67,59 @@ run_release_bazel() (
     return "$status"
 )
 
+# Read Bazel's regular trace. Keep command lines and raw trace data out of CI logs.
+report_bazel_timing() {
+    python3 - "$1" <<'PYTHON'
+import gzip
+import json
+import re
+import sys
+
+with gzip.open(sys.argv[1], "rt") as stream:
+    events = json.load(stream)["traceEvents"]
+phases = {
+    event["name"]: event["ts"] for event in events
+    if event.get("cat") == "build phase marker" and event.get("ph") == "i"
+}
+start = phases.get("Initialize command")
+finish = phases.get("Complete build")
+if start is not None and finish is not None:
+    print(f"Bazel timing: command {(finish - start) / 1e6:.2f}s")
+    execute = phases.get("Execute")
+    if execute is not None:
+        print(f"Bazel timing: before execution {(execute - start) / 1e6:.2f}s")
+
+rust_actions = []
+for event in events:
+    if event.get("cat") != "action processing" or event.get("ph") != "X":
+        continue
+    if event.get("args", {}).get("mnemonic") not in ("Rustc", "Clippy"):
+        continue
+    # Action descriptions can contain paths. Emit only a simple crate name.
+    match = re.match(r"(?:Compiling Rust \w+|Running Clippy on) ([A-Za-z0-9_]+)(?= |$)", event["name"])
+    if match:
+        rust_actions.append((event["dur"], event["args"]["mnemonic"], match[1]))
+for duration, mnemonic, crate in sorted(rust_actions, reverse=True)[:5]:
+    print(f"Bazel timing: {mnemonic} {crate} {duration / 1e6:.2f}s")
+PYTHON
+}
+
+build_with_timing() (
+    if ! command -v python3 >/dev/null; then
+        run_release_bazel "$@" -- "${targets[@]}" "${test_targets[@]}"
+        return
+    fi
+    local profile_dir status=0
+    profile_dir=$(mktemp -d)
+    trap 'rm -f -- "$profile_dir/build.json.gz"; rmdir -- "$profile_dir"' EXIT
+    run_release_bazel "$@" --profile="$profile_dir/build.json.gz" -- "${targets[@]}" "${test_targets[@]}" || status=$?
+    if [[ -s "$profile_dir/build.json.gz" ]]; then
+        report_bazel_timing "$profile_dir/build.json.gz" 2>/dev/null ||
+            echo 'Bazel timing summary unavailable: could not read the profile.' >&2
+    fi
+    return "$status"
+)
+
 if [[ "${1:-}" == --bazel ]]; then
     shift
     run_release_bazel "$@"
@@ -150,9 +203,9 @@ if [[ -n "${GAT_BAZEL_TEST_TARGETS:-}" ]]; then
         args+=(--aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect
             --output_groups=+clippy_checks --@rules_rust//rust/settings:clippy_flag=-Dwarnings)
     fi
-    run_release_bazel "${startup_args[@]}" build "${args[@]}" \
+    build_with_timing "${startup_args[@]}" build "${args[@]}" \
         --build_event_json_file="${GAT_TEST_EVENTS:-/tmp/rust-events.json}" \
-        --nobuild_event_json_file_path_conversion --experimental_build_event_upload_strategy=local -- "${targets[@]}" "${test_targets[@]}"
+        --nobuild_event_json_file_path_conversion --experimental_build_event_upload_strategy=local
 else
     run_release_bazel "${startup_args[@]}" build "${args[@]}" "${targets[@]}"
 fi

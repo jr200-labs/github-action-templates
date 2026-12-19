@@ -26,6 +26,11 @@ start early. The runner keeps two workers and runs every target. Each test
 binary runs its cases serially by default. Use `gat-test-threads-2` when
 repeated benchmarks show that isolated cases benefit from two threads.
 
+Rust CI prints a bounded summary from Bazel's usual trace, including the
+five slowest Rust compiler actions. Those durations include linking when an
+action produces an executable. The summary does not print command lines or
+publish a trace artifact.
+
 On managed runners compare the same SHA on an isolated builder and a warm
 builder, then a fresh builder with the populated remote cache. Repeat each
 case three times and record runner profile, queue, checkout, builder setup,
