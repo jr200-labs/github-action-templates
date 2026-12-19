@@ -7,9 +7,9 @@ inputs:
 runs:
   using: composite
   steps:
-    - uses: jr200-labs/github-action-templates/actions/resolve-rust-builder@master
+    - uses: jr200-labs/github-action-templates/actions/resolve-rust-builder@shared-v0.1.155
       id: builder
-    - uses: jr200-labs/github-action-templates/actions/ci-docker-builder@master
+    - uses: jr200-labs/github-action-templates/actions/ci-docker-builder@shared-v0.1.155
       id: managed
       if: steps.builder.outputs.image != '' && inputs.managed-builder == ''
     - uses: dtolnay/rust-toolchain@stable
