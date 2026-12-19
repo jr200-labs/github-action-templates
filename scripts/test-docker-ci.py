@@ -435,7 +435,7 @@ sys.exit(23 if name == 'first' else 0)
         self.assertIn('exit status 37', self.run_verifier().stderr)
         self.assertEqual(self.calls()[-1][:2], ['image', 'rm'])
 
-    def test_zot_upgrade_requires_deployed_tag_and_commit(self):
+    def test_zot_upgrade_requires_verified_release_tag_and_commit(self):
         action = ROOT / 'actions/ci-docker-verify'
         steps = json.loads(subprocess.check_output(['yq', '-o=json', str(action / 'action.yml')]))['runs']['steps']
         self.assertIn('check-zot-trust.sh', steps[0]['run'])
@@ -457,15 +457,20 @@ sys.exit(23 if name == 'first' else 0)
         probe = (action / 'check-zot-trust.sh').read_text().replace(
             'https://github.com/jr200-labs/github-action-templates.git', '.')
         curl = self.bin / 'curl'
-        curl.write_text('#!/bin/bash\nset -eu\n[[ "$*" == *"X-GAT-Ref: shared-v1.2.3"* ]]\necho "$RESPONSE"\n')
+        curl.write_text('#!/bin/bash\nset -eu\n'
+                        '[[ "$*" == *"/gat/releases/shared-v1.2.3"* ]]\n'
+                        '[[ "$CODE" == 200 ]] || exit 22\n'
+                        'echo "$RESPONSE"\n')
         curl.chmod(0o755)
-        for code, pair, ok in [(401, f'{obj} {commit}', True), (200, f'{obj} {commit}', True),
-                               (401, '', False), (401, f'{commit} {obj}', False),
-                               (503, f'{obj} {commit}', False)]:
-            with self.subTest(code=code, pair=pair):
-                response = str(code) + ' ' + json.dumps({'x-zot-gat-identity': [pair]} if pair else {})
+        identity = {'tag': 'shared-v1.2.3', 'tag_object': obj, 'commit': commit}
+        for code, response, ok in [(200, identity, True), (200, {}, False),
+                                   (200, {**identity, 'commit': obj}, False),
+                                   (200, {**identity, 'tag': 'shared-v9.9.9'}, False),
+                                   (404, identity, False), (503, identity, False)]:
+            with self.subTest(code=code, response=response):
                 result = subprocess.run(['bash', '-c', probe], cwd=self.root,
-                                        env=dict(env, RESPONSE=response), capture_output=True, text=True)
+                                        env=dict(env, CODE=str(code), RESPONSE=json.dumps(response)),
+                                        capture_output=True, text=True)
                 self.assertEqual(result.returncode == 0, ok, result.stderr)
         self.assertIn('shared-v1.2.3', summary.read_text())
         publisher = caller.with_name('build-docker-image.yaml')

@@ -19,7 +19,7 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Check the deployed Zot policy before a GAT upgrade
+    - name: Verify the immutable GAT release before an upgrade
       if: >-
         github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
