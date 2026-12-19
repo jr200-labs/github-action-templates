@@ -71,13 +71,13 @@ class StorageTests(unittest.TestCase):
             self.assertEqual([], scan("run: oras cp registry/image@sha256:abc ghcr.io/owner/image:1"))
             self.assertEqual([], scan("run: cargo publish --locked"))
 
-    def test_org_policy_and_opt_in(self):
+    def test_staging_and_explicit_cache_opt_in(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "workflow.yml"
             path.write_text("jobs:\n  ci:\n    steps:\n      - uses: actions/cache@v6\n")
-            for owner, flag, status in (("Whengas", "false", 1), ("other", "true", 1), ("other", "", 0)):
+            for registry, flag, status in (("registry.example", "false", 1), ("", "true", 1), ("", "", 0)):
                 result = subprocess.run([sys.executable, policy.__file__, str(path)], capture_output=True,
-                                        env=dict(os.environ, GITHUB_REPOSITORY_OWNER=owner, GAT_MANAGED_CACHE=flag))
+                                        env=dict(os.environ, DOCKER_STAGING_OIDC_REGISTRY=registry, GAT_MANAGED_CACHE=flag))
                 self.assertEqual(result.returncode, status, result.stderr)
                 if status:
                     self.assertIn(b"managed cache policy", result.stderr)

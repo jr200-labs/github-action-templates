@@ -4,8 +4,8 @@ set -euo pipefail
 if [[ ! -f Dockerfile ]] || ! grep -Fqx 'FROM ${GAT_RUST_BUILDER} AS ci-rust-inputs-prebuilt' Dockerfile; then
   exit 0
 fi
-if [[ "$GITHUB_REPOSITORY_OWNER" != whengas || "$RUNNER_ARCH" != X64 ]]; then
-  echo "::error::The Zot Rust builder requires a WhenGas X64 runner."
+if [[ "$RUNNER_ARCH" != X64 ]]; then
+  echo "::error::The Zot Rust builder requires an X64 runner."
   exit 1
 fi
 tag=$(yq -er .ref .github/.shared-config.yaml)

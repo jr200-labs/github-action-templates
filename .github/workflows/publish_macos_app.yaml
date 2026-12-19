@@ -29,7 +29,7 @@ on:
       SPARKLE_EDDSA_PRIVATE_KEY:
         required: false
 env:
-  GAT_MANAGED_CACHE: ${{ github.repository_owner == 'whengas' || vars.GAT_MANAGED_CACHE == 'true' }}
+  GAT_MANAGED_CACHE: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
 
 jobs:
   resolve:

@@ -30,7 +30,7 @@ def valid_days(value):
     return isinstance(value, str) and re.fullmatch(r"[1-5]", value) is not None
 
 
-MANAGED = "${{ github.repository_owner == 'whengas' || vars.GAT_MANAGED_CACHE == 'true' }}"
+MANAGED = "${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}"
 GUARD = "env.GAT_MANAGED_CACHE == 'false'"
 
 
@@ -41,7 +41,7 @@ def storage_violation(action, step, env, template):
     condition = condition.removeprefix("${{").removesuffix("}}").strip()
     guarded = template and "||" not in condition and (
         GUARD in condition.split(" && ") or condition.startswith(
-            "github.repository_owner != 'whengas' && vars.GAT_MANAGED_CACHE != 'true' && "))
+            "vars.GAT_MANAGED_CACHE != 'true' && vars.DOCKER_STAGING_OIDC_REGISTRY == '' && "))
 
     if action in {"actions/cache", "actions/cache/save", "actions/cache/restore",
                   "actions/upload-artifact", "actions/upload-pages-artifact",
@@ -130,8 +130,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directories", nargs="*", default=[".github/workflows", ".github/actions", "actions"])
     args = parser.parse_args()
-    managed = (os.getenv("GITHUB_REPOSITORY_OWNER", "").lower() == "whengas"
-               or os.getenv("GAT_MANAGED_CACHE", "").lower() == "true")
+    managed = (os.getenv("GAT_MANAGED_CACHE", "").lower() == "true"
+               or bool(os.getenv("DOCKER_STAGING_OIDC_REGISTRY")))
     errors = []
     files = set()
     for directory in args.directories:
