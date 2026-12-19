@@ -18,7 +18,7 @@ runs:
         EVIDENCE_MAX_MIB: ${{ vars.ACTIONS_EVIDENCE_MAX_MIB }}
       run: python3 "$GITHUB_ACTION_PATH/check-size.py"
     - id: upload
-      if: github.repository_owner != 'whengas' && vars.GAT_MANAGED_CACHE != 'true' && steps.size.outcome == 'success'
+      if: vars.GAT_MANAGED_CACHE != 'true' && vars.DOCKER_STAGING_OIDC_REGISTRY == '' && steps.size.outcome == 'success'
       continue-on-error: true
       uses: actions/upload-artifact@v7
       with:
