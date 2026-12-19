@@ -134,8 +134,8 @@ sys.exit(int(os.getenv('FAIL', '0')))
         self.env['GITHUB_ACTIONS'] = 'true'
         missing = self.run_verifier()
         self.assertNotEqual(missing.returncode, 0)
-        self.assertIn('requires a deployed Zot digest', missing.stderr)
-        image = 'zot-ghcr.zot-cache.svc:5001/build-tools/gat/rust@sha256:' + 'b'*64
+        self.assertIn('requires the published release digest', missing.stderr)
+        image = 'registry.example:5001/jr200-labs/gat-rust-builder@sha256:' + 'b'*64
         self.env['GAT_RUST_BUILDER_IMAGE'] = image
         result = self.run_verifier()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -434,6 +434,119 @@ sys.exit(23 if name == 'first' else 0)
         }))
         self.assertIn('exit status 37', self.run_verifier().stderr)
         self.assertEqual(self.calls()[-1][:2], ['image', 'rm'])
+
+    def test_builder_publisher_reuses_unchanged_inputs_and_builds_on_miss(self):
+        script = ROOT / 'scripts/publish-gat-rust-builder.sh'
+        paths = ('builders/rust/Dockerfile',
+                 'consumers/files/.shared/install-ci-bazel.sh',
+                 'consumers/files/.shared/rust-toolchain.MODULE.bazel')
+        for path in paths:
+            target = self.root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(path)
+        docker = self.bin / 'docker'
+        docker.write_text("""#!/usr/bin/env python3
+import os, sys, json
+from pathlib import Path
+args = sys.argv[2:]
+digest = 'sha256:' + 'a'*64
+with open('calls', 'a') as calls:
+    print(json.dumps(args), file=calls)
+if args[:2] == ['imagetools', 'inspect']:
+    if ':inputs-' in args[-1] and os.environ.get('LOOKUP') == 'missing':
+        print('ERROR: ' + args[-1] + ': not found', file=sys.stderr)
+        sys.exit(1)
+    if ':inputs-' in args[-1] and os.environ.get('LOOKUP') == 'forbidden':
+        print('ERROR: 403 Forbidden', file=sys.stderr)
+        sys.exit(1)
+    print(digest)
+elif args[:1] == ['build']:
+    Path(args[args.index('--metadata-file')+1]).write_text(
+        json.dumps({'containerimage.digest': digest}))
+else:
+    sys.exit(2)
+""")
+        docker.chmod(0o755)
+        env = dict(self.env, GIT_AUTHOR_NAME='Test', GIT_AUTHOR_EMAIL='test@example.org',
+                   GIT_COMMITTER_NAME='Test', GIT_COMMITTER_EMAIL='test@example.org')
+        def commit(message):
+            subprocess.run(['git', 'add', '-f', '--', *paths], cwd=self.root, env=env, check=True)
+            subprocess.run(['git', 'add', '.'], cwd=self.root, env=env, check=True)
+            tree = subprocess.check_output(['git', 'write-tree'], cwd=self.root, env=env, text=True).strip()
+            return subprocess.check_output(['git', 'commit-tree', tree, '-m', message],
+                                           cwd=self.root, env=env, text=True).strip()
+        first = commit('initial inputs')
+        (self.root / 'docs.md').write_text('Unrelated revision')
+        second = commit('documentation-only change')
+        receipt = self.root / 'rust-builder.json'
+        def publish(revision, tag, lookup='hit'):
+            (self.root / 'calls').unlink(missing_ok=True)
+            return subprocess.run(['bash', str(script), revision, tag, str(receipt)],
+                                  cwd=self.root, env=dict(env, LOOKUP=lookup), capture_output=True, text=True)
+        result = publish(first, 'shared-v9.0.1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        old = json.loads(receipt.read_text())
+        self.assertFalse(any(c[0] == 'build' for c in self.calls()))
+        result = publish(second, 'shared-v9.0.2')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        current = json.loads(receipt.read_text())
+        self.assertEqual(current['inputs'], old['inputs'])
+        self.assertEqual(current['image'], old['image'])
+        self.assertEqual(current['commit'], second)
+        self.assertFalse(any(c[0] == 'build' for c in self.calls()))
+
+        (self.root / paths[0]).write_text('New builder input')
+        third = commit('builder input change')
+        result = publish(third, 'shared-v9.0.3', 'missing')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(json.loads(receipt.read_text())['inputs'], old['inputs'])
+        self.assertEqual(sum(c[0] == 'build' for c in self.calls()), 1)
+        result = publish(third, 'shared-v9.0.3', 'forbidden')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(any(c[0] == 'build' for c in self.calls()))
+
+    def test_builder_resolver_reads_digest_from_immutable_release_asset(self):
+        script = ROOT / 'actions/resolve-rust-builder/resolve.sh'
+        self.root.joinpath('Dockerfile').write_text('FROM ${GAT_RUST_BUILDER} AS ci-rust-inputs-prebuilt\n')
+        workflows = self.root / '.github/workflows'
+        workflows.mkdir(exist_ok=True)
+        workflows.joinpath('ci-docker.yaml').write_text('jobs: {ci: {uses: owner/repo@shared-v9.0.1}}\n')
+        self.root.joinpath('.github/.shared-config.yaml').write_text('ref: shared-v9.0.1\n')
+        digest = 'sha256:' + 'e'*64
+        commit = 'a'*40
+        curl = self.bin / 'curl'
+        curl.write_text("""#!/bin/bash
+set -eu
+case "$*" in
+  *api.github.com*) printf '%s\n' "$RELEASE" ;;
+  *github.com*rust-builder.json) printf '%s\n' "$RECEIPT" ;;
+  *) exit 2 ;;
+esac
+""")
+        git = self.bin / 'git'
+        git.write_text('#!/bin/bash\nprintf "%s\trefs/tags/shared-v9.0.1^{}\n" "$COMMIT"\n')
+        curl.chmod(0o755)
+        git.chmod(0o755)
+        release = {'tag_name': 'shared-v9.0.1', 'immutable': True, 'draft': False, 'prerelease': False,
+                   'author': {'id': 273732104}, 'assets': [{'name': 'rust-builder.json', 'state': 'uploaded'}]}
+        receipt = {'tag': 'shared-v9.0.1', 'commit': commit, 'platform': 'linux/amd64',
+                   'image': f'ghcr.io/jr200-labs/gat-rust-builder@{digest}'}
+        output = self.root / 'output'
+        env = dict(self.env, RUNNER_ARCH='X64', COMMIT=commit, GITHUB_OUTPUT=str(output),
+                   GAT_RUST_BUILDER_REGISTRY='registry.example:5001')
+        for valid, record, asset in ((True, release, receipt),
+                                     (False, {**release, 'immutable': False}, receipt),
+                                     (False, release, {**receipt, 'commit': 'b'*40}),
+                                     (False, release, {**receipt, 'image': f'ghcr.io/other/image@{digest}'})):
+            output.unlink(missing_ok=True)
+            result = subprocess.run(['bash', str(script)], cwd=self.root,
+                                    env=dict(env, RELEASE=json.dumps(record), RECEIPT=json.dumps(asset)),
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode == 0, valid, result.stdout + result.stderr)
+            if valid:
+                self.assertEqual(output.read_text(), f'image=registry.example:5001/jr200-labs/gat-rust-builder@{digest}\n')
+            else:
+                self.assertFalse(output.exists())
 
     def test_zot_upgrade_requires_verified_release_tag_and_commit(self):
         action = ROOT / 'actions/ci-docker-verify'

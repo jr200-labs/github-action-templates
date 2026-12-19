@@ -1,4 +1,4 @@
-name: Resolve the reviewed Zot Rust builder
+name: Resolve the published Rust builder
 description: Resolve the image digest from the consumer GAT release pin.
 outputs:
   image:
@@ -9,4 +9,7 @@ runs:
   steps:
     - id: resolve
       shell: bash
+      env:
+        GAT_RELEASE_TOKEN: ${{ github.token }}
+        GAT_RUST_BUILDER_REGISTRY: ${{ vars.GAT_RUST_BUILDER_REGISTRY || vars.DOCKER_STAGING_OIDC_REGISTRY || 'ghcr.io' }}
       run: bash "$GITHUB_ACTION_PATH/resolve.sh"

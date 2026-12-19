@@ -283,11 +283,21 @@ Docker CI on X64 runners opts into the shared Rust builder by adding
 Declare the build argument before the first `FROM` and copy the same sources
 as `ci-rust-inputs`. Keep `ci-rust-inputs` for local builds outside CI.
 
-The GAT release pin selects the builder digest served by Zot. The registry
-publisher reuses the same image when the recipe inputs are unchanged. Rustfmt runs in the pinned image. Bazel uses the image's
-toolchain archives to seed its persistent repository cache. GitHub Actions
-does not store the builder or toolchain cache. The image publication gate
-requires a fresh offline probe of Bazel, GCC, Rust and Clippy.
+GAT release CI publishes `ghcr.io/jr200-labs/gat-rust-builder` on GitHub's
+hosted runner. It builds and verifies the toolchain with networking disabled
+for the final probe. Unchanged builder inputs reuse the previous image digest.
+Each immutable release carries `rust-builder.json` with that digest. A
+mutable registry tag cannot change the image selected by a published release.
+
+The first package push may create a private package. Set the package
+visibility to **Public** once, then rerun the release workflow. The workflow
+checks anonymous access before publishing the release.
+
+Consumers pull the digest from GHCR by default. Set the Actions variable
+`GAT_RUST_BUILDER_REGISTRY` to an OCI pull-through registry to use a mirror.
+An existing `DOCKER_STAGING_OIDC_REGISTRY` is also used as a default mirror
+when configured. The mirror must allow reading
+`jr200-labs/gat-rust-builder` and preserve upstream digests.
 
 See [verification instructions](docs/rust-build-ci.md).
 
@@ -310,8 +320,8 @@ For the initial cutover, publish a fresh immutable release and coordinate the
 Zot rollout with consumer pin updates. Earlier mutable pins cannot stage
 images after the Zot policy changes.
 
-Each future legitimate release passes the same live verification. Its
-Rust builder becomes available after the registry publisher runs.
+Each future legitimate release passes the same live verification. GAT publishes
+the builder digest before making the release available to consumers.
 
 
 ## Docker CI

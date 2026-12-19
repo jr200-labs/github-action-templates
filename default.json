@@ -165,7 +165,7 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Bump shared workflow/config refs pinned in consumer `.github/.shared-config.yaml` files. Refs use github-action-templates tags named `shared-vX.Y.Z` so drift repairs land as dedicated Renovate PRs instead of piggybacking onto unrelated feature work.",
+      "description": "Bump shared workflow/config refs pinned in consumer `.github/.shared-config.yaml` files. Refs use published github-action-templates releases named `shared-vX.Y.Z` so drift repairs land as dedicated Renovate PRs instead of piggybacking onto unrelated feature work.",
       "managerFilePatterns": [
         "/(^|/)\\.github/\\.shared-config\\.ya?ml$/"
       ],
@@ -173,7 +173,7 @@
         "ref:\\s*(?<currentValue>shared-v[0-9]+\\.[0-9]+\\.[0-9]+)"
       ],
       "depNameTemplate": "jr200-labs/github-action-templates",
-      "datasourceTemplate": "github-tags",
+      "datasourceTemplate": "github-releases",
       "versioningTemplate": "regex:^shared-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
     },
     {
