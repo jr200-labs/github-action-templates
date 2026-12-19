@@ -5,8 +5,11 @@ inputs:
     description: Connected managed builder, when available.
     default: ''
   rust-format:
-    description: Check workspace formatting for a Rust image built and tested in this job.
+    description: Enable the shared Rust image build and test flow.
     default: 'false'
+  check-rust-format:
+    description: Check formatting here when the caller does not run it in parallel.
+    default: 'true'
   bazel-cache-authorization:
     description: Optional authorization from the protected cache writer environment.
     default: ''
@@ -27,11 +30,11 @@ runs:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
       run: bash "$GITHUB_ACTION_PATH/check-zot-trust.sh"
     - uses: dtolnay/rust-toolchain@stable
-      if: inputs.rust-format == 'true'
+      if: inputs.rust-format == 'true' && inputs.check-rust-format == 'true'
       with:
         components: rustfmt
     - name: Check Rust formatting
-      if: inputs.rust-format == 'true'
+      if: inputs.rust-format == 'true' && inputs.check-rust-format == 'true'
       shell: bash
       run: cargo fmt --all --check
 

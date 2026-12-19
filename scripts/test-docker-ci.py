@@ -54,6 +54,33 @@ if sys.argv[1] == 'build' and os.environ.get('FAIL_BUILD'):
     def catalog(self, entries):
         (self.root / '.github/images.yaml').write_text(json.dumps({'images': entries}))
 
+    def test_prebuilt_runner_starts_priority_targets_and_keeps_all_coverage(self):
+        runner = ROOT / 'consumers/files/.shared/run-rust-tests.py'
+        events = []
+        for name, priority in [('normal_a', False), ('normal_b', False),
+                               ('slow_a', True), ('slow_b', True)]:
+            label = f'//:{name}'
+            runfiles = self.root / 'bazel-bin' / f'{name}.runfiles/_main'
+            runfiles.mkdir(parents=True)
+            exe = runfiles / name
+            exe.write_text('#!/bin/sh\nsleep 0.1\nexit 0\n')
+            exe.chmod(0o755)
+            (runfiles.parent.parent / name).symlink_to(exe)
+            events.append({'id': {'targetConfigured': {'label': label}},
+                           'configured': {'targetKind': 'rust_test rule', 'testSize': 'SMALL',
+                                          'tag': ['gat-test-priority'] if priority else []}})
+        events.append({'finished': {'overallSuccess': True}})
+        fixture = self.root / 'events.jsonl'
+        fixture.write_text('\n'.join(map(json.dumps, events)))
+        result = subprocess.run(['python3', str(runner), str(fixture)],
+                                cwd=self.root, capture_output=True, text=True, check=True)
+        starts = [line for line in result.stdout.splitlines() if line.startswith('START ')]
+        self.assertEqual(set(starts[:2]), {'START //:slow_a', 'START //:slow_b'})
+        self.assertEqual(set(starts[2:]), {'START //:normal_a', 'START //:normal_b'})
+        for name in ('slow_a', 'slow_b', 'normal_a', 'normal_b'):
+            self.assertRegex(result.stdout, rf'PASS //:{name} \(\d+\.\d+s\)')
+        self.assertIn('4/4 Rust test targets passed', result.stdout)
+
     def test_rust_graph(self):
         (self.root / '.github/.shared-config.yaml').write_text(
             'ref: fixture\nworkflows: [rust, docker-ci, rust-release-image]\n')
@@ -492,6 +519,13 @@ sys.exit(23 if name == 'first' else 0)
                 definition = workflow(reusable)
                 self.assertEqual(definition['on']['workflow_call']['secrets']
                                  ['BAZEL_CACHE_AUTHORIZATION']['required'], False)
+                jobs = definition['jobs']
+                formatter = jobs['rust-format']
+                self.assertEqual(formatter['if'], "inputs.rust-format && github.event_name == 'pull_request'")
+                self.assertEqual(formatter['steps'][0]['with'].get('ref'),
+                                 '${{ github.event.pull_request.head.sha || github.sha }}' if ghcr_read else None)
+                self.assertEqual(formatter['steps'][-1]['run'], 'cargo fmt --all --check')
+                self.assertNotIn('needs', jobs['image'])
                 writer = definition['jobs']['image-cache-writer']
                 self.assertEqual(writer['environment']['name'], 'bazel-cache-writer')
                 self.assertIn("github.ref == format('refs/heads/{0}', github.event.repository.default_branch)",
@@ -501,6 +535,8 @@ sys.exit(23 if name == 'first' else 0)
                 connect = next(step for step in writer['steps'] if step.get('id') == 'managed')
                 self.assertFalse(connect.get('continue-on-error'))
                 self.assertEqual(verify['with']['managed-builder'], '${{ steps.managed.outputs.builder }}')
+                self.assertEqual(verify['with']['check-rust-format'],
+                                 "${{ github.event_name != 'pull_request' }}")
                 self.assertIn("github.job == 'image-cache-writer'",
                               verify['with']['bazel-cache-authorization'])
                 self.assertIn("github.job == 'image-cache-writer'", verify['with']['staging-password'])

@@ -18,6 +18,12 @@ temporary directory. Install the contents of consumers/files/.shared under
 `bazel build --nobuild --lockfile_mode=update //:example //:unit` if absent.
 Initialize Git, commit the files and run `python3 .shared/check-docker-images.py`.
 
+On Rust pull requests, formatting runs on the default runner alongside the
+image job. Protected branch builds check formatting before producing a release
+candidate. The prebuilt Rust test runner logs each target's start and duration.
+Use the Bazel tag `gat-test-priority` for a measured slow target that should
+start early. The runner keeps two workers and runs every target.
+
 On managed runners compare the same SHA on an isolated builder and a warm
 builder, then a fresh builder with the populated remote cache. Repeat each
 case three times and record runner profile, queue, checkout, builder setup,

@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 
 TIMEOUT = {"SMALL": 60, "MEDIUM": 300, "LARGE": 900, "ENORMOUS": 3600}
 
@@ -29,7 +30,7 @@ def collect(events):
         exe = root / "_main" / package / name
         if not exe.is_file() or not exe.samefile(path):
             raise ValueError(f"Missing test runfiles for {label}")
-        tests[label] = (exe, root, TIMEOUT[config["testSize"]])
+        tests[label] = (exe, root, TIMEOUT[config["testSize"]], "gat-test-priority" in config.get("tag", []))
     if not finished:
         raise ValueError("Missing successful Bazel build completion")
     if not tests:
@@ -38,18 +39,21 @@ def collect(events):
 
 
 def run(item):
-    label, (exe, root, timeout) = item
+    label, (exe, root, timeout, _) = item
     with tempfile.TemporaryDirectory() as temp:
         env = dict(os.environ, TEST_TMPDIR=temp, TMPDIR=temp, TEST_WORKSPACE="_main",
                    TEST_TARGET=label, RUNFILES_DIR=str(root), TEST_SRCDIR=str(root),
                    TEST_BINARY=str(exe.relative_to(root / "_main")), RUST_TEST_THREADS="1")
+        started = time.monotonic()
+        print(f"START {label}", flush=True)
         try:
             status = subprocess.run([exe], cwd=root / "_main", env=env, timeout=timeout,
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         except subprocess.TimeoutExpired:
             print(f"TIMEOUT {label}", flush=True)
             return False
-        print(f"{'FAIL' if status.returncode else 'PASS'} {label}", flush=True)
+        duration = time.monotonic() - started
+        print(f"{'FAIL' if status.returncode else 'PASS'} {label} ({duration:.2f}s)", flush=True)
         if status.returncode:
             sys.stderr.buffer.write(status.stdout)
         return status.returncode == 0
@@ -59,6 +63,8 @@ if __name__ == "__main__":
     with open(sys.argv[1]) as stream:
         tests = collect(stream)
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(run, tests.items()))
+        # Keep the two workers busy with known slow targets first.
+        ordered = sorted(tests.items(), key=lambda item: not item[1][3])
+        results = list(pool.map(run, ordered))
     print(f"{sum(results)}/{len(results)} Rust test targets passed")
     sys.exit(0 if all(results) else 1)
