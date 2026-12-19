@@ -1,0 +1,39 @@
+name: Check Rust formatting
+description: Use the selected CI Rust toolchain.
+inputs:
+  managed-builder:
+    description: Managed builder already connected by the caller.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: jr200-labs/github-action-templates/actions/resolve-rust-builder@master
+      id: builder
+    - uses: jr200-labs/github-action-templates/actions/ci-docker-builder@master
+      id: managed
+      if: steps.builder.outputs.image != '' && inputs.managed-builder == ''
+    - uses: dtolnay/rust-toolchain@stable
+      if: steps.builder.outputs.image == ''
+      with:
+        components: rustfmt
+    - shell: bash
+      env:
+        RUST_BUILDER_IMAGE: ${{ steps.builder.outputs.image }}
+        BUILDKIT_BUILDER: ${{ inputs.managed-builder || steps.managed.outputs.builder }}
+      run: |
+        set -euo pipefail
+        if [[ -z "$RUST_BUILDER_IMAGE" ]]; then
+          cargo fmt --all --check
+          exit
+        fi
+        args=()
+        if [[ -n "$BUILDKIT_BUILDER" ]]; then args+=(--builder "$BUILDKIT_BUILDER"); fi
+        docker buildx build "${args[@]}" --progress=plain --output=type=cacheonly \
+          --build-arg "RUST_BUILDER_IMAGE=$RUST_BUILDER_IMAGE" --file - . <<'DOCKERFILE'
+        # syntax=docker/dockerfile:1.29
+        ARG RUST_BUILDER_IMAGE
+        FROM ${RUST_BUILDER_IMAGE}
+        WORKDIR /src
+        RUN --network=none --mount=type=bind,target=/src \
+            rustup run "$(cat /opt/gat/rust-builder/rustup-toolchain)" cargo fmt --all --check
+        DOCKERFILE

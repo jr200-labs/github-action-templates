@@ -1,0 +1,12 @@
+name: Resolve the reviewed Zot Rust builder
+description: Resolve the image digest from the consumer GAT release pin.
+outputs:
+  image:
+    description: Digest-pinned builder for opted-in consumers.
+    value: ${{ steps.resolve.outputs.image }}
+runs:
+  using: composite
+  steps:
+    - id: resolve
+      shell: bash
+      run: bash "$GITHUB_ACTION_PATH/resolve.sh"

@@ -29,12 +29,20 @@ runs:
       env:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
       run: bash "$GITHUB_ACTION_PATH/check-zot-trust.sh"
+    - uses: jr200-labs/github-action-templates/actions/resolve-rust-builder@master
+      id: rust-builder
+      if: inputs.rust-format == 'true' && env.GAT_SHARED_RUST_BUILDER == 'true'
+
+    - uses: jr200-labs/github-action-templates/actions/ci-rust-format@master
+      if: inputs.rust-format == 'true' && inputs.check-rust-format == 'true' && env.GAT_SHARED_RUST_BUILDER == 'true'
+      with:
+        managed-builder: ${{ inputs.managed-builder }}
     - uses: dtolnay/rust-toolchain@stable
-      if: inputs.rust-format == 'true' && inputs.check-rust-format == 'true'
+      if: inputs.rust-format == 'true' && inputs.check-rust-format == 'true' && env.GAT_SHARED_RUST_BUILDER != 'true'
       with:
         components: rustfmt
     - name: Check Rust formatting
-      if: inputs.rust-format == 'true' && inputs.check-rust-format == 'true'
+      if: inputs.rust-format == 'true' && inputs.check-rust-format == 'true' && env.GAT_SHARED_RUST_BUILDER != 'true'
       shell: bash
       run: cargo fmt --all --check
 
@@ -165,6 +173,7 @@ runs:
         GAT_BAZEL_DISK_CACHE: ${{ inputs.rust-format != 'true' && steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success' }}
         GAT_BAZEL_REMOTE_CACHE: ${{ steps.runner-bazel.outputs.mode == 'remote' }}
         GAT_BAZEL_CACHE_READ_RC: ${{ steps.runner-bazel.outputs.config-file }}
+        GAT_RUST_BUILDER_IMAGE: ${{ steps.rust-builder.outputs.image }}
         GAT_RUST_CI: ${{ inputs.rust-format }}
         GAT_DEFAULT_BRANCH_REF: refs/heads/${{ github.event.repository.default_branch }}
         BAZEL_CACHE_AUTHORIZATION: ${{ inputs.bazel-cache-authorization }}

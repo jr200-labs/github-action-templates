@@ -278,6 +278,18 @@ push records an OCI digest per image. Release dispatch matches repository,
 commit, run attempt and platform and copies those digests. Missing proof stops
 publication. Never rebuild images in the release workflow.
 
+WhenGas X64 Docker CI opts into the shared Rust builder by adding
+`FROM ${GAT_RUST_BUILDER} AS ci-rust-inputs-prebuilt` to the root Dockerfile.
+Declare the build argument before the first `FROM` and copy the same sources
+as `ci-rust-inputs`. Keep `ci-rust-inputs` for local builds outside CI.
+
+The GAT release pin selects the reviewed builder digest served by Zot. The
+organization's existing GAT trust workflow publishes a new builder only when
+its recipe changes. Rustfmt runs in the pinned image. Bazel uses the image's
+toolchain archives to seed its persistent repository cache. GitHub Actions
+does not store the builder or toolchain cache. The image publication gate
+requires a fresh offline probe of Bazel, GCC, Rust and Clippy.
+
 See [verification instructions](docs/rust-build-ci.md).
 
 ### Upgrading GAT with WhenGas Zot staging
