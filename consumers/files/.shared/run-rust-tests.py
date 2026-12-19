@@ -30,7 +30,9 @@ def collect(events):
         exe = root / "_main" / package / name
         if not exe.is_file() or not exe.samefile(path):
             raise ValueError(f"Missing test runfiles for {label}")
-        tests[label] = (exe, root, TIMEOUT[config["testSize"]], "gat-test-priority" in config.get("tag", []))
+        tags = config.get("tag", [])
+        tests[label] = (exe, root, TIMEOUT[config["testSize"]], "gat-test-priority" in tags,
+                        2 if "gat-test-threads-2" in tags else 1)
     if not finished:
         raise ValueError("Missing successful Bazel build completion")
     if not tests:
@@ -39,11 +41,11 @@ def collect(events):
 
 
 def run(item):
-    label, (exe, root, timeout, _) = item
+    label, (exe, root, timeout, _, threads) = item
     with tempfile.TemporaryDirectory() as temp:
         env = dict(os.environ, TEST_TMPDIR=temp, TMPDIR=temp, TEST_WORKSPACE="_main",
                    TEST_TARGET=label, RUNFILES_DIR=str(root), TEST_SRCDIR=str(root),
-                   TEST_BINARY=str(exe.relative_to(root / "_main")), RUST_TEST_THREADS="1")
+                   TEST_BINARY=str(exe.relative_to(root / "_main")), RUST_TEST_THREADS=str(threads))
         started = time.monotonic()
         print(f"START {label}", flush=True)
         try:

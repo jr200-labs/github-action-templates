@@ -22,7 +22,9 @@ On Rust pull requests, formatting runs on the default runner alongside the
 image job. Protected branch builds check formatting before producing a release
 candidate. The prebuilt Rust test runner logs each target's start and duration.
 Use the Bazel tag `gat-test-priority` for a measured slow target that should
-start early. The runner keeps two workers and runs every target.
+start early. The runner keeps two workers and runs every target. Each test
+binary runs its cases serially by default. Use `gat-test-threads-2` when
+repeated benchmarks show that isolated cases benefit from two threads.
 
 On managed runners compare the same SHA on an isolated builder and a warm
 builder, then a fresh builder with the populated remote cache. Repeat each

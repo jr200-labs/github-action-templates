@@ -63,12 +63,16 @@ if sys.argv[1] == 'build' and os.environ.get('FAIL_BUILD'):
             runfiles = self.root / 'bazel-bin' / f'{name}.runfiles/_main'
             runfiles.mkdir(parents=True)
             exe = runfiles / name
-            exe.write_text('#!/bin/sh\nsleep 0.1\nexit 0\n')
+            threads = 2 if name == 'slow_a' else 1
+            exe.write_text(f'#!/bin/sh\ntest "$RUST_TEST_THREADS" = {threads} || exit 1\nsleep 0.1\n')
             exe.chmod(0o755)
             (runfiles.parent.parent / name).symlink_to(exe)
+            tags = ['gat-test-priority'] if priority else []
+            if threads == 2:
+                tags.append('gat-test-threads-2')
             events.append({'id': {'targetConfigured': {'label': label}},
                            'configured': {'targetKind': 'rust_test rule', 'testSize': 'SMALL',
-                                          'tag': ['gat-test-priority'] if priority else []}})
+                                          'tag': tags}})
         events.append({'finished': {'overallSuccess': True}})
         fixture = self.root / 'events.jsonl'
         fixture.write_text('\n'.join(map(json.dumps, events)))
