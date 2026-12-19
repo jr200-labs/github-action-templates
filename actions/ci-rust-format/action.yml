@@ -31,7 +31,7 @@ runs:
         docker buildx build "${args[@]}" --progress=plain --output=type=cacheonly \
           --build-arg "RUST_BUILDER_IMAGE=$RUST_BUILDER_IMAGE" --file - . <<'DOCKERFILE'
         # syntax=docker/dockerfile:1.29
-        ARG RUST_BUILDER_IMAGE
+        ARG RUST_BUILDER_IMAGE=scratch
         FROM ${RUST_BUILDER_IMAGE}
         WORKDIR /src
         RUN --network=none --mount=type=bind,target=/src \

@@ -16,7 +16,7 @@ RUN rustup default | cut -d ' ' -f 1 > rustup-toolchain \
     && rm -rf /tmp/gat-seed /tmp/gat-seed-* /tmp/install-ci-bazel.sh
 RUN --network=none bazel --batch --output_base=/tmp/gat-probe build -c opt --lockfile_mode=error \
         --repository_cache=/opt/gat/toolchain-cache --symlink_prefix=/tmp/gat-probe- \
-        --repository_disable_download --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect \
+        --repository_disable_download --noexperimental_collect_system_network_usage --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect \
         --output_groups=+clippy_checks //:probe \
     && /tmp/gat-probe-bin/probe \
     && rm -rf /tmp/gat-probe /tmp/gat-probe-*
