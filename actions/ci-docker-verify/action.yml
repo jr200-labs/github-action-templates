@@ -40,7 +40,7 @@ runs:
 
     - name: Select the runner Bazel cache
       id: runner-bazel
-      uses: jr200-labs/github-action-templates/actions/docker-bazel-cache@master
+      uses: jr200-labs/github-action-templates/actions/docker-bazel-cache@shared-v0.1.148
 
     - name: Read image cache settings
       id: image-cache
@@ -134,7 +134,7 @@ runs:
     - name: Configure Zot workload authentication
       id: staging-oidc
       if: steps.release-candidate.outputs.path != '' && env.DOCKER_STAGING_OIDC == 'true'
-      uses: jr200-labs/github-action-templates/actions/zot-release-login@master
+      uses: jr200-labs/github-action-templates/actions/zot-release-login@shared-v0.1.148
       with:
         registry: ${{ env.DOCKER_STAGING_REGISTRY }}
 
