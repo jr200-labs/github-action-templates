@@ -124,6 +124,7 @@
     {
       "description": "Private git Python dependencies use repository package names, while uv's --upgrade-package expects Python distribution names. Keep dependencies published by this organization out of mixed PyPI groups and skip Renovate's automatic artifact updater; the shared uv lock postUpgradeTask below regenerates uv.lock with plain `uv lock`. Consumers from other organizations can add their namespaces in their repository-owned Renovate config.",
       "matchManagers": ["custom.regex"],
+      "matchDepTypes": ["python"],
       "matchPackageNames": ["jr200-labs/**"],
       "groupName": "private git Python dependencies",
       "groupSlug": "private-git-python",
