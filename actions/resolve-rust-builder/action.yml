@@ -11,5 +11,4 @@ runs:
       shell: bash
       env:
         GAT_RELEASE_TOKEN: ${{ github.token }}
-        GAT_RUST_BUILDER_REGISTRY: ${{ vars.GAT_RUST_BUILDER_REGISTRY || vars.DOCKER_STAGING_OIDC_REGISTRY || 'ghcr.io' }}
       run: bash "$GITHUB_ACTION_PATH/resolve.sh"
