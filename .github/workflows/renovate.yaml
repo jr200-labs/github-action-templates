@@ -259,8 +259,12 @@ jobs:
             echo "::error::Renovate base config not found: $BASE_CONFIG"
             exit 1
           }
-          jq --argjson dependencies "$dependencies" '
-            .pruneStaleBranches = false
+          # Renovate loads the repository config itself. Copying it into the
+          # global config appends custom managers twice, inflating group sizes.
+          # Preserve an explicitly supplied alternative configuration.
+          jq --arg base "$BASE_CONFIG" --argjson dependencies "$dependencies" '
+            (if $base == "renovate.json" or $base == "./renovate.json" then {} else . end)
+            | .pruneStaleBranches = false
             | .packageRules = ((.packageRules // []) + [
               {
                 "description": "Publication-triggered run: exclude unrelated dependency names while preserving existing policy for selected dependencies.",
