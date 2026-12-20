@@ -371,6 +371,45 @@ if GH_CALLS="$TMPDIR/gh-calls" GH_EXISTING_SHA=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 fi
 grep -q 'already points to' "$TMPDIR/tag-conflict.stdout"
 
+# Take the top-level digest only and never overwrite an existing publication.
+(
+  export PATH="$TMPDIR/bin:$PATH" GITHUB_OUTPUT="$TMPDIR/output" GH_CALLS="$TMPDIR/created"
+  export IMAGE_TAG=v1.17.5 REGISTRY_IMAGE=ghcr.io/example-org/runtime PREFIX=runtime-image
+  export GITHUB_REPOSITORY=example-org/images SOURCE_SHA=a2b237a239a0e65c31149eff6dc8a21722c80cc1
+  export EXPECTED="sha256:$(printf '%064d' 1)"
+  yq -r '.jobs.publish.steps[] | select(.id == "inspected").run' "$reusable" > "$TMPDIR/inspect"
+  yq -r '.jobs.publish.steps[] | select(.name == "Record published image pin").run' "$reusable" > "$TMPDIR/pin"
+  cat > "$TMPDIR/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+printf 'Digest: %s\n  Digest: ignored-child\n' "$REPORT"
+EOF
+  cat > "$TMPDIR/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  *matching-refs/tags/runtime-image-pin-v1.17.5%2Bsha256.*) echo "$REFS" ;;
+  *"POST "*"/git/refs "*) echo "$*" >> "$GH_CALLS" ;;
+  *) exit 2 ;;
+esac
+EOF
+  REPORT="$EXPECTED" bash "$TMPDIR/inspect"
+  export DIGEST
+  DIGEST=$(cut -d= -f2 "$GITHUB_OUTPUT")
+  [[ "$DIGEST" == "$EXPECTED" ]]
+  for invalid in bad "sha256:$(printf '%064d' 2)"; do
+    if REPORT="$invalid" bash "$TMPDIR/inspect"; then exit 1; fi
+  done
+  ref="refs/tags/runtime-image-pin-v1.17.5+sha256.${EXPECTED#sha256:}"
+  REFS='[]' bash "$TMPDIR/pin"
+  grep -Fq "ref=$ref -f sha=$SOURCE_SHA" "$GH_CALLS"
+  export REFS
+  REFS=$(jq -cn --arg ref "$ref" --arg sha "$SOURCE_SHA" '[{$ref,object:{$sha}}]')
+  bash "$TMPDIR/pin"
+  if SOURCE_SHA=other bash "$TMPDIR/pin"; then exit 1; fi
+  if DIGEST="sha256:$(printf '%064d' 3)" bash "$TMPDIR/pin"; then exit 1; fi
+  if DIGEST=bad bash "$TMPDIR/pin"; then exit 1; fi
+  [[ $(wc -l < "$GH_CALLS") == 1 ]]
+)
+
 timings_script="$TMPDIR/collect-build-timings.sh"
 yq -r '.jobs.publish.steps[] | select(.id == "build-timings").run' "$reusable" > "$timings_script"
 printf '<html>Compiler timings</html>\n' > "$TMPDIR/expected.html"

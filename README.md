@@ -526,3 +526,17 @@ trigger, and `GAT_INTEGRATION_SELECTION` carries the optional manual
 selection as data. Write failure evidence to `GAT_INTEGRATION_ARTIFACTS`;
 CI retains that directory for five days on failure. The job has a 25-minute
 timeout.
+
+### Published image pins
+
+For a versioned image with an explicit `success-tag-prefix`, the Docker
+publisher records the top-level manifest digest in a second Git tag on the
+same source commit. For example, a prefix of `runtime-image` produces
+`runtime-image-v1.2.3` and `runtime-image-pin-v1.2.3+sha256.<64 lowercase hex digits>`.
+The second tag carries the digest as SemVer build metadata. Read the
+digest from the tag name. The target commit identifies the source code.
+
+Consumers can use Renovate's GitHub tags datasource with repository read
+access. Match the entire pin tag, require a full digest and keep existing
+pins when the tag is absent. A retry must agree with the published digest
+and source. Publish a new version to change either.

@@ -129,6 +129,9 @@ env:
 jobs:
   publish:
     name: Build and publish image
+    concurrency:
+      group: publish-image-${{ inputs.registry_name }}-${{ inputs.image_name || github.repository }}-${{ inputs.tag }}
+      cancel-in-progress: false
     runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].heavy || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
 
     steps:
@@ -560,7 +563,21 @@ jobs:
             "${sources[@]}"
 
       - name: Inspect image
-        run: docker buildx imagetools inspect "${REGISTRY_IMAGE}:${{ inputs.tag }}"
+        id: inspected
+        env:
+          IMAGE_TAG: ${{ inputs.tag }}
+          EXPECTED: ${{ inputs.verified-source != '' && steps.verified.outputs.digest || '' }}
+        run: |
+          set -euo pipefail
+          report=$(docker buildx imagetools inspect "${REGISTRY_IMAGE}:${IMAGE_TAG}")
+          printf '%s\n' "$report"
+          # Only the top-level descriptor identifies the published image.
+          digest=$(awk '/^Digest:/ {print $2}' <<<"$report")
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ && ( -z "$EXPECTED" || "$digest" == "$EXPECTED" ) ]] || {
+            echo "::error::Missing or unexpected published manifest digest"
+            exit 1
+          }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       - name: Publish image success tag
         if: startsWith(inputs.tag, 'v') && inputs.source-sha != ''
@@ -624,6 +641,32 @@ jobs:
             echo "::warning::Failed to publish $success_tag on attempt $attempt; retrying in ${delay}s"
             sleep "$delay"
           done
+
+      - name: Record published image pin
+        if: startsWith(inputs.tag, 'v') && inputs.source-sha != '' && inputs.success-tag-prefix != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_TAG: ${{ inputs.tag }}
+          SOURCE_SHA: ${{ inputs.source-sha }}
+          PREFIX: ${{ inputs.success-tag-prefix }}
+          DIGEST: ${{ steps.inspected.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 0
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          stem="${PREFIX}-pin-${IMAGE_TAG}+sha256."
+          ref="refs/tags/${stem}${DIGEST#sha256:}"
+          api="repos/$GITHUB_REPOSITORY/git"
+          encoded=$(jq -rn --arg stem "$stem" '$stem | @uri')
+          existing=$(gh api "$api/matching-refs/tags/$encoded")
+          if jq -e 'type == "array" and length == 0' <<<"$existing" >/dev/null; then
+            gh api --method POST "$api/refs" -f ref="$ref" -f sha="$SOURCE_SHA" >/dev/null
+          elif ! jq -e --arg ref "$ref" --arg sha "$SOURCE_SHA" \
+            'length == 1 and .[0].ref == $ref and .[0].object.sha == $sha' <<<"$existing" >/dev/null; then
+            echo "::error::Conflicting image pin for $PREFIX $IMAGE_TAG"
+            exit 1
+          fi
+          echo "Verified $ref at $SOURCE_SHA"
 
       - name: Collect Docker build timing reports
         id: build-timings
