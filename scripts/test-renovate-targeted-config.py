@@ -33,9 +33,10 @@ def matches(patterns, name):
 
 
 class TargetedConfigTest(unittest.TestCase):
-    def generate(self, dependencies):
+    def generate(self, dependencies, filename="base.json"):
         base = {
             "extends": ["github>example/preset"],
+            "customManagers": [{"customType": "regex"}],
             "packageRules": [
                 {"matchManagers": ["helm-values"], "enabled": False},
                 {"matchDepNames": ["blocked"], "enabled": False},
@@ -44,11 +45,11 @@ class TargetedConfigTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / ".renovate-out").mkdir()
-            (root / "base.json").write_text(json.dumps(base))
+            (root / filename).write_text(json.dumps(base))
             environment = dict(
                 os.environ,
                 DEPENDENCY_NAMES=json.dumps(dependencies),
-                BASE_CONFIG="base.json",
+                BASE_CONFIG=filename,
                 GITHUB_WORKSPACE=directory,
                 GITHUB_OUTPUT=str(root / "output"),
             )
@@ -68,10 +69,24 @@ class TargetedConfigTest(unittest.TestCase):
                 "config-file=.renovate-out/targeted-config.json",
                 (root / "output").read_text(),
             )
+        if filename == "renovate.json":
+            return generated
+        self.assertEqual(generated["customManagers"], base["customManagers"])
         self.assertEqual(generated["extends"], base["extends"])
         self.assertEqual(generated["packageRules"][:2], base["packageRules"])
         self.assertFalse(generated["pruneStaleBranches"])
         return generated["packageRules"][2:]
+
+    def test_default_config_does_not_duplicate_repository_managers(self):
+        overlay = self.generate(["example/widget"], "renovate.json")
+        self.assertNotIn("customManagers", overlay)
+        self.assertNotIn("extends", overlay)
+        self.assertFalse(overlay["pruneStaleBranches"])
+        self.assertEqual(len(overlay["packageRules"]), 1)
+        rule = overlay["packageRules"][0]
+        self.assertFalse(rule["enabled"])
+        self.assertTrue(matches(rule["matchDepNames"], "other/widget"))
+        self.assertFalse(matches(rule["matchDepNames"], "example/widget"))
 
     def test_targeting_does_not_reenable_a_disabled_scanner(self):
         filters = self.generate(["ghcr.io/example/widget", "blocked"])
