@@ -120,7 +120,7 @@ jobs:
           key: ${{ steps.golangci-cache.outputs.cache-primary-key }}
 
       - name: Lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           skip-cache: ${{ env.GAT_MANAGED_CACHE }}
           install-mode: none
