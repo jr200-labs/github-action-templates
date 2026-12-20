@@ -43,68 +43,116 @@ gh auth status >/dev/null 2>&1 || {
   exit 2
 }
 
-request_id="wizard-$(date +%s)-$$"
-echo "Checking package access as ${target_repository}'s GITHUB_TOKEN..."
-if ! gh workflow run package-access-drift.yaml \
-  --repo "$target_repository" \
-  --field runner=configured \
-  --field request_id="$request_id"; then
-  echo "Could not start the package-access-drift workflow." >&2
+workflow=.github/workflows/package-access-drift.yaml
+repo_api="repos/$target_repository"
+default_branch="$(gh api "$repo_api" --jq .default_branch)"
+head="$(git rev-parse HEAD)"
+branch="$(git branch --show-current)"
+if [[ -z "$branch" ]] || ! git ls-files --error-unmatch -- "$config" "$workflow" >/dev/null || ! git diff --quiet HEAD -- "$config" "$workflow"; then
+  echo "Check out a branch with committed package settings before verifying." >&2
   exit 2
 fi
 
-run_id=
-run_url=
-for _ in {1..30}; do
-  runs="$(gh run list \
+# A new workflow cannot be dispatched until it exists on the default branch.
+# Only reuse a same-repository PR run for this exact revision and workflow.
+pr_run=
+if [[ "$branch" != "$default_branch" ]]; then
+  pr_run="$(gh api "$repo_api/actions/runs?event=pull_request&head_sha=$head&per_page=100" |
+    jq -c --arg path "$workflow" --arg repo "$target_repository" --arg branch "$branch" --arg sha "$head" '
+      first(.workflow_runs[] | select(.path == $path and .head_repository.full_name == $repo
+        and .head_branch == $branch and .head_sha == $sha and .event == "pull_request")) // empty')"
+  if [[ -z "$pr_run" ]]; then
+    echo "No package access PR check for $branch at $head. Push the config and open a PR, or use $default_branch after merge." >&2
+    exit 2
+  fi
+else
+  remote_head="$(gh api "$repo_api/commits/$default_branch" --jq .sha)"
+  [[ "$head" == "$remote_head" ]] || { echo "Update $default_branch before verifying." >&2; exit 2; }
+fi
+
+dispatch_check() {
+  request_id="wizard-$(date +%s)-$$-$RANDOM"
+  echo "Checking package access as ${target_repository}'s GITHUB_TOKEN..."
+  if ! gh workflow run package-access-drift.yaml \
     --repo "$target_repository" \
-    --workflow package-access-drift.yaml \
-    --event workflow_dispatch \
-    --limit 20 \
-    --json databaseId,displayTitle,url)"
-  run_id="$(jq -r --arg title "package-access-drift (${request_id})" \
-    'first(.[] | select(.displayTitle == $title) | .databaseId) // empty' <<<"$runs")"
-  run_url="$(jq -r --arg title "package-access-drift (${request_id})" \
-    'first(.[] | select(.displayTitle == $title) | .url) // empty' <<<"$runs")"
-  [[ -n "$run_id" ]] && break
-  sleep 1
-done
+    --field request_id="$request_id"; then
+    echo "Could not start the package-access-drift workflow." >&2
+    exit 2
+  fi
 
-if [[ -z "$run_id" ]]; then
-  echo "Could not find the package access check started by this wizard." >&2
-  exit 2
-fi
+  run_id=
+  run_url=
+  for _ in {1..30}; do
+    runs="$(gh run list \
+      --repo "$target_repository" \
+      --workflow package-access-drift.yaml \
+      --event workflow_dispatch \
+      --limit 20 \
+      --json databaseId,displayTitle,url)"
+    run_id="$(jq -r --arg title "package-access-drift (${request_id})" \
+      'first(.[] | select(.displayTitle == $title) | .databaseId) // empty' <<<"$runs")"
+    run_url="$(jq -r --arg title "package-access-drift (${request_id})" \
+      'first(.[] | select(.displayTitle == $title) | .url) // empty' <<<"$runs")"
+    [[ -n "$run_id" ]] && break
+    sleep 1
+  done
 
-set +e
-gh run watch "$run_id" --repo "$target_repository" --exit-status
-watch_status=$?
-set -e
+  if [[ -z "$run_id" ]]; then
+    echo "Could not find the package access check started by this wizard." >&2
+    exit 2
+  fi
+}
 
-conclusion="$(gh run view "$run_id" --repo "$target_repository" --json conclusion --jq .conclusion)"
-if [[ "$watch_status" -eq 0 && "$conclusion" == success ]]; then
+check_access() {
+  if [[ -n "$pr_run" ]]; then
+    run_id="$(jq -r .id <<<"$pr_run")"
+    run_url="$(jq -r .html_url <<<"$pr_run")"
+    if [[ "$(jq -r .status <<<"$pr_run")" == completed ]]; then
+      attempt="$(jq -r .run_attempt <<<"$pr_run")"
+      gh run rerun "$run_id" --repo "$target_repository"
+      for _ in {1..30}; do
+        current="$(gh api "$repo_api/actions/runs/$run_id" --jq .run_attempt)"
+        if [[ "$current" -gt "$attempt" ]]; then break; fi
+        sleep 1
+      done
+      [[ "$current" -gt "$attempt" ]] || { echo "Timed out waiting for $run_url" >&2; exit 2; }
+    fi
+  else
+    dispatch_check
+  fi
+  set +e
+  gh run watch "$run_id" --repo "$target_repository" --exit-status
+  watch_status=$?
+  set -e
+
+  conclusion="$(gh run view "$run_id" --repo "$target_repository" --json conclusion --jq .conclusion)"
+  if [[ "$watch_status" -eq 0 && "$conclusion" == success ]]; then
+    echo
+    echo "Package access is in sync. No changes are needed."
+    exit 0
+  fi
+
+  if [[ "$conclusion" != failure ]]; then
+    echo "Package access could not be verified: workflow concluded '${conclusion:-unknown}'." >&2
+    [[ -n "$run_url" ]] && echo "Check run: $run_url" >&2
+    exit 2
+  fi
+
+  failed_log="$(gh run view "$run_id" --repo "$target_repository" --log-failed 2>&1 || true)"
+  if ! grep -q 'DRIFT:' <<<"$failed_log"; then
+    echo "Package access could not be verified because the workflow failed before reporting drift." >&2
+    [[ -n "$run_url" ]] && echo "Check run: $run_url" >&2
+    [[ -n "$failed_log" ]] && printf '%s\n' "$failed_log" >&2
+    exit 2
+  fi
+
   echo
-  echo "Package access is in sync. No changes are needed."
-  exit 0
-fi
+  echo "Package access drift detected by ${target_repository}'s GITHUB_TOKEN."
+  [[ -n "$run_url" ]] && echo "Check run: $run_url"
+  grep -F 'DRIFT:' <<<"$failed_log"
+}
 
-if [[ "$conclusion" != failure ]]; then
-  echo "Package access could not be verified: workflow concluded '${conclusion:-unknown}'." >&2
-  [[ -n "$run_url" ]] && echo "Check run: $run_url" >&2
-  exit 2
-fi
-
-failed_log="$(gh run view "$run_id" --repo "$target_repository" --log-failed 2>&1 || true)"
-if ! grep -q 'DRIFT:' <<<"$failed_log"; then
-  echo "Package access could not be verified because the workflow failed before reporting drift." >&2
-  [[ -n "$run_url" ]] && echo "Check run: $run_url" >&2
-  [[ -n "$failed_log" ]] && printf '%s\n' "$failed_log" >&2
-  exit 2
-fi
-
-echo
-echo "Package access drift detected by ${target_repository}'s GITHUB_TOKEN."
-[[ -n "$run_url" ]] && echo "Check run: $run_url"
-printf '%s\n' "$failed_log"
+check_access
 
 settings_url() {
   local owner_kind="$1" owner="$2" package_type="$3" package_name="$4"
@@ -115,7 +163,10 @@ settings_url() {
     "$owner_path" "$owner" "$package_type" "$package_path"
 }
 
-jq -c '.packages[]' <<<"$config_json" | while IFS= read -r package; do
+interactive=false
+if [[ -t 0 && -t 1 && -z "${CI:-}" ]]; then interactive=true; fi
+repairs=0
+while IFS= read -r package; do
   owner="$(jq -r '.owner' <<<"$package")"
   owner_kind="$(jq -r '.owner_kind' <<<"$package")"
   package_type="$(jq -r '.package_type' <<<"$package")"
@@ -124,6 +175,9 @@ jq -c '.packages[]' <<<"$config_json" | while IFS= read -r package; do
   visibility="$(jq -r '.visibility' <<<"$package")"
   url="$(settings_url "$owner_kind" "$owner" "$package_type" "$package_name")"
 
+  grant="DRIFT: ${target_repository}'s token cannot read ${owner}/${package_name} (HTTP "
+  if ! grep -Fq "$grant" <<<"$failed_log"; then continue; fi
+  repairs=$((repairs + 1))
   cat <<EOF
 
 Package: ${owner}/${package_name} (${package_type})
@@ -136,19 +190,28 @@ Required Actions access: ${target_repository} — Read
 4. Keep the package visibility set to "${visibility}".
 EOF
 
-  if [[ -t 1 && -z "${CI:-}" ]]; then
+  if "$interactive"; then
     if command -v open >/dev/null; then
       open "$url" >/dev/null 2>&1 || true
     elif command -v xdg-open >/dev/null; then
       xdg-open "$url" >/dev/null 2>&1 || true
     fi
+    read -r -p "Save the grant, then press Enter to continue. " _
   fi
-done
+done < <(jq -c '.packages[]' <<<"$config_json")
 
-cat <<'EOF'
-
-After saving the settings, run this wizard again to verify the change with
-this repository's GITHUB_TOKEN.
-EOF
-
+if (( repairs == 0 )); then
+  echo "Check the reported drift. No missing grant was identified." >&2
+  exit 1
+fi
+if "$interactive"; then
+  echo "Verifying saved settings with the repository token..."
+  if [[ -n "$pr_run" ]]; then
+    pr_run="$(gh api "$repo_api/actions/runs/$run_id")"
+  fi
+  check_access
+  echo "Package access still differs from the configuration." >&2
+else
+  echo "Run this wizard again after saving the settings to verify access."
+fi
 exit 1
