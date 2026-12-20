@@ -79,3 +79,36 @@ grep -Fq 'PR title attribution check: skipped (Renovate)' "$commit_workflow"
 grep -Fq 'Commit attribution checks: skipped (Renovate)' "$commit_workflow"
 grep -Fq 'cog verify --file "${title_file}"' "$commit_workflow"
 grep -Fq 'cog check "${range}"' "$commit_workflow"
+
+# Run the actual PR branch against a repository with a nonconventional root.
+# A recording verifier keeps this test independent of the runner's Cog install.
+(
+    git init -q "$TMPDIR/history"
+    cd "$TMPDIR/history"
+    git config user.name 'Test Author'
+    git config user.email 'test@example.org'
+    git commit -qm 'first commit' --allow-empty
+    base=$(git rev-parse HEAD)
+    git commit -qm 'feat: add example' --allow-empty
+    check_pr() {
+        sed -n '/^      - name: Check commits$/,/^          range=""$/p' "$commit_workflow" |
+            sed -n '/^          set -euo pipefail/,$p' |
+            sed "s/\${{ github.event_name }}/pull_request/g; s/\${{ github.event.pull_request.base.sha }}/$base/g; s/\${{ github.event.pull_request.head.sha }}/$(git rev-parse HEAD)/g" |
+            bash
+    }
+    cog() {
+        [[ "$1" == verify && "$2" == --file ]] || return 1
+        cat "$3" >> "$TMPDIR/checked"
+        grep -q '^feat: ' "$3"
+    }
+    export -f cog
+    export TMPDIR
+    check_pr
+    test "$(cat "$TMPDIR/checked")" = 'feat: add example'
+    git commit -qm 'invalid subject' --allow-empty
+    git commit -qm 'feat: add another example' --allow-empty
+    if check_pr > "$TMPDIR/invalid-result" 2>&1; then
+        echo 'Expected invalid intermediate PR commit to fail' >&2
+        exit 1
+    fi
+)

@@ -96,7 +96,20 @@ jobs:
           set -euo pipefail
 
           if [ "${{ github.event_name }}" = "pull_request" ]; then
-            cog check "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+            # Cog can include the root commit when it is the range base.
+            # Let Git select the exact PR commits and verify each full message.
+            range="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+            commits="$(git rev-list --reverse "${range}")"
+            message_file="$(mktemp)"
+            trap 'rm -f "${message_file}"' EXIT
+            while IFS= read -r sha; do
+              [[ -n "$sha" ]] || continue
+              git log -1 --format=%B "$sha" > "${message_file}"
+              cog verify --file "${message_file}" || {
+                echo "::error::Invalid commit message in $sha"
+                exit 1
+              }
+            done <<< "$commits"
             exit 0
           fi
 
