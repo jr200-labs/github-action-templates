@@ -540,3 +540,13 @@ Consumers can use Renovate's GitHub tags datasource with repository read
 access. Match the entire pin tag, require a full digest and keep existing
 pins when the tag is absent. A retry must agree with the published digest
 and source. Publish a new version to change either.
+
+### Helm OCI releases
+
+For a single-component release, enable the `helm-oci` group and put the
+relative path of one chart (for example `charts/example`) in
+`.github/helm-oci.txt`. Match its directory and chart name. The shared
+release dispatch packages that tag as X.Y.Z and publishes to
+`oci://ghcr.io/<owner>/charts/<name>` using the workflow token. The manual
+trigger accepts the same stable release tag. For public consumers, enable
+public visibility on the package and verify an anonymous pull.
