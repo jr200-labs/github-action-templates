@@ -1,0 +1,3 @@
+# One chart per release, selected in .github/helm-oci.txt.
+includes:
+  - publish-helm-oci
