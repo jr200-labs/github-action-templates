@@ -160,6 +160,11 @@
         "executionMode": "update",
         "workingDirTemplate": "{{{packageFileDir}}}"
       }
+    },
+    {
+      "description": "Only the shared release sync may update files copied from GAT.",
+      "matchFileNames": [".shared/**"],
+      "enabled": false
     }
   ],
   "customManagers": [

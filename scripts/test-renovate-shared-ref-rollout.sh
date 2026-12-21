@@ -12,6 +12,16 @@ consumer_workflow="$ROOT/consumers/workflows/renovate.yaml"
 
 self_workflow="$ROOT/.github/workflows/renovate-self.yaml"
 
+# Disable ordinary updates to generated files without disabling the release pin.
+jq -e '
+  (.packageRules[-1] | .matchFileNames == [".shared/**"] and .enabled == false)
+  and any(.packageRules[]; .groupSlug == "shared-workflow-ref" and .enabled != false)
+  and any(.customManagers[] | select(.depNameTemplate == "jr200-labs/github-action-templates") | .managerFilePatterns[]; .[1:-1] as $pattern | ".github/.shared-config.yaml" | test($pattern))
+' "$config" >/dev/null || {
+    echo "Protect .shared/ and keep shared release updates enabled" >&2
+    exit 1
+}
+
 # Python transitive updates need an independent refresh path. Keep the schedule
 # compatible with a once-daily caller instead of the default pre-4am window.
 jq -e '.lockFileMaintenance.enabled == false and
