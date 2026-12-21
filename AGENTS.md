@@ -84,7 +84,6 @@ Current groups:
 | `oci-artifact` | publish-oci-artifact | repo publishes a generic OCI artifact bundle to GHCR on release |
 | `artifact-renovate` | renovate-artifact-published | repo runs targeted Renovate when a configured package or artifact is published |
 | `package-access` | package-access-drift | repo consumes private GitHub packages with granular Actions access |
-| `drift-check-rulesets` | drift-check-rulesets | one consumer per org watches its own ruleset state |
 
 ## macOS app release bundles
 
@@ -280,8 +279,8 @@ Roll out in this order: merge and release the shared changes; update consumer
 shared refs and sync callers; verify the guard passes; then require the check
 `lint-workflow-runners / lint-workflow-runners` in branch rulesets. Requiring it
 before callers are installed blocks merges. A PR check protects merges but
-cannot prevent another PR job from being scheduled first. The trunk-protect ruleset template requires this check; reconcile that
-ruleset only after consumers install it. An organization that forbids hosted
+cannot prevent another PR job from being scheduled first. Configure the organisation policy in Charter to require this
+check only after consumers install it. An organization that forbids hosted
 execution also needs platform-level controls. A zero-dollar Actions budget with
 usage stopped at the limit blocks paid usage beyond the included quota; it does
 not block consumption of the included minutes. Agent instructions alone do not
