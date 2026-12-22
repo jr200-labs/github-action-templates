@@ -1,14 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["github>jr200-labs/github-action-templates"],
-  "packageRules": [
-    {
-      "description": "Keep the GHCR chart publisher on Helm 3 until Helm 4 OCI tag publication is verified.",
-      "matchFileNames": [".github/workflows/publish_helm_oci.yaml"],
-      "matchPackageNames": ["helm/helm"],
-      "allowedVersions": "<4.0.0"
-    }
-  ],
   "pre-commit": {
     "enabled": true,
     "managerFilePatterns": [
