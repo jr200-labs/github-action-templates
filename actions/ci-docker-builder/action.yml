@@ -11,6 +11,7 @@ runs:
       id: managed-config
       shell: bash
       env:
+        GAT_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         DEFAULT_BRANCH_REF: refs/heads/${{ github.event.repository.default_branch }}
         PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
       run: |
@@ -19,6 +20,9 @@ runs:
           echo "BuildKit selection — per-job ($1)" >> "$GITHUB_STEP_SUMMARY"
           exit 0
         }
+        if [[ "${GAT_RUNNER_ENVIRONMENT:-}" == github-hosted ]]; then
+          isolated "GitHub-hosted runner"
+        fi
         # A dispatch selects a ref in the caller repository. Reject tags and PR refs.
         case "$GITHUB_EVENT_NAME" in
           pull_request) [[ "$PR_HEAD_REPO" == "$GITHUB_REPOSITORY" ]] || isolated "external PR" ;;

@@ -1,4 +1,5 @@
 """Promote the exact native OCI images from a successful default-branch CI run."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -114,6 +115,48 @@ def find_staged_images(repository, branch, revision, sources, platforms, registr
     return False
 
 
+def select_artifact_run(env):
+    revision = env['RELEASE_SHA']
+    if not SHA.fullmatch(revision):
+        raise ValueError('Invalid release revision')
+
+    def select(run):
+        attempt = run.get('run_attempt')
+        if type(attempt) is not int or attempt < 1:
+            return False
+        with open(env['GITHUB_OUTPUT'], 'a') as out:
+            print(f"run-id={run['id']}", file=out)
+            print(f"attempt={attempt}", file=out)
+        return True
+
+    found, _ = find_candidate(env['GITHUB_REPOSITORY'], env['DEFAULT_BRANCH'], revision, select)
+    if not found:
+        raise ValueError('A successful default-branch image build is required for this release')
+
+
+def publish_artifacts(directory, owner, revision, sources, platforms):
+    if platforms not in (['linux/amd64'], ['linux/arm64']):
+        raise ValueError('Image artifacts require one native release platform')
+    arch = platforms[0].split('/')[1]
+    for entry in sources:
+        name = entry['name']
+        if not re.fullmatch(r'[a-z0-9]+(?:[._/-][a-z0-9]+)*', name):
+            raise ValueError('Invalid image name')
+        path = Path(directory) / hashlib.sha256(name.encode()).hexdigest()
+        proof = json.loads((path / 'proof.json').read_text())
+        digest = proof['digest']
+        if (proof['name'] != name or proof['revision'] != revision or proof['architecture'] != arch
+                or not DIGEST.fullmatch(digest)):
+            raise ValueError('Image proof differs from release identity')
+        ref = f'ghcr.io/{owner.lower()}/{name}:verified-{revision}-{arch}'
+        subprocess.run(['oras', 'cp', '--from-oci-layout', f'{path}/image@{digest}', ref], check=True)
+        descriptor = json.loads(subprocess.check_output(
+            ['oras', 'manifest', 'fetch', '--descriptor', ref], text=True))
+        if descriptor['digest'] != digest:
+            raise ValueError('Published image differs from verified digest')
+        entry.update({'verified-architecture': arch, 'verified-digest': digest})
+
+
 def main(env):
     matrix = json.loads(env['IMAGE_MATRIX'])
     revision = env['RELEASE_SHA']
@@ -138,9 +181,12 @@ def main(env):
     if not isinstance(platforms, list):
         raise ValueError('Invalid Zot release platform selection')
     repository, branch = env['GITHUB_REPOSITORY'], env['DEFAULT_BRANCH']
-    if not registry:
+    if env.get('GAT_VERIFIED_DIRECTORY'):
+        publish_artifacts(env['GAT_VERIFIED_DIRECTORY'], env['GITHUB_REPOSITORY_OWNER'],
+                          revision, sources, platforms)
+    elif not registry:
         raise ValueError('Zot staging registry is required')
-    if not find_staged_images(repository, branch, revision, sources, platforms, registry):
+    elif not find_staged_images(repository, branch, revision, sources, platforms, registry):
         return 1
     with open(env['GITHUB_OUTPUT'], 'a') as out:
         print(f'matrix={json.dumps(matrix, separators=(",", ":"))}', file=out)
@@ -159,4 +205,6 @@ def check_eligibility(env):
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['artifact']:
+        sys.exit(select_artifact_run(os.environ))
     sys.exit(check_eligibility(os.environ) if sys.argv[1:] == ['eligible'] else main(os.environ))

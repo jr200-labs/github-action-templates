@@ -140,6 +140,26 @@ YAML
     echo 'Warm image verification rebuilt the Rust fixture' >&2
     exit 1
   fi
+  # The hosted handoff must contain the exact manifest named by the build.
+  (
+    export GAT_HOSTED_ARTIFACT=true GAT_DOCKER_RELEASE_CANDIDATES="$fixture/candidate"
+    export GITHUB_REPOSITORY=example/fixture GITHUB_SERVER_URL=https://github.com RUNNER_ARCH=X64
+    GITHUB_SHA=$(git rev-parse HEAD)
+    export GITHUB_SHA
+    verify_bundle hosted.log
+    python3 - <<'PYTHON'
+import hashlib, json, os
+from pathlib import Path
+
+directory = Path(os.environ['GAT_DOCKER_RELEASE_CANDIDATES']) / hashlib.sha256(b'fixture').hexdigest()
+proof = json.loads((directory / 'proof.json').read_text())
+assert proof['revision'] == os.environ['GITHUB_SHA']
+assert proof['architecture'] == 'amd64'
+digest = proof['digest'].removeprefix('sha256:')
+manifest = directory / 'image' / 'blobs' / 'sha256' / digest
+assert hashlib.sha256(manifest.read_bytes()).hexdigest() == digest
+PYTHON
+  )
   echo 00 > marker
   verify_bundle concurrent-one.log &
   first=$!
