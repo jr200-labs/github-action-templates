@@ -14,17 +14,18 @@ runs:
     - id: eligible
       shell: bash
       env:
+        MANAGED: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
         GAT_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         GH_TOKEN: ${{ github.token }}
       run: |
-        if [[ "$GAT_RUNNER_ENVIRONMENT" == github-hosted && -f .github/images.yaml ]] &&
+        if [[ "$MANAGED" == false && "$GAT_RUNNER_ENVIRONMENT" == github-hosted && -f .github/images.yaml ]] &&
            yq -e 'has("rust") and ."ci-release-handoff" == "github-artifact"' .github/images.yaml >/dev/null; then
           python3 "$GITHUB_ACTION_PATH/promote.py" artifact
         else
           python3 "$GITHUB_ACTION_PATH/promote.py" eligible
         fi
     - uses: actions/download-artifact@v8
-      if: steps.eligible.outputs.run-id != ''
+      if: vars.GAT_MANAGED_CACHE != 'true' && vars.DOCKER_STAGING_OIDC_REGISTRY == '' && steps.eligible.outputs.run-id != ''
       with:
         github-token: ${{ github.token }}
         run-id: ${{ steps.eligible.outputs.run-id }}

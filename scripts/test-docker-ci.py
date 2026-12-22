@@ -951,16 +951,19 @@ sys.exit(int(os.environ['BAZEL_STATUS']))
             ['yq', '-r', '.runs.steps[] | select(.id == "image-cache").run', str(action)], text=True)
         catalog = self.root / '.github/images.yaml'
         output = self.root / 'cache-output'
-        for runner, enabled in [('self-hosted', True), ('github-hosted', False), ('github-hosted', True)]:
+        cases = [('self-hosted', True, 'false'), ('github-hosted', False, 'false'),
+                 ('github-hosted', True, 'true'), ('github-hosted', True, 'false')]
+        for runner, enabled, managed in cases:
             data = {'rust': {}, 'images': [], 'ci-cache': True}
             if enabled:
                 data['ci-release-handoff'] = 'github-artifact'
             catalog.write_text(json.dumps(data))
             output.write_text('')
             env = dict(self.env, GAT_RUNNER_ENVIRONMENT=runner, GITHUB_OUTPUT=str(output),
+                       GAT_MANAGED_CACHE=managed, RUST_FORMAT="true",
                        RUNNER_BAZEL_MODE='remote' if runner == 'self-hosted' else '')
             subprocess.run(['bash', '-e', '-c', script], cwd=self.root, env=env, check=True)
-            expected = runner == 'github-hosted' and enabled
+            expected = runner == 'github-hosted' and enabled and managed == 'false'
             self.assertEqual('hosted=true' in output.read_text(), expected)
             self.assertEqual('bazel=disk' in output.read_text(), expected)
 

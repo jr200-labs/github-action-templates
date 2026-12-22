@@ -270,7 +270,7 @@ at the root of the Rust image catalog. Set `DOCKER_IMAGE_PLATFORMS` to the
 single native platform, such as `linux/amd64`. Use the same hosted runner
 profile for verification and publication. Pull requests restore Bazel outputs
 from Actions cache. Successful default-branch builds populate the cache and
-upload the tested OCI layouts and proofs for seven days. The publisher selects
+upload the tested OCI layouts and proofs for five days. The publisher selects
 a successful push for the release SHA and downloads its exact run attempt.
 It checks each image identity, transfers the verified digest to GHCR and
 passes it to the existing release publisher. If the artifact has expired,

@@ -54,15 +54,20 @@ runs:
       id: image-cache
       shell: bash
       env:
+        RUST_FORMAT: ${{ inputs.rust-format }}
         GAT_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         RUNNER_BAZEL_MODE: ${{ steps.runner-bazel.outputs.mode }}
       run: |
-        if [[ "${GAT_RUNNER_ENVIRONMENT:-}" == github-hosted && -f .github/images.yaml ]] &&
+        if [[ "${GAT_MANAGED_CACHE:-false}" == false && "${GAT_RUNNER_ENVIRONMENT:-}" == github-hosted && -f .github/images.yaml ]] &&
            yq -e 'has("rust") and ."ci-release-handoff" == "github-artifact"' .github/images.yaml >/dev/null; then
+          echo 'transfer=true' >> "$GITHUB_OUTPUT"
           echo 'hosted=true' >> "$GITHUB_OUTPUT"
           echo 'enabled=true' >> "$GITHUB_OUTPUT"
           echo 'bazel=disk' >> "$GITHUB_OUTPUT"
           exit 0
+        fi
+        if [[ "${RUST_FORMAT:-false}" != true ]]; then
+          echo 'transfer=true' >> "$GITHUB_OUTPUT"
         fi
         if [ -f .github/images.yaml ] && yq -e '.["ci-cache"] == true' .github/images.yaml >/dev/null; then
           echo 'enabled=true' >> "$GITHUB_OUTPUT"
@@ -107,7 +112,7 @@ runs:
         fi
 
     - name: Restore Bazel disk cache
-      if: env.GAT_MANAGED_CACHE == 'false' && (inputs.rust-format != 'true' || steps.image-cache.outputs.hosted == 'true') && steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success'
+      if: env.GAT_MANAGED_CACHE == 'false' && steps.image-cache.outputs.transfer == 'true' && steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success'
       id: bazel-cache
       uses: actions/cache/restore@v6
       continue-on-error: true
@@ -182,7 +187,7 @@ runs:
 
     - name: Build and smoke-test production images
       env:
-        GAT_BAZEL_DISK_CACHE: ${{ (inputs.rust-format != 'true' || steps.image-cache.outputs.hosted == 'true') && steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success' }}
+        GAT_BAZEL_DISK_CACHE: ${{ steps.image-cache.outputs.transfer == 'true' && steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success' }}
         GAT_BAZEL_REMOTE_CACHE: ${{ steps.runner-bazel.outputs.mode == 'remote' }}
         GAT_BAZEL_CACHE_READ_RC: ${{ steps.runner-bazel.outputs.config-file }}
         GAT_RUST_BUILDER_IMAGE: ${{ steps.rust-builder.outputs.image }}
@@ -200,13 +205,13 @@ runs:
       run: bash "$GITHUB_ACTION_PATH/run-verifier.sh"
 
     - name: Upload verified native images
-      if: steps.image-cache.outputs.hosted == 'true' && steps.release-candidate.outputs.path != ''
+      if: env.GAT_MANAGED_CACHE == 'false' && steps.image-cache.outputs.hosted == 'true' && steps.release-candidate.outputs.path != ''
       uses: actions/upload-artifact@v7
       with:
         name: docker-verified-${{ github.sha }}-${{ github.run_attempt }}
         path: ${{ steps.release-candidate.outputs.path }}
         if-no-files-found: error
-        retention-days: 7
+        retention-days: 5
         compression-level: 0
 
     - name: Save image layers
@@ -219,7 +224,7 @@ runs:
 
     - name: Export Bazel outputs from BuildKit
       if: >-
-        env.GAT_MANAGED_CACHE == 'false' && (inputs.rust-format != 'true' || steps.image-cache.outputs.hosted == 'true') && steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success' &&
+        env.GAT_MANAGED_CACHE == 'false' && steps.image-cache.outputs.transfer == 'true' && steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success' &&
         (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.ref_name == github.event.repository.default_branch && steps.bazel-cache.outputs.cache-hit != 'true' &&
         steps.bazel-cache.outputs.cache-primary-key != ''
