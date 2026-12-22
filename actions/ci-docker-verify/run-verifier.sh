@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ "${GAT_HOSTED_ARTIFACT:-}" == true ]]; then
+    export GAT_BAZEL_CACHE_WRITE_POLICY=false
+fi
 if [[ "${GAT_RUST_CI:-}" == true && "${GITHUB_REF:-}" == "${GAT_DEFAULT_BRANCH_REF:-}" &&
       ( "${GITHUB_EVENT_NAME:-}" == push || "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ) &&
       "${GAT_BAZEL_CACHE_WRITE_POLICY:-}" != false &&
