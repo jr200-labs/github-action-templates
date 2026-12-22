@@ -1,0 +1,15 @@
+name: Lint Dockerfiles with Hadolint
+description: Lint Dockerfiles with Hadolint
+runs:
+  using: composite
+  steps:
+    - name: Select shared defaults when the repository has no override
+      shell: bash
+      run: |
+        if [[ ! -f .hadolint.yaml && ! -f .hadolint.yml ]]; then
+          cp _gha_templates/shared/.hadolint.yaml .hadolint.yaml
+        fi
+    - uses: hadolint/hadolint-action@v3.5.0
+      with:
+        recursive: true
+        failure-threshold: warning

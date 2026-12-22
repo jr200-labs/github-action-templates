@@ -1,0 +1,24 @@
+name: Run Ruff checks with shared settings
+description: Run Ruff checks with shared settings
+runs:
+  using: composite
+  steps:
+    - name: Resolve Ruff version
+      shell: bash
+      run: |
+        spec=ruff==0.17.8
+        if [[ -f uv.lock ]]; then
+          version=$(yq -p=toml -r '.package[] | select(.name == "ruff") | .version' uv.lock | sort -u)
+          if [[ -n "$version" ]]; then
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            spec="ruff==$version"
+          fi
+        fi
+        echo "RUFF_SPEC=$spec" >> "$GITHUB_ENV"
+    - name: Check Python
+      shell: bash
+      run: uvx --from "$RUFF_SPEC" ruff check --config _gha_templates/shared/ruff.toml --extend-exclude _gha_templates --output-format=github .
+    - name: Check formatting
+      if: "${{ !cancelled() && env.RUFF_SPEC != '' }}"
+      shell: bash
+      run: uvx --from "$RUFF_SPEC" ruff format --config _gha_templates/shared/ruff.toml --extend-exclude _gha_templates --check .

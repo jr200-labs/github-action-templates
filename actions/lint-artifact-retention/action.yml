@@ -1,0 +1,8 @@
+name: Check workflow artifact retention
+description: Check workflow artifact retention
+runs:
+  using: composite
+  steps:
+    - name: Check workflow artifact retention
+      shell: bash
+      run: uv run --no-project --python python3 --script ./_gha_templates/scripts/lint-artifact-retention.py

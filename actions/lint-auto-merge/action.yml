@@ -1,0 +1,8 @@
+name: Check workflow auto-merge policy
+description: Check workflow auto-merge policy
+runs:
+  using: composite
+  steps:
+    - name: Check workflow auto-merge policy
+      shell: bash
+      run: _gha_templates/scripts/lint-no-auto-merge.sh .github/workflows

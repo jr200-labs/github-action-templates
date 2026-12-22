@@ -3,6 +3,10 @@ name: template-ci-uv-python
 on:
   workflow_call:
     inputs:
+      shared-pr-lint:
+        description: The shared lint job owns lightweight PR checks
+        type: boolean
+        default: false
       checkout-ref:
         description: "checkout ref (leave empty to use the event's natural ref)"
         required: false
@@ -104,6 +108,7 @@ jobs:
           echo "✓ Version matches: v${TAG}"
 
       - name: Sync shared lint config
+        if: github.event_name != 'pull_request' || !inputs.shared-pr-lint
         run: |
           mkdir -p .shared
           curl -sfL "https://raw.githubusercontent.com/jr200-labs/github-action-templates/master/shared/ruff.toml" \
@@ -113,6 +118,7 @@ jobs:
           chmod +x .shared/lint-release-please-config.sh
 
       - name: Lint release-please config
+        if: github.event_name != 'pull_request' || !inputs.shared-pr-lint
         run: |
           if [ -f release-please-config.json ] || [ -f .release-please.local.json ]; then
             .shared/lint-release-please-config.sh release-please-config.json
@@ -121,6 +127,7 @@ jobs:
           fi
 
       - name: Lint
+        if: github.event_name != 'pull_request' || !inputs.shared-pr-lint
         run: |
           uv run ruff check --config .shared/ruff.toml --output-format=github .
           uv run ruff format --config .shared/ruff.toml --check .

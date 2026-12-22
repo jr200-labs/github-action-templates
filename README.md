@@ -113,6 +113,40 @@ Conventional commits, PR metadata, workflow policies, and shared drift are
 always checked on pull requests. Scheduled hygiene workflows and
 language-specific lint in language CI continue to use their existing triggers.
 
+### One lint job per pull request
+
+New `hygiene` bootstraps use `lint / lint`. To migrate an existing repository,
+add `lint: {}` to `.github/.shared-config.yaml`, run `scripts/sync-shared` and
+commit the generated callers. Coordinate required checks with the migration
+so branch rules require `lint / lint` in place of retired names. Existing
+repositories without a `lint` mapping keep their current workflow selection.
+
+The job checks out the consumer once. Separate action steps report their
+results even if an earlier check fails. Any failure fails the job. Commits,
+PR title and metadata, auto-merge policy, runner profiles, artifact retention
+and generated workflow drift are mandatory. Scheduled maintenance runs separately.
+
+```yaml
+workflows: [hygiene, python, docker, release]
+lint:
+  version-downgrades: true
+  dockerfile: true
+  ruff: true
+  release-please: true
+```
+
+These four flags are optional booleans. Version downgrade checks default on.
+Docker groups enable recursive Hadolint, Python enables Ruff lint and format,
+and the release group or a release configuration enables Release Please lint.
+Ruff uses the version in `uv.lock` when available. Language jobs keep checks
+that need installed project dependencies, including ESLint, mypy and Go lint.
+Go, Python and Node callers delegate release configuration checks on PRs,
+and the Python caller delegates Ruff.
+
+A PR cannot switch off a check enabled on its base. Newly enabled Docker,
+Ruff and release checks run on the migration PR. Version downgrade policy
+comes from the base commit and accepts the legacy `hygiene-checks` setting.
+
 ### Managed cache policy
 
 Set the Actions variable `GAT_MANAGED_CACHE=true` once for all

@@ -125,6 +125,9 @@ fetch_workflow() {
     if [[ "$workflow" = commitlint && "$consolidate_hygiene" == true ]]; then
         yq -i '.jobs.commitlint.with."consolidated-hygiene" = true' "$staged" || return 1
     fi
+    if [[ "$unified_lint" == true && "$workflow" =~ ^ci-(go|python|node|node-size-limit)$ ]]; then
+        yq -i '.jobs.ci.with."shared-pr-lint" = true' "$staged" || return 1
+    fi
     if [[ "$workflow" = ci-docker ]]; then
         local timeout ignored
         ignored=$(yq -o=json -I=0 '.["docker-ci-paths-ignore"] // []' "$CONFIG") || return 1
@@ -364,7 +367,7 @@ is_gat_lint_pr_metadata_job() {
 cleanup_duplicate_workflow_hygiene_jobs() {
     local ci_file="${WORKFLOWS_DIR}/ci.yaml"
 
-    if has_resolved_workflow commitlint && is_gat_commitlint_job "$ci_file"; then
+    if { has_resolved_workflow commitlint || [[ "$unified_lint" == true ]]; } && is_gat_commitlint_job "$ci_file"; then
         yq -i 'del(.jobs.commitlint)' "$ci_file"
         echo "updated: ${ci_file} removed duplicate commitlint job"
     fi
@@ -410,11 +413,32 @@ if ! WORKFLOWS=$(resolve_workflows); then
 fi
 [ -z "$WORKFLOWS" ] && die "no workflows resolved"
 
-# Keep the existing required commitlint check name during the migration.
+# Persist the bootstrap default so check mode resolves the same set on a clean checkout.
+if [[ "$MODE" == bootstrap && ! -f "$WORKFLOWS_DIR/commitlint.yaml" ]] &&
+        has_resolved_workflow commitlint &&
+        yq -e 'has("lint") == false and has("consolidate-hygiene") == false' "$CONFIG" >/dev/null; then
+    yq -i '.lint = {}' "$CONFIG" || die "cannot enable unified lint"
+fi
+
+unified_lint=false
 consolidate_hygiene=false
-if yq -e '."consolidate-hygiene" == true' "$CONFIG" >/dev/null; then
+if yq -e 'has("lint")' "$CONFIG" >/dev/null 2>&1; then
+    has_resolved_workflow commitlint || die "lint requires the hygiene group"
+    yq -o=json '.lint' "$CONFIG" | jq -e '
+        type == "object" and all(to_entries[];
+          (.value | type) == "boolean" and
+          (.key as $check |
+            (["ruff", "dockerfile", "version-downgrades", "release-please"] | index($check) != null) or
+            (.value and (["commits", "pr-metadata", "auto-merge", "workflow-runners", "artifact-retention", "shared-drift"] | index($check) != null))))
+    ' >/dev/null || die "invalid lint option, non-boolean flag or disabled mandatory check"
+    unified_lint=true
+fi
+if [[ "$unified_lint" == true ]] || yq -e '."consolidate-hygiene" == true' "$CONFIG" >/dev/null 2>&1; then
     has_resolved_workflow commitlint || die "consolidate-hygiene requires the hygiene group"
     consolidate_hygiene=true
+    if [[ "$unified_lint" == true ]]; then
+        WORKFLOWS=$(sed 's/^commitlint$/lint/' <<<"$WORKFLOWS")
+    fi
     WORKFLOWS=$(sed -E '/^(drift-check|lint-pr-metadata|lint-no-auto-merge|lint-version-downgrades|lint-workflow-runners)$/d' <<<"$WORKFLOWS")
 fi
 
@@ -601,7 +625,7 @@ case "$MODE" in
                 rc=1
             fi
         done
-        if has_resolved_workflow commitlint && is_gat_commitlint_job "${WORKFLOWS_DIR}/ci.yaml"; then
+        if { has_resolved_workflow commitlint || [[ "$unified_lint" == true ]]; } && is_gat_commitlint_job "${WORKFLOWS_DIR}/ci.yaml"; then
             echo "drift: ${WORKFLOWS_DIR}/ci.yaml has duplicate commitlint job; run ./scripts/sync-shared"
             rc=1
         fi

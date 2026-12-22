@@ -3,6 +3,10 @@ name: template-ci-npmjs
 on:
   workflow_call:
     inputs:
+      shared-pr-lint:
+        description: The shared lint job owns lightweight PR checks
+        type: boolean
+        default: false
       checkout-ref:
         description: "checkout ref"
         required: false
@@ -146,6 +150,8 @@ jobs:
           echo "✓ Version matches: v${TAG}"
 
       - name: Sync shared lint config
+        env:
+          SHARED_PR_LINT: ${{ github.event_name == 'pull_request' && inputs.shared-pr-lint }}
         run: |
           mkdir -p .shared
           curl -sfL "https://raw.githubusercontent.com/jr200-labs/github-action-templates/master/shared/sync.sh" \
@@ -153,11 +159,15 @@ jobs:
           chmod +x .shared/sync.sh
           curl -sfL "https://raw.githubusercontent.com/jr200-labs/github-action-templates/master/shared/eslint.config.mjs" \
             -o .shared/eslint.config.mjs
+          if [[ "$SHARED_PR_LINT" == true ]]; then
+            exit 0
+          fi
           curl -sfL "https://raw.githubusercontent.com/jr200-labs/github-action-templates/master/shared/lint-release-please-config.sh" \
             -o .shared/lint-release-please-config.sh
           chmod +x .shared/lint-release-please-config.sh
 
       - name: Lint release-please config
+        if: github.event_name != 'pull_request' || !inputs.shared-pr-lint
         run: |
           if [ -f .release-please.local.json ] || [ -f release-please-config.json ]; then
             .shared/sync.sh

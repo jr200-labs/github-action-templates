@@ -477,3 +477,60 @@ YAML
     BASE_SHA="$(git rev-parse HEAD)" GITHUB_OUTPUT="$TMPDIR/hygiene-opt-out.out" bash "$ROOT/scripts/resolve-hygiene-policy.sh"
     grep -qx 'version-downgrades=false' "$TMPDIR/hygiene-opt-out.out"
 )
+
+unified_repo="$TMPDIR/unified-lint"
+mkdir -p "$unified_repo/.github"
+(
+    cd "$unified_repo"
+    export STRICT=1 SYNC_BASE_URL="file://$ROOT/consumers" GITHUB_REPOSITORY=example/lint
+    git init -q
+    git config user.name Fixture
+    git config user.email fixture@example.invalid
+    config=.github/.shared-config.yaml
+    printf 'ref: fixture\nworkflows: [hygiene, python, docker, node, go]\n' > "$config"
+    bash "$ROOT/consumers/scripts/sync-shared" --bootstrap
+    ./scripts/sync-shared --check
+    yq -e 'has("lint")' "$config" >/dev/null
+    yq -e '.jobs.lint.with."unified-lint" == true' .github/workflows/lint.yaml >/dev/null
+    for old in commitlint drift-check lint-pr-metadata lint-no-auto-merge lint-version-downgrades lint-workflow-runners; do
+        test ! -f ".github/workflows/$old.yaml"
+    done
+    for lang in python go node; do
+        yq -e '.jobs.ci.with."shared-pr-lint" == true' ".github/workflows/ci-$lang.yaml" >/dev/null
+    done
+    git add "$config"
+    git -c core.hooksPath=/dev/null commit -qm 'test: record consolidated defaults'
+    export UNIFIED_LINT=true BASE_SHA="$(git rev-parse HEAD)" GITHUB_OUTPUT="$TMPDIR/checks"
+    yq -i '.lint = {"dockerfile":false,"ruff":false,"release-please":true,"version-downgrades":false}' "$config"
+    ./scripts/sync-shared --check
+    bash "$ROOT/scripts/resolve-hygiene-policy.sh"
+    for check in dockerfile ruff release-please version-downgrades; do
+        grep -qx "$check=true" "$GITHUB_OUTPUT"
+    done
+    git add "$config"
+    git -c core.hooksPath=/dev/null commit -qm 'test: accept the optional settings'
+    BASE_SHA=$(git rev-parse HEAD)
+    : > "$GITHUB_OUTPUT"
+    bash "$ROOT/scripts/resolve-hygiene-policy.sh"
+    for check in dockerfile ruff version-downgrades; do
+        grep -qx "$check=false" "$GITHUB_OUTPUT"
+    done
+    grep -qx 'release-please=true' "$GITHUB_OUTPUT"
+    for bad in '{"workflow-runners":false}' '{"ruff":"true"}' '{"typo":true}' 'false'; do
+        BAD="$bad" yq -i '.lint = env(BAD)' "$config"
+        if ./scripts/sync-shared --check > /dev/null 2>&1 ||
+           bash "$ROOT/scripts/resolve-hygiene-policy.sh" 2>/dev/null; then
+            echo "accepted invalid lint policy $bad" >&2
+            exit 1
+        fi
+    done
+)
+
+# Composite checks must remain independently visible after an earlier failure.
+yq -o=json '.' "$ROOT/.github/workflows/lint_commits.yaml" | jq -e '
+  (.jobs | length == 1) and
+  (.jobs.commitlint.steps | map(select((.uses // "") | contains("/actions/lint-"))) |
+    (map(.id) | sort) == (["title","commits","metadata","versions","auto-merge",
+                          "runners","retention","release","dockerfile","ruff","drift"] | sort)
+    and all(.[]; (.if | contains("!cancelled()")) and (has("continue-on-error") | not)))
+' >/dev/null
