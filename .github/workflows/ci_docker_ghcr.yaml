@@ -36,7 +36,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - uses: jr200-labs/github-action-templates/actions/ci-rust-format@master
+      - uses: jr200-labs/github-action-templates/actions/ci-rust-format@shared-v0.1.160
 
   image:
     permissions:
@@ -64,8 +64,8 @@ jobs:
       - name: Connect to managed BuildKit if configured
         id: managed
         timeout-minutes: 1
-        uses: jr200-labs/github-action-templates/actions/ci-docker-builder@master
-      - uses: jr200-labs/github-action-templates/actions/ci-docker-verify@master
+        uses: jr200-labs/github-action-templates/actions/ci-docker-builder@shared-v0.1.160
+      - uses: jr200-labs/github-action-templates/actions/ci-docker-verify@shared-v0.1.160
         env:
           GAT_SHARED_RUST_BUILDER: 'true'
           GAT_BAZEL_CACHE_WRITE_POLICY: ${{ vars.BAZEL_CACHE_WRITE }}

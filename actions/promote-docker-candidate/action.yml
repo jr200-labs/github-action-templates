@@ -43,7 +43,7 @@ runs:
         password: ${{ github.token }}
     - uses: oras-project/setup-oras@v2
       if: steps.eligible.outputs.value == 'true' || steps.eligible.outputs.run-id != ''
-    - uses: jr200-labs/github-action-templates/actions/zot-release-login@master
+    - uses: jr200-labs/github-action-templates/actions/zot-release-login@shared-v0.1.160
       if: steps.eligible.outputs.value == 'true' && env.DOCKER_STAGING_OIDC == 'true'
       with:
         registry: ${{ env.DOCKER_STAGING_REGISTRY }}
