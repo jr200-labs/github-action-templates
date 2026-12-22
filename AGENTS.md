@@ -80,7 +80,7 @@ Current groups:
 | `helm-chart` | build-helm-chart | repo publishes a Helm chart (needs `vars.HELM_CHART_REPO` + `secrets.CHARTS_WRITE_TOKEN`) |
 | `wheel` | publish-wheel | repo publishes a wheel to PyPI (needs `secrets.PYPI_API_TOKEN`) |
 | `rust-crate` | publish-crate | repo publishes a Rust crate to crates.io (needs `secrets.CRATES_IO_TOKEN`) |
-| `release` | release-please | repo cuts versioned releases |
+| `release` | release-please, release-artifacts, release-assets-retention | repo cuts versioned releases |
 | `oci-artifact` | publish-oci-artifact | repo publishes a generic OCI artifact bundle to GHCR on release |
 | `artifact-renovate` | renovate-artifact-published | repo runs targeted Renovate when a configured package or artifact is published |
 | `package-access` | package-access-drift | repo consumes private GitHub packages with granular Actions access |
@@ -189,7 +189,11 @@ workflow.
 
 ## Trigger model
 
-`release-please.yaml` is the sole release fan-out. On a Release PR merge it cuts a tag + GitHub Release, then fires a single `repository_dispatch: release-published` event. Every artifact-publishing workflow (`build-docker-image.yaml`, etc.) listens on the same event type, so their callers can be verbatim across repos. Repos that don't publish docker simply omit `docker` from their groups; the dispatch fires anyway and goes nowhere.
+Release Please creates a draft and tag per component. Add each canonical publisher
+to `consumers/workflows/release-artifacts.yaml` as a local workflow call accepting
+the release JSON. Sync retains installed publishers and derives the notification
+job's dependencies from that list. The resolver promotes only after success.
+Legacy dispatches remain supported by individual publishers.
 
 ## Adding a new group
 
@@ -310,7 +314,7 @@ Rules:
 - Commit both `.release-please.local.json` and the refreshed `release-please-config.json`
 - Release-related CI should run `sync.sh` before linting so the checked-in merged config stays aligned with the committed overlay
 - `sync-shared --check` also enforces group-owned release invariants, including
-  draft and forced-tag creation for `macos-app` consumers
+  draft and forced-tag creation for `release` and `macos-app` consumers
 - The release workflow refuses to invoke Release Please if runtime synchronization
   changes the committed release config; generated drift must be repaired in a PR
 

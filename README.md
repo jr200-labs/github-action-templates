@@ -5,7 +5,7 @@ Reusable GitHub Actions workflows _and_ canonical caller workflows shared across
 ## Two halves
 
 - **`.github/workflows/`** — *reusable* workflows (`workflow_call`). Each implements one piece of CI/release machinery. Consumer repos call these via `uses:`.
-- **`consumers/`** — *caller* workflows. Each consuming repo declares groups in `.github/.shared-config.yaml`; `scripts/sync-shared` installs the matching caller files into `.github/workflows/`. Files are copied verbatim except for the repository-derived Renovate cron described below. A `drift-check` job in the `hygiene` group fails CI on any divergence. **Don't hand-author caller workflows.** See [AGENTS.md](AGENTS.md) for the full pattern.
+- **`consumers/`** — *caller* workflows. Each consuming repo declares groups in `.github/.shared-config.yaml`; `scripts/sync-shared` installs the matching caller files into `.github/workflows/`. Sync renders the release publishers, CI options and repository-derived Renovate cron. A `drift-check` job in the `hygiene` group fails CI on any divergence. **Don't hand-author caller workflows.** See [AGENTS.md](AGENTS.md) for the full pattern.
 
 Consumer repos should pin `.github/.shared-config.yaml` to a `shared-vX.Y.Z`
 tag via `ref:`. Renovate tracks that pin and opens dedicated update PRs, so
@@ -41,12 +41,37 @@ from the target branch even when release notes are unchanged. Consumers inherit
 this policy when they adopt the corresponding shared ref and regenerate their
 committed configuration; no repository-local override is needed.
 
-The single `macos-app` workflow validates ordinary code PRs and publishes releases.
+### Draft releases and recovery
+
+Adopt the shared ref and run `scripts/sync-shared`. Commit the generated
+workflows and release configuration together. The `release` group sets
+`draft` and `force-tag-creation` so tags remain available to builds and Go
+consumers while GitHub keeps the previous published release visible.
+
+Sync generates `release-artifacts.yaml` with one dependency per installed
+publisher. Each released component runs that graph independently. The existing
+Renovate resolver checks the tag commit, release ID and uploaded assets after
+every publisher succeeds, then publishes and sends notifications. A single
+notification runs inline. Tag-only releases without an artifact catalog finish
+inside Release Please. Registry writes and Git tags can be visible before
+GitHub publication.
+
+Use **Re-run failed jobs** on the release-please run to preserve successful
+publishers. A failed or cancelled publisher leaves its release in draft.
+Dispatching release-please at a tag replays all publishers for that tag.
+Check registry state before a full replay because some registries reject
+duplicate versions. Custom publishers that listened for the old
+`release-published` dispatch need a workflow call in the release graph.
+
+### macOS releases
+
+The `macos-app` workflow validates ordinary code PRs and prepares releases.
 Release Please version-bump PRs run full verification and retain an immutable
-app archive. The release dispatch promotes that archive only when its complete
+app archive. The release workflow promotes that archive only when its complete
 Git tree matches the tag, signs the update feed on macOS when configured, and
-publishes from the default fleet. It runs no build or test commands. Manual runs
-publish when `publish-release` is true; validation-only manual runs prepare proof.
+uploads from the default fleet. With the release group installed, manual
+publication also stops at verified asset upload. The release graph checks
+the asset names and digests again before publication.
 Shared sync removes the retired `publish-macos-app` caller on upgrade.
 
 The reusable workflow runs the provider's `macos-package` action so execution
@@ -85,6 +110,16 @@ and other issues that are poorly documented upstream.
 - [GOTCHAS.md](GOTCHAS.md) — Cross-org reusable workflow & GitHub App gotchas
 - [GitHub: Reusing Workflows](https://docs.github.com/en/actions/sharing-automations/reusing-workflows)
 - [GitHub: Accessing Workflows](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#allowing-access-to-components-in-a-private-repository)
+
+### Runner reuse
+
+Node CI runs integration scripts in the unit job by default. Set
+`config.ci_inline_integration` to `false` in package.json for a clean runner.
+External integration still takes precedence. Bundle checks reuse the build,
+and selecting both Node groups produces one `ci-node` caller. Docker CI
+checks Rust formatting in the existing image verification step. Repositories
+requiring the old size-limit, integration or rust-format checks should move
+those requirements to the corresponding unit or image check during adoption.
 
 ### Consolidated PR hygiene
 

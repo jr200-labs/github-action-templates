@@ -1,6 +1,9 @@
 name: Secure macOS release publication
 description: Resolve, verify, upload and publish an exact draft release without host-installed GitHub tools
 inputs:
+  defer-publication:
+    description: Leave verified assets on the draft for the coordinated release
+    default: "false"
   mode:
     description: resolve or publish
     required: true
@@ -30,6 +33,9 @@ inputs:
     required: false
     default: ''
 outputs:
+  assets:
+    description: Verified asset names and digests for deferred publication
+    value: ${{ steps.release.outputs.assets }}
   release-id:
     description: Validated immutable release ID
     value: ${{ steps.release.outputs.release-id }}
@@ -39,6 +45,7 @@ runs:
     - id: release
       shell: bash
       env:
+        DEFER_PUBLICATION: ${{ inputs.defer-publication }}
         RELEASE_MODE: ${{ inputs.mode }}
         RELEASE_REPOSITORY: ${{ inputs.repository }}
         RELEASE_TOKEN: ${{ inputs.token }}

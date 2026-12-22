@@ -170,6 +170,10 @@ def publish_release(repository, release_tag, release_id, token, output, artifact
         raise ValueError("Draft release assets do not exactly match the verified publication set")
     if release["draft"] is False:
         return  # A prior publish may have succeeded before its response was lost.
+    if os.environ.get("DEFER_PUBLICATION") == "true":
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a") as stream:
+            stream.write(f"assets={json.dumps(digests)}\n")
+        return
     published = api_request(repository, token, release_path, method="PATCH",
                             body={"draft": False, "make_latest": "true"})
     if (not isinstance(published, dict) or published.get("id") != release_id or

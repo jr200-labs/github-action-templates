@@ -54,6 +54,9 @@ on:
         description: 'GitHub App private key (defaults to secrets.INTEGRATION_APP_PRIVATE_KEY via caller)'
         required: true
     outputs:
+      promoted:
+        description: True when there are no publishers or notification targets and promotion completed inline
+        value: ${{ jobs.release-please.outputs.promoted }}
       release_created:
         description: 'true if release-please created one or more releases on this run'
         value: ${{ jobs.release-please.outputs.release_created }}
@@ -89,6 +92,7 @@ jobs:
       contents: write
       pull-requests: write
     outputs:
+      promoted: ${{ steps.inline.outputs.promoted }}
       release_created: ${{ steps.normalize-releases.outputs.release_created }}
       releases: ${{ steps.normalize-releases.outputs.releases || '[]' }}
       tag_name: ${{ steps.normalize-releases.outputs.tag_name }}
@@ -292,6 +296,17 @@ jobs:
             echo "major=$major" >> "$GITHUB_OUTPUT"
             echo "minor=$minor" >> "$GITHUB_OUTPUT"
             echo "patch=${patch_rest%%-*}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check for tag-only release
+        id: inline
+        if: steps.normalize-releases.outputs.release_created == 'true'
+        run: |
+          set -euo pipefail
+          plan=.github/workflows/release-artifacts.yaml
+          if [[ -f "$plan" && ! -f .github/artifacts.yaml ]] &&
+             yq -e '.jobs | (length == 1 and has("notify"))' "$plan" >/dev/null; then
+            echo "promoted=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Detect duplicate release tag
@@ -505,6 +520,13 @@ jobs:
 
               gh pr close "${pr_number}" \
                 --repo "${GITHUB_REPOSITORY}" \
-                --comment "Closing stale release PR after ${RELEASE_TAG} was already published from ${RELEASE_SHA}."
+                --comment "Closing stale release PR after ${RELEASE_TAG} was already created from ${RELEASE_SHA}."
               echo "closed stale release PR #${pr_number}"
             done
+
+      - name: Publish tag-only releases
+        if: steps.inline.outputs.promoted == 'true'
+        uses: jr200-labs/github-action-templates/actions/promote-release@master
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          releases: ${{ steps.normalize-releases.outputs.releases }}

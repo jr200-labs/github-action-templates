@@ -299,7 +299,8 @@ YAML
     ./scripts/sync-shared
     yq -o=json '.on.push.paths' .github/workflows/ci-node-integration.yaml | jq -e '. == ["**/*.spec.ts", "pnpm-lock.yaml"]' >/dev/null
     yq -e '.jobs.ci.with."run-integration" == false' .github/workflows/ci-node.yaml >/dev/null
-    yq -e '.jobs.ci.with."run-integration" == false' .github/workflows/ci-node-size-limit.yaml >/dev/null
+    yq -e '.jobs.ci.with."run-size-limit" == true' .github/workflows/ci-node.yaml >/dev/null
+    test ! -f .github/workflows/ci-node-size-limit.yaml
     ./scripts/sync-shared --check
     yq -i '."node-integration-push-paths" = "src/**"' .github/.shared-config.yaml
     if ./scripts/sync-shared --check >invalid-paths.log 2>&1; then

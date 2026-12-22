@@ -2,6 +2,9 @@ name: template-publish-macos-app
 on:
   workflow_call:
     outputs:
+      assets:
+        description: Verified asset digests for promotion
+        value: ${{ jobs.publish.outputs.assets }}
       artifact:
         description: Published artifact basename
         value: ${{ jobs.resolve.outputs.artifact }}
@@ -18,6 +21,9 @@ on:
       release-id:
         type: string
         default: ""
+      defer-publication:
+        type: boolean
+        default: false
       generate-appcast:
         type: boolean
         default: true
@@ -157,6 +163,8 @@ jobs:
     outputs:
       appcast-artifact: ${{ format('macos-appcast-{0}-{1}', github.run_id, github.run_attempt) }}
   publish:
+    outputs:
+      assets: ${{ steps.attach.outputs.assets }}
     needs:
       - resolve
       - sign
@@ -219,9 +227,11 @@ jobs:
           archive-sha256: ${{ needs.resolve.outputs.archive-sha256 }}
           checksum-sha256: ${{ needs.resolve.outputs.checksum-sha256 }}
       - name: Verify and attach release assets
+        id: attach
         uses: jr200-labs/github-action-templates/actions/macos-release@master
         with:
           mode: publish
+          defer-publication: ${{ inputs.defer-publication }}
           repository: ${{ github.repository }}
           token: ${{ github.token }}
           release-tag: ${{ inputs.release-tag }}

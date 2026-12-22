@@ -279,6 +279,13 @@ class PackagingTest(unittest.TestCase):
             "assets": [],
         }
         api, calls = self.release_api(release)
+        with patch.dict(os.environ, DEFER_PUBLICATION="true", GITHUB_OUTPUT="assets.out"), \
+                patch.object(release_module, "api_request", side_effect=api):
+            release_module.publish_release("example/app", "v1.2.3", 123, "test-token-which-is-long", Path("macos-release"), "example-macos")
+        self.assertTrue(release["draft"])
+        self.assertEqual(json.loads(Path("assets.out").read_text().removeprefix("assets=")),
+                         {asset["name"]: asset["digest"] for asset in release["assets"]})
+        self.assertNotIn("PATCH", [call[0] for call in calls])
         with patch.object(release_module, "api_request", side_effect=api):
             release_module.publish_release("example/app", "v1.2.3", 123, "test-token-which-is-long", Path("macos-release"), "example-macos")
         self.assertFalse(release["draft"])

@@ -24,7 +24,7 @@ on:
         type: boolean
         default: true
       run-size-limit:
-        description: "Run size-limit bundle-size check and post PR comment with diff (requires .size-limit.json and a 'size' script)"
+        description: "Run the size script when bundle inputs change"
         required: false
         type: boolean
         default: false
@@ -50,18 +50,14 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  changes:
-    # Detects whether bundle inputs changed. Used to gate the expensive
-    # size-limit job, which otherwise runs a full build twice (base + PR)
-    # on every PR regardless of whether the change could affect bundle size.
-    if: inputs.run-size-limit && github.event_name == 'pull_request'
-    runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-    permissions:
-      pull-requests: read
+  unit:
     outputs:
-      bundle: ${{ steps.filter.outputs.bundle }}
+      inline-integration: ${{ steps.ci-options.outputs.inline-integration }}
+      external-integration: ${{ steps.ci-options.outputs.external-integration }}
+    runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
     steps:
       - uses: dorny/paths-filter@v4
+        if: inputs.run-size-limit && github.event_name == 'pull_request'
         id: filter
         with:
           filters: |
@@ -77,12 +73,6 @@ jobs:
               - '**/vite.config.*'
               - '.size-limit.json'
 
-  unit:
-    outputs:
-      inline-integration: ${{ steps.ci-options.outputs.inline-integration }}
-      external-integration: ${{ steps.ci-options.outputs.external-integration }}
-    runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-    steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
@@ -121,7 +111,7 @@ jobs:
           // A repository-owned workflow can run the same integration script independently.
           const externalIntegration = config?.ci_external_integration === true;
           console.log('external-integration=' + externalIntegration);
-          console.log('inline-integration=' + (!externalIntegration && config?.ci_inline_integration === true));
+          console.log('inline-integration=' + (!externalIntegration && config?.ci_inline_integration !== false));
           console.log('cache-nextjs=' + (config?.ci_cache_nextjs !== false));
           NODE
 
@@ -228,6 +218,17 @@ jobs:
         env:
           PNPM_CONFIG_MINIMUM_RELEASE_AGE: ${{ inputs.minimum-release-age }}
 
+      - name: Check size limit
+        if: steps.filter.outputs.bundle == 'true'
+        run: |
+          if node -e "const p=require('./package.json'); process.exit(p.scripts?.size ? 0 : 1)" 2>/dev/null; then
+            pnpm size
+          else
+            echo "No size script found, skipping"
+          fi
+        env:
+          PNPM_CONFIG_MINIMUM_RELEASE_AGE: ${{ inputs.minimum-release-age }}
+
   integration:
     if: inputs.run-integration && needs.unit.outputs.inline-integration != 'true' && needs.unit.outputs.external-integration != 'true'
     runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
@@ -265,62 +266,5 @@ jobs:
 
       - name: Integration tests
         run: *run-integration-tests
-        env:
-          PNPM_CONFIG_MINIMUM_RELEASE_AGE: ${{ inputs.minimum-release-age }}
-
-  size-limit:
-    if: inputs.run-size-limit && github.event_name == 'pull_request' && needs.changes.outputs.bundle == 'true'
-    runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-    needs: [unit, changes]
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.checkout-ref }}
-
-      - name: Resolve toolchain
-        id: toolchain
-        env:
-          INPUT_NODE_VERSION: ${{ inputs.node-version }}
-        run: |
-          node_version="$INPUT_NODE_VERSION"
-          if [ -z "$node_version" ] && [ -f .node-version ]; then node_version="$(head -n 1 .node-version)"; fi
-          echo "node-version=${node_version:-22}" >> "$GITHUB_OUTPUT"
-
-      - name: Install pnpm
-        uses: pnpm/action-setup@v6
-        # Version is read from package.json "packageManager". The deprecated
-        # input remains declared so existing callers do not break.
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          package-manager-cache: ${{ env.GAT_MANAGED_CACHE == 'false' }}
-          node-version: ${{ steps.toolchain.outputs.node-version }}
-          cache: ${{ env.GAT_MANAGED_CACHE == 'false' && 'pnpm' || '' }}
-
-      - run: pnpm install --frozen-lockfile
-        env:
-          PNPM_CONFIG_MINIMUM_RELEASE_AGE: ${{ inputs.minimum-release-age }}
-
-      - name: Build app
-        run: |
-          if node -e "const p=require('./package.json'); process.exit(p.scripts?.build ? 0 : 1)" 2>/dev/null; then
-            pnpm build
-          else
-            echo "No build script found, skipping"
-          fi
-        env:
-          PNPM_CONFIG_MINIMUM_RELEASE_AGE: ${{ inputs.minimum-release-age }}
-
-      - name: Check size limit
-        run: |
-          if node -e "const p=require('./package.json'); process.exit(p.scripts?.size ? 0 : 1)" 2>/dev/null; then
-            pnpm size
-          else
-            echo "No size script found, skipping"
-          fi
         env:
           PNPM_CONFIG_MINIMUM_RELEASE_AGE: ${{ inputs.minimum-release-age }}

@@ -122,6 +122,36 @@ fetch_workflow() {
         rm -f "$staged"
         return 1
     fi
+    if [[ "$workflow" = macos-app ]] && has_resolved_workflow release-artifacts; then
+        # Manual asset recovery must respect the same publication barrier.
+        yq -i '.jobs.release.with."defer-publication" = true' "$staged" || return 1
+    fi
+    if [[ "$workflow" = release-artifacts ]]; then
+        # Local reusable workflows must exist even when a job has an if guard.
+        # Render only installed publishers, with the same list as dependencies.
+        local lane caller
+        local -a publishers=()
+        local candidates
+        candidates=$(yq -er '.jobs | to_entries[] | select(.key != "notify") |
+            .key + " " + (.value.uses | split("/") | .[-1] | sub("[.]yaml$", ""))' "$staged") || return 1
+        while read -r lane caller; do
+            if has_resolved_workflow "$caller"; then
+                publishers+=("$lane")
+            else
+                LANE="$lane" yq -i 'del(.jobs[strenv(LANE)])' "$staged" || return 1
+            fi
+        done <<<"$candidates"
+        if ! has_resolved_workflow macos-app; then
+            yq -i 'del(.jobs.notify.with.assets)' "$staged" || return 1
+        fi
+        if (( ${#publishers[@]} )); then
+            LANES="${publishers[*]}" yq -i '
+                .jobs.notify.needs = (strenv(LANES) | split(" ")) |
+                .jobs.notify.with.publisher = ("release " + strenv(LANES))' "$staged" || return 1
+        else
+            yq -i 'del(.jobs.notify.needs) | .jobs.notify.with.publisher = "release"' "$staged" || return 1
+        fi
+    fi
     if [[ "$workflow" = commitlint && "$consolidate_hygiene" == true ]]; then
         yq -i '.jobs.commitlint.with."consolidated-hygiene" = true' "$staged" || return 1
     fi
@@ -165,6 +195,9 @@ fetch_workflow() {
             return 1
         fi
         PATHS_JSON="$paths" yq -i '.on.push.paths = (strenv(PATHS_JSON) | from_json)' "$staged" || return 1
+    fi
+    if [[ "$workflow" = ci-node && "$inline_size_limit" == true ]]; then
+        yq -i '.jobs.ci.with."run-size-limit" = true' "$staged" || return 1
     fi
     if [[ "$workflow" = ci-node || "$workflow" = ci-node-size-limit ]] && has_resolved_workflow ci-node-integration; then
         yq -i '.jobs.ci.with."run-integration" = false' "$staged" || return 1
@@ -321,9 +354,9 @@ has_resolved_workflow() {
 
 enforce_release_config_policy() {
     local mode="$1" config="release-please-config.json"
-    has_resolved_workflow macos-app || return 0
+    has_resolved_workflow macos-app || has_resolved_workflow release-artifacts || return 0
     if [ ! -f "$config" ]; then
-        echo "drift: ${config} missing; macos-app requires an atomic draft release configuration"
+        echo "drift: ${config} missing; release workflows require draft configuration"
         return 1
     fi
     if [ "$mode" = "check" ]; then
@@ -336,13 +369,13 @@ enforce_release_config_policy() {
     if yq -o=json '.draft = true | .["force-tag-creation"] = true' "$config" > "${config}.tmp" 2>/dev/null; then
         if ! cmp -s "$config" "${config}.tmp"; then
             mv "${config}.tmp" "$config"
-            echo "updated: ${config} macOS releases remain drafts until assets are complete"
+            echo "updated: ${config} releases remain drafts until publishers succeed"
         else
             rm -f "${config}.tmp"
         fi
     else
         rm -f "${config}.tmp"
-        echo "drift: failed to apply macOS release policy to ${config}"
+        echo "drift: failed to apply release policy to ${config}"
         return 1
     fi
 }
@@ -416,6 +449,13 @@ if yq -e '."consolidate-hygiene" == true' "$CONFIG" >/dev/null; then
     has_resolved_workflow commitlint || die "consolidate-hygiene requires the hygiene group"
     consolidate_hygiene=true
     WORKFLOWS=$(sed -E '/^(drift-check|lint-pr-metadata|lint-no-auto-merge|lint-version-downgrades|lint-workflow-runners)$/d' <<<"$WORKFLOWS")
+fi
+
+# Both groups use the same build, tests and triggers.
+inline_size_limit=false
+if has_resolved_workflow ci-node && has_resolved_workflow ci-node-size-limit; then
+    inline_size_limit=true
+    WORKFLOWS=$(sed '/^ci-node-size-limit$/d' <<<"$WORKFLOWS")
 fi
 
 # Run Rust formatting in the Docker CI job when that job also owns testing

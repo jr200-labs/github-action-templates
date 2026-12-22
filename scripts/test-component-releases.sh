@@ -21,9 +21,9 @@ grep -Fq "if: steps.release.outcome == 'failure'" "$reusable"
 grep -Fq 'Snapshot releases before release-please' "$reusable"
 grep -Fq 'BEFORE_RELEASES="$before_releases" AFTER_RELEASES="$after_releases"' "$reusable"
 grep -Fq 'release: ${{ fromJSON(needs.release.outputs.releases) }}' "$release_caller"
-grep -Fq '"component": "${{ matrix.release.component }}"' "$release_caller"
-grep -Fq '"release-id": ${{ matrix.release.release_id }}' "$release_caller"
-grep -Fq 'RELEASE_COMPONENT: ${{ fromJson(needs.configure.outputs.context).component' "$docker_caller"
+grep -Fq 'uses: ./.github/workflows/release-artifacts.yaml' "$release_caller"
+grep -Fq 'release: ${{ toJSON(matrix.release) }}' "$release_caller"
+grep -Fq "fromJSON(inputs.release || '{}').component" "$docker_caller"
 grep -Fq 'if [ -n "$RELEASE_COMPONENT" ] && [ "$RELEASE_COMPONENT" != "." ]; then' "$docker_caller"
 grep -Fq 'select(.component == strenv(RELEASE_COMPONENT))' "$docker_caller"
 grep -Fq 'success-tag-prefix: ${{ matrix.success-tag-prefix' "$docker_caller"
@@ -154,4 +154,5 @@ jq -e '.include | map(.name) == ["runtime", "application"]' \
   <<<"$all_images" >/dev/null
 jq -e '.include | map(.name) == ["runtime"]' <<<"$runtime_images" >/dev/null
 
+python3 "$ROOT/scripts/test-release-gate.py"
 echo "test-component-releases: OK"

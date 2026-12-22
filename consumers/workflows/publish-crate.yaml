@@ -4,6 +4,11 @@ name: publish-crate
 run-name: ${{ github.event.client_payload['release-tag'] || format('{0} by @{1}', github.event_name, github.actor) }}
 
 on:
+  workflow_call:
+    inputs:
+      release:
+        required: true
+        type: string
   repository_dispatch:
     types: [release-published]
   workflow_dispatch:
@@ -23,33 +28,25 @@ permissions:
   contents: read
 
 jobs:
-  configure:
-    uses: jr200-labs/github-action-templates/.github/workflows/preconfigure.yaml@master
-    with:
-      event_name: ${{ toJson(github.event_name) }}
-      event: ${{ toJson(github.event) }}
-      runner: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-
   publish:
-    needs: configure
     uses: jr200-labs/github-action-templates/.github/workflows/publish_cargo.yaml@master
     with:
-      checkout-ref: ${{ fromJson(needs.configure.outputs.context).checkout-ref }}
-      package-path: ${{ fromJson(needs.configure.outputs.context).path || github.event.inputs.package-path || '.' }}
+      checkout-ref: ${{ fromJSON(inputs.release || '{}').sha || github.event.client_payload.checkout-ref || inputs.checkout-ref }}
+      package-path: ${{ fromJSON(inputs.release || '{}').path || github.event.client_payload.path || github.event.inputs.package-path || '.' }}
       runner: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
     secrets:
       crates_io_token: ${{ secrets.CRATES_IO_TOKEN }}
 
   notify-renovate:
-    needs: [configure, publish]
+    needs: [publish]
     if: github.event_name == 'repository_dispatch'
     uses: jr200-labs/github-action-templates/.github/workflows/notify_artifact_published.yaml@master
     with:
-      checkout-ref: ${{ fromJson(needs.configure.outputs.context).checkout-ref }}
+      checkout-ref: ${{ github.event.client_payload.checkout-ref }}
       publisher: cargo
-      component: ${{ fromJson(needs.configure.outputs.context).component || '.' }}
-      version: ${{ fromJson(needs.configure.outputs.context).tag }}
-      source-sha: ${{ fromJson(needs.configure.outputs.context).sha || '' }}
+      component: ${{ github.event.client_payload.component || '.' }}
+      version: ${{ github.event.client_payload.tag }}
+      source-sha: ${{ github.event.client_payload.sha || '' }}
       dispatch-client-id: ${{ vars.RENOVATE_DISPATCH_CLIENT_ID || vars.INTEGRATION_CLIENT_ID }}
       runner: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
     secrets:

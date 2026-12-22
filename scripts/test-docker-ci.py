@@ -694,12 +694,9 @@ esac
                 self.assertEqual(definition['on']['workflow_call']['secrets']
                                  ['BAZEL_CACHE_AUTHORIZATION']['required'], False)
                 jobs = definition['jobs']
-                formatter = jobs['rust-format']
-                self.assertEqual(formatter['if'], "inputs.rust-format && github.event_name == 'pull_request'")
-                self.assertEqual(formatter['steps'][0]['with'].get('ref'),
+                self.assertNotIn('rust-format', jobs)
+                self.assertEqual(jobs['image']['steps'][0]['with'].get('ref'),
                                  '${{ github.event.pull_request.head.sha || github.sha }}' if ghcr_read else None)
-                self.assertEqual(formatter['steps'][-1]['uses'],
-                                 'jr200-labs/github-action-templates/actions/ci-rust-format@master')
                 self.assertNotIn('needs', jobs['image'])
                 writer = definition['jobs']['image-cache-writer']
                 self.assertEqual(writer['environment']['name'], 'bazel-cache-writer')
@@ -710,8 +707,10 @@ esac
                 connect = next(step for step in writer['steps'] if step.get('id') == 'managed')
                 self.assertFalse(connect.get('continue-on-error'))
                 self.assertEqual(verify['with']['managed-builder'], '${{ steps.managed.outputs.builder }}')
-                self.assertEqual(verify['with']['check-rust-format'],
-                                 "${{ github.event_name != 'pull_request' }}")
+                self.assertEqual(verify['with']['rust-format'], '${{ inputs.rust-format }}')
+                self.assertNotIn('check-rust-format', verify['with'])
+                action = workflow(ROOT / 'actions/ci-docker-verify/action.yml')
+                self.assertEqual(action['inputs']['check-rust-format']['default'], 'true')
                 self.assertIn("github.job == 'image-cache-writer'",
                               verify['with']['bazel-cache-authorization'])
                 self.assertIn("github.job == 'image-cache-writer'", verify['with']['staging-password'])
