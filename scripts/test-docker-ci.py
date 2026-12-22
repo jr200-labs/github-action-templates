@@ -928,6 +928,33 @@ sys.exit(int(os.environ['BAZEL_STATUS']))
         subprocess.run(['bash', '-e', '-c', script], cwd=self.root, env=env, check=True)
         self.assertFalse(output.exists())
 
+    def test_promotion_uses_the_workflow_cache_policy(self):
+        action = ROOT / 'actions/promote-docker-candidate/action.yml'
+        caller = ROOT / 'consumers/workflows/build-docker-image.yaml'
+        self.assertNotIn('vars.', action.read_text())
+        definition = json.loads(subprocess.check_output(['yq', '-o=json', str(action)]))
+        workflow = json.loads(subprocess.check_output(['yq', '-o=json', str(caller)]))
+        policy = workflow['env']['GAT_MANAGED_CACHE']
+        self.assertIn('vars.GAT_MANAGED_CACHE', policy)
+        self.assertIn('vars.DOCKER_STAGING_OIDC_REGISTRY', policy)
+        steps = definition['runs']['steps']
+        self.assertIn("env.GAT_MANAGED_CACHE == 'false'", steps[1]['if'])
+        fixture = self.root / '.github/images.yaml'
+        fixture.parent.mkdir(exist_ok=True)
+        fixture.write_text('rust: {}\n')
+        helper = self.root / 'promote.py'
+        helper.write_text('import sys; print(sys.argv[1])\n')
+        for state, expected in [('', 1), ('true', 1), ('false', 0)]:
+            with self.subTest(managed_cache=state):
+                result = subprocess.run(['bash', '-c', steps[0]['run']], cwd=self.root,
+                                        env=dict(self.env, GITHUB_ACTION_PATH=str(self.root),
+                                                 GAT_RUNNER_ENVIRONMENT='github-hosted',
+                                                 GAT_MANAGED_CACHE=state),
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                if expected == 0:
+                    self.assertEqual(result.stdout.strip(), 'artifact')
+
     def test_promoter_requires_a_successful_ci_push_at_the_exact_revision(self):
         helper = runpy.run_path(str(ROOT / 'actions/promote-docker-candidate/promote.py'))
         revision = 'a' * 40
