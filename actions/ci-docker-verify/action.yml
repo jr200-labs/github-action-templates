@@ -21,7 +21,7 @@ runs:
   steps:
     - name: Verify the immutable GAT release before an upgrade
       if: >-
-        github.event_name == 'pull_request' &&
+        runner.environment != 'github-hosted' && github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
         inputs.rust-format == 'true' && env.DOCKER_STAGING_OIDC == 'true' &&
         env.DOCKER_STAGING_REGISTRY == 'zot-ghcr.zot-cache.svc:5001'
@@ -48,6 +48,7 @@ runs:
 
     - name: Select the runner Bazel cache
       id: runner-bazel
+      if: runner.environment != 'github-hosted'
       uses: jr200-labs/github-action-templates/actions/docker-bazel-cache@master
 
     - name: Read image cache settings
@@ -58,8 +59,13 @@ runs:
         GAT_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         RUNNER_BAZEL_MODE: ${{ steps.runner-bazel.outputs.mode }}
       run: |
-        if [[ "${GAT_MANAGED_CACHE:-false}" == false && "${GAT_RUNNER_ENVIRONMENT:-}" == github-hosted && -f .github/images.yaml ]] &&
-           yq -e 'has("rust") and ."ci-release-handoff" == "github-artifact"' .github/images.yaml >/dev/null; then
+        if [[ "${GAT_RUNNER_ENVIRONMENT:-}" == github-hosted && -f .github/images.yaml ]] &&
+           yq -e 'has("rust")' .github/images.yaml >/dev/null; then
+          if [[ "${GAT_MANAGED_CACHE:-false}" == true ]] ||
+             ! yq -e '."ci-release-handoff" == "github-artifact"' .github/images.yaml >/dev/null; then
+            echo "::error::Hosted Rust images require github-artifact handoff with managed caching disabled."
+            exit 1
+          fi
           echo 'transfer=true' >> "$GITHUB_OUTPUT"
           echo 'hosted=true' >> "$GITHUB_OUTPUT"
           echo 'enabled=true' >> "$GITHUB_OUTPUT"

@@ -622,6 +622,12 @@ esac
                    GITHUB_STEP_SUMMARY=str(summary), GITHUB_OUTPUT=str(output),
                    BUILDKIT_TLS_DIR=str(self.root), BUILDKIT_SERVER_NAME='builder',
                    BUILDKIT_ENDPOINT='tcp://builder:1234')
+        subprocess.run(['bash', '-c', select['run']], cwd=self.root, check=True,
+                       env=dict(env, GAT_RUNNER_ENVIRONMENT='github-hosted', GITHUB_EVENT_NAME='push',
+                                GITHUB_REF='refs/heads/main'))
+        self.assertFalse(output.exists())
+        self.assertIn('per-job (GitHub-hosted runner)', summary.read_text())
+        summary.unlink()
 
         def choose(event='workflow_dispatch', ref='refs/heads/topic', head='', **overrides):
             output.write_text('')
@@ -962,8 +968,9 @@ sys.exit(int(os.environ['BAZEL_STATUS']))
             env = dict(self.env, GAT_RUNNER_ENVIRONMENT=runner, GITHUB_OUTPUT=str(output),
                        GAT_MANAGED_CACHE=managed, RUST_FORMAT="true",
                        RUNNER_BAZEL_MODE='remote' if runner == 'self-hosted' else '')
-            subprocess.run(['bash', '-e', '-c', script], cwd=self.root, env=env, check=True)
+            result = subprocess.run(['bash', '-e', '-c', script], cwd=self.root, env=env)
             expected = runner == 'github-hosted' and enabled and managed == 'false'
+            self.assertEqual(result.returncode == 0, expected or runner == 'self-hosted')
             self.assertEqual('hosted=true' in output.read_text(), expected)
             self.assertEqual('bazel=disk' in output.read_text(), expected)
 

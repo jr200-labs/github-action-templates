@@ -276,7 +276,8 @@ It checks each image identity, transfers the verified digest to GHCR and
 passes it to the existing release publisher. If the artifact has expired,
 rerun all jobs on that original push before retrying publication.
 
-Self-hosted runners and catalogs without this setting use Zot for Rust images.
+Hosted Rust jobs use a per-job builder and GHCR. They reject managed caching
+and require the artifact setting. Self-hosted runners use Zot for Rust images.
 Set `ci-managed-buildkit: true` in `.github/images.yaml` to require the shared
 builder for same-repository PRs, branch dispatches and default-branch pushes.
 Missing runner configuration or a failed connection stops verification. Check
