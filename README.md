@@ -265,10 +265,12 @@ The runner supports conventional main-workspace rust_test targets with
 default arguments and standard size timeouts. Check parity for new consumers.
 Put custom command lines, services and ignored tests in the integration stage.
 
-For standard GitHub-hosted runners, add `ci-release-handoff: github-artifact`
-at the root of the Rust image catalog. Set `DOCKER_IMAGE_PLATFORMS` to the
-single native platform, such as `linux/amd64`. Use the same hosted runner
-profile for verification and publication. Pull requests restore Bazel outputs
+The runner profile determines how Rust images reach the publisher. Use the
+same runner type for verification and publication. Set `DOCKER_IMAGE_PLATFORMS`
+to the single native platform, such as `linux/amd64`.
+
+GitHub-hosted runners automatically use a per-job builder, GHCR and Actions
+artifacts. Pull requests restore Bazel outputs
 from Actions cache. Successful default-branch builds populate the cache and
 upload the tested OCI layouts and proofs for five days. The publisher selects
 a successful push for the release SHA and downloads its exact run attempt.
@@ -276,8 +278,7 @@ It checks each image identity, transfers the verified digest to GHCR and
 passes it to the existing release publisher. If the artifact has expired,
 rerun all jobs on that original push before retrying publication.
 
-Hosted Rust jobs use a per-job builder and GHCR. They reject managed caching
-and require the artifact setting. Self-hosted runners use Zot for Rust images.
+Self-hosted runners use Zot for Rust images.
 Set `ci-managed-buildkit: true` in `.github/images.yaml` to require the shared
 builder for same-repository PRs, branch dispatches and default-branch pushes.
 Missing runner configuration or a failed connection stops verification. Check

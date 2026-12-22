@@ -951,25 +951,21 @@ sys.exit(int(os.environ['BAZEL_STATUS']))
             self.assertTrue(found)
             self.assertEqual(seen, [9])
 
-    def test_artifact_cache_requires_hosted_runner_and_explicit_opt_in(self):
+    def test_rust_image_handoff_follows_runner_environment(self):
         action = ROOT / 'actions/ci-docker-verify/action.yml'
         script = subprocess.check_output(
             ['yq', '-r', '.runs.steps[] | select(.id == "image-cache").run', str(action)], text=True)
         catalog = self.root / '.github/images.yaml'
         output = self.root / 'cache-output'
-        cases = [('self-hosted', True, 'false'), ('github-hosted', False, 'false'),
-                 ('github-hosted', True, 'true'), ('github-hosted', True, 'false')]
-        for runner, enabled, managed in cases:
-            data = {'rust': {}, 'images': [], 'ci-cache': True}
-            if enabled:
-                data['ci-release-handoff'] = 'github-artifact'
-            catalog.write_text(json.dumps(data))
+        catalog.write_text(json.dumps({'rust': {}, 'images': [], 'ci-cache': True}))
+        for runner, managed in [('self-hosted', 'true'), ('self-hosted', 'false'),
+                                ('github-hosted', 'true'), ('github-hosted', 'false')]:
             output.write_text('')
             env = dict(self.env, GAT_RUNNER_ENVIRONMENT=runner, GITHUB_OUTPUT=str(output),
                        GAT_MANAGED_CACHE=managed, RUST_FORMAT="true",
                        RUNNER_BAZEL_MODE='remote' if runner == 'self-hosted' else '')
             result = subprocess.run(['bash', '-e', '-c', script], cwd=self.root, env=env)
-            expected = runner == 'github-hosted' and enabled and managed == 'false'
+            expected = runner == 'github-hosted' and managed == 'false'
             self.assertEqual(result.returncode == 0, expected or runner == 'self-hosted')
             self.assertEqual('hosted=true' in output.read_text(), expected)
             self.assertEqual('bazel=disk' in output.read_text(), expected)

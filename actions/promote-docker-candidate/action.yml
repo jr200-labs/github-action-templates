@@ -20,9 +20,8 @@ runs:
       run: |
         if [[ "$GAT_RUNNER_ENVIRONMENT" == github-hosted && -f .github/images.yaml ]] &&
            yq -e 'has("rust")' .github/images.yaml >/dev/null; then
-          if [[ "$MANAGED" == true ]] ||
-             ! yq -e '."ci-release-handoff" == "github-artifact"' .github/images.yaml >/dev/null; then
-            echo "::error::Hosted Rust images require github-artifact handoff with managed caching disabled."
+          if [[ "$MANAGED" == true ]]; then
+            echo "::error::GitHub-hosted Rust jobs require managed caching and Zot staging to be disabled."
             exit 1
           fi
           python3 "$GITHUB_ACTION_PATH/promote.py" artifact
