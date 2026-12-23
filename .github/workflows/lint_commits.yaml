@@ -55,6 +55,7 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
+          persist-credentials: false
           ref: ${{ github.event_name == 'pull_request' && !inputs.consolidated-hygiene && github.event.pull_request.head.sha || github.sha }}
 
       - name: Install Cocogitto
@@ -152,6 +153,17 @@ jobs:
         id: drift
         if: ${{ !cancelled() && inputs.consolidated-hygiene && steps.source.outcome == 'success' }}
         uses: jr200-labs/github-action-templates/actions/lint-shared-drift@master
+
+      # Repository code runs last, after the mandatory policy checks.
+      - name: Run lightweight project checks
+        id: project
+        if: inputs.unified-lint && steps.policy.outputs.project == 'true'
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -f scripts/ci-check && ! -L scripts/ci-check ]]
+          bash -euo pipefail scripts/ci-check
 
       - name: Summarize lint checks
         if: ${{ !cancelled() && inputs.consolidated-hygiene }}

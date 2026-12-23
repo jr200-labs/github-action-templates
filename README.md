@@ -123,6 +123,14 @@ runner requirement before merging the caller change. Restore standalone
 callers before requiring their checks again. Existing
 repositories without a `lint` mapping keep their current workflow selection.
 
+For a small repository, select the hygiene group and set
+`lint: {project: true}` to run `bash -euo pipefail scripts/ci-check` on the
+same runner after mandatory checks. Use this for quick, unprivileged tests
+on trusted runners. No publish credentials are passed. Keep installation
+and test commands in the repository, with a 15-minute limit. Existing
+language workflows remain independent. Remove a redundant group only
+after checking its required status, coverage and push triggers.
+
 The job checks out the consumer once. Independent policy scripts run two at a time
 with separate logs and timings. Checks continue after an earlier failure. Any failure fails the job. Commits,
 PR title and metadata, auto-merge policy, runner profiles, artifact retention

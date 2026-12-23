@@ -540,7 +540,18 @@ MOCK
         grep -qx "$check=false" "$GITHUB_OUTPUT"
     done
     grep -qx 'release-please=true' "$GITHUB_OUTPUT"
-    for bad in '{"workflow-runners":false}' '{"ruff":"true"}' '{"typo":true}' 'false'; do
+    yq -i '.lint.project = true' "$config"
+    : > "$GITHUB_OUTPUT"
+    bash "$ROOT/scripts/resolve-hygiene-policy.sh"
+    grep -qx 'project=true' "$GITHUB_OUTPUT"
+    git add "$config"
+    git -c core.hooksPath=/dev/null commit -qm 'test: require project checks'
+    BASE_SHA=$(git rev-parse HEAD)
+    yq -i '.lint.project = false' "$config"
+    : > "$GITHUB_OUTPUT"
+    bash "$ROOT/scripts/resolve-hygiene-policy.sh"
+    grep -qx 'project=true' "$GITHUB_OUTPUT"
+    for bad in '{"project":"echo bypass"}' '{"workflow-runners":false}' '{"ruff":"true"}' '{"typo":true}' 'false'; do
         BAD="$bad" yq -i '.lint = env(BAD)' "$config"
         if ./scripts/sync-shared --check > /dev/null 2>&1 ||
            bash "$ROOT/scripts/resolve-hygiene-policy.sh" 2>/dev/null; then

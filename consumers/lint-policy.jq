@@ -11,6 +11,7 @@ def catalogue:
     "version-downgrades": {default:true},
     "release-please": {groups:["release"], command:["bash", "_gha_templates/scripts/check-release-config.sh"]},
     dockerfile: {groups:["docker","docker-ci","rust-release-image"]},
+    project: {default:false},
     ruff: {groups:["python"]}
   };
 
