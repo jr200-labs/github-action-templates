@@ -6,6 +6,27 @@ export GITHUB_REPOSITORY=example/consumer
 TMPDIR=$(mktemp -d)
 trap 'rm -rf "$TMPDIR"' EXIT
 
+# Simulate tagging without touching the developer checkout.
+(
+    cd "$TMPDIR"
+    mkdir pins
+    cd pins
+    git init -q
+    cp -R "$ROOT"/{.github,actions,consumers} .
+    git add -f .github/workflows .github/actions actions consumers/workflows
+    bash "$ROOT/scripts/pin-image-actions.sh" shared-v9.1.2
+    if git grep --cached -E '^[[:space:]-]*uses: jr200-labs/github-action-templates/.*@master|raw.githubusercontent.com/jr200-labs/github-action-templates/master/' -- .github actions consumers/workflows; then
+        exit 1
+    fi
+    grep -Fq 'ref: shared-v9.1.2' .github/workflows/lint_no_auto_merge.yaml
+    pinned=$(git write-tree)
+    bash "$ROOT/scripts/pin-image-actions.sh" shared-v9.1.2
+    test "$pinned" = "$(git write-tree)"
+    if bash "$ROOT/scripts/pin-image-actions.sh" shared-v9.1.3 2>/dev/null; then
+        exit 1
+    fi
+)
+
 # Every caller must share the same lock, including manual and scheduled runs.
 yq -o=json '.' "$ROOT/.github/workflows/renovate.yaml" | jq -e '
   .concurrency == {
@@ -207,7 +228,7 @@ YAML
     for caller in "$workflow" .github/workflows/renovate.yaml; do
         yq -o=json '.' "$caller" | jq -e '
           .concurrency == null and
-          .jobs.renovate.uses == "jr200-labs/github-action-templates/.github/workflows/renovate.yaml@master"
+          .jobs.renovate.uses == "jr200-labs/github-action-templates/.github/workflows/renovate.yaml@shared-v0.1.0"
         ' >/dev/null
     done
     yq -o=json '.' "$workflow" | jq -e '.jobs.validate == null' >/dev/null
@@ -241,7 +262,7 @@ YAML
     cmp "$ROOT/consumers/files/.shared/cleanup-actions-artifacts.py" .shared/cleanup-actions-artifacts.py
     test -f .github/workflows/actions-storage.yaml
     yq -e '.permissions.packages == "read"' "$workflow" >/dev/null
-    yq -e '.jobs."package-access-drift".uses == "jr200-labs/github-action-templates/.github/workflows/check_package_access.yaml@master"' "$workflow" >/dev/null
+    yq -e '.jobs."package-access-drift".uses == "jr200-labs/github-action-templates/.github/workflows/check_package_access.yaml@shared-v0.1.0"' "$workflow" >/dev/null
     mv .github/workflows/ci.yaml .github/workflows/bespoke_ci.yaml
     printf '\n# drift\n' >> scripts/github-package-access-wizard
     if STRICT=1 SYNC_BASE_URL="file://$ROOT/consumers" ./scripts/sync-shared --check >wizard-drift.log 2>&1; then

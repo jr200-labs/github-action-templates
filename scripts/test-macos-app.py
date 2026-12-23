@@ -203,7 +203,7 @@ class PackagingTest(unittest.TestCase):
         subprocess.run(sync, check=True, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         caller = Path(".github/workflows/macos-app.yaml")
         publisher = Path(".github/workflows/publish-macos-app.yaml")
-        self.assertEqual(caller.read_bytes(), (ROOT / "consumers/workflows/macos-app.yaml").read_bytes())
+        self.assertEqual(caller.read_bytes(), (ROOT / "consumers/workflows/macos-app.yaml").read_bytes().replace(b"@master", b"@shared-v0.1.0"))
         app = Path(".github/macos-app.json")
         app.write_text("{}")
         subprocess.run(sync, check=True, env=env, capture_output=True)
