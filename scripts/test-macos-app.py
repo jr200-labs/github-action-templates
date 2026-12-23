@@ -186,7 +186,7 @@ class PackagingTest(unittest.TestCase):
         subprocess.run(sync, check=True, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         caller = Path(".github/workflows/macos-app.yaml")
         publisher = Path(".github/workflows/publish-macos-app.yaml")
-        self.assertEqual(caller.read_bytes(), (ROOT / "consumers/workflows/macos-app.yaml").read_bytes())
+        self.assertEqual(caller.read_bytes(), (ROOT / "consumers/workflows/macos-app.yaml").read_bytes().replace(b"@master", b"@shared-v0.1.0"))
         self.assertFalse(publisher.exists(), "Sync must remove the retired generated publisher")
         self.assertEqual(Path(".shared/package-macos-app.py").read_bytes(), SCRIPT.read_bytes())
         self.assertEqual(
