@@ -5,4 +5,4 @@ runs:
   steps:
     - name: Check Docker version downgrades
       shell: bash
-      run: _gha_templates/scripts/lint-version-downgrades.sh "$BASE_REF"
+      run: _gha_templates/scripts/lint-version-downgrades.sh "$BASE_SHA"

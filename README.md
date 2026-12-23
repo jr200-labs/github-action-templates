@@ -5,7 +5,7 @@ Reusable GitHub Actions workflows _and_ canonical caller workflows shared across
 ## Two halves
 
 - **`.github/workflows/`** — *reusable* workflows (`workflow_call`). Each implements one piece of CI/release machinery. Consumer repos call these via `uses:`.
-- **`consumers/`** — *caller* workflows. Each consuming repo declares groups in `.github/.shared-config.yaml`; `scripts/sync-shared` installs the matching caller files into `.github/workflows/`. Sync renders the release publishers, CI options and repository-derived Renovate cron. A `drift-check` job in the `hygiene` group fails CI on any divergence. **Don't hand-author caller workflows.** See [AGENTS.md](AGENTS.md) for the full pattern.
+- **`consumers/`** — *caller* workflows. Each consuming repo declares groups in `.github/.shared-config.yaml`; `scripts/sync-shared` installs the matching caller files into `.github/workflows/`. Sync renders the release publishers, CI options and repository-derived Renovate cron. A drift check in the `hygiene` group fails CI on any divergence. **Don't hand-author caller workflows.** See [AGENTS.md](AGENTS.md) for the full pattern.
 
 Consumer repos should pin `.github/.shared-config.yaml` to a `shared-vX.Y.Z`
 tag via `ref:`. Renovate tracks that pin and opens dedicated update PRs, so
@@ -115,7 +115,7 @@ instead of implicitly rebuilding or repeating verification.
 
 ## Merge Policy
 
-Consumer organizations can enforce default-branch protection centrally: rulesets require PRs, repo settings disable auto-merge by default + enable branch auto-delete, and the `lint-no-auto-merge` workflow in `hygiene` fails CI if any caller workflow invokes `gh pr merge`, `--auto-merge`, or `gh pr review --approve`. Shared-ref auto-merge guardrails live in config for a future opt-in, but the feature is currently disabled.
+Consumer organizations can enforce default-branch protection centrally: rulesets require PRs, repo settings disable auto-merge by default + enable branch auto-delete, and the auto-merge check in `hygiene` fails CI if any caller workflow invokes `gh pr merge`, `--auto-merge`, or `gh pr review --approve`. Shared-ref auto-merge guardrails live in config for a future opt-in, but the feature is currently disabled.
 
 ## Important
 
@@ -140,42 +140,12 @@ checks Rust formatting in the existing image verification step. Repositories
 requiring the old size-limit, integration or rust-format checks should move
 those requirements to the corresponding unit or image check during adoption.
 
-### Consolidated PR hygiene
-
-After syncing to a shared ref that supports consolidation, set
-`consolidate-hygiene: true` in `.github/.shared-config.yaml` and run
-`scripts/sync-shared`. The `hygiene` group runs commit validation, PR metadata,
-Docker pin downgrades, auto-merge policy, runner and artifact policy, and
-shared workflow drift in the same job and reports each result.
-
-The job keeps the `commitlint / commitlint` check name. Before enabling
-consolidation, confirm branch protection only requires that check for hygiene,
-or move the other hygiene requirements to it. Repositories using the separate
-check names can continue using the existing callers during rollout.
-
-The consolidated job runs applicable checks by default. To skip the Docker
-pin downgrade check, set the following in the shared configuration on the base
-branch.
-
-```yaml
-consolidate-hygiene: true
-hygiene-checks:
-  version-downgrades: false
-```
-
-Conventional commits, PR metadata, workflow policies, and shared drift are
-always checked on pull requests. Scheduled hygiene workflows and
-language-specific lint in language CI continue to use their existing triggers.
-
 ### One lint job per pull request
 
-Bootstrap preserves existing required check names. To opt in,
-add `lint: {}` to `.github/.shared-config.yaml`, run `scripts/sync-shared` and
-review the generated callers before merging. The unified job keeps the
-`commitlint / commitlint` status. Keep it required and retire the separate
-runner requirement before merging the caller change. Restore standalone
-callers before requiring their checks again. Existing
-repositories without a `lint` mapping keep their current workflow selection.
+Select the hygiene group in the repository's shared configuration and run
+`scripts/sync-shared`. It installs `lint.yaml` and removes retired generated callers.
+Require `commitlint / commitlint` for hygiene. The optional `lint` mapping
+selects individual checks. Omit it to use the group defaults.
 
 For a small repository, select the hygiene group and set
 `lint: {project: true}` to run `bash -euo pipefail scripts/ci-check` on the
@@ -209,7 +179,7 @@ and the Python caller delegates Ruff.
 
 A PR cannot switch off a check enabled on its base. Newly enabled Docker,
 Ruff and release checks run on the migration PR. Version downgrade policy
-comes from the base commit and accepts the legacy `hygiene-checks` setting.
+comes from the base commit.
 
 ### Managed cache policy
 
@@ -226,7 +196,7 @@ Shared workflows skip GitHub cache transfers, diagnostic archives, Docker
 records and intermediate Actions artifacts. The macOS release workflow
 keeps intermediate files on one trusted runner.
 
-Both hygiene paths check workflow YAML and local composite actions for known
+The lint job checks workflow YAML and local composite actions for known
 storage actions, implicit caches and Docker cache exports. Run the check locally
 with `GAT_MANAGED_CACHE=true uv run --script scripts/lint-artifact-retention.py`.
 The check cannot inspect arbitrary third-party code or prevent an API call in

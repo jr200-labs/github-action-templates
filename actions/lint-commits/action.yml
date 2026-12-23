@@ -62,7 +62,7 @@ runs:
           while IFS= read -r sha; do
             message_file="$(mktemp)"
             git log -1 --format=%B "${sha}" > "${message_file}"
-            /tmp/lint-message-text.sh "commit ${sha}" "${message_file}"
+            bash "$GITHUB_ACTION_PATH/../../shared/.githooks/lint-message-text.sh" "commit ${sha}" "${message_file}"
             rm -f "${message_file}"
           done < <(git rev-list --reverse "${range}")
         fi

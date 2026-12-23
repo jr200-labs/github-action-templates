@@ -60,13 +60,13 @@ class RunnerPolicyTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         import yaml
         group = yaml.load((root / "consumers/groups/hygiene.yaml").read_text(), Loader=lint.Loader)
-        self.assertIn("lint-workflow-runners", group["includes"])
-        caller = yaml.load((root / "consumers/workflows/lint-workflow-runners.yaml").read_text(), Loader=lint.Loader)
+        self.assertIn("lint", group["includes"])
+        caller = yaml.load((root / "consumers/workflows/lint.yaml").read_text(), Loader=lint.Loader)
         self.assertIn("pull_request", caller["on"])
         self.assertNotIn("paths", caller["on"].get("pull_request") or {})
         rules = json.loads((root / "rulesets/trunk-protect.json").read_text())["rules"]
         check_rule = next(rule for rule in rules if rule["type"] == "required_status_checks")
-        self.assertIn({"context": "lint-workflow-runners / lint-workflow-runners"}, check_rule["parameters"]["required_status_checks"])
+        self.assertEqual([{"context": "commitlint / commitlint"}], check_rule["parameters"]["required_status_checks"])
 
     def test_permitted_profile_switch(self):
         profiles = {"self-hosted": {"default": "arc-linux", "macos": "example-mac"},
@@ -99,9 +99,10 @@ class LinterRuntimeIsolationTests(unittest.TestCase):
 
     def run_guard(self, guard, valid):
         root = Path(__file__).resolve().parents[1]
-        import yaml
-        workflow = yaml.load((root / ".github/workflows/lint_workflow_runners.yaml").read_text(), Loader=lint.Loader)
-        retention_step = next(step["run"] for step in workflow["jobs"]["lint-workflow-runners"]["steps"] if "lint-artifact-retention.py" in step.get("run", ""))
+        checks = json.loads(subprocess.check_output(
+            ["jq", "-f", str(root / "consumers/lint-policy.jq")], input="{}", text=True))
+        self.assertTrue(checks["workflow-runners"]["enabled"])
+        self.assertTrue(checks["artifact-retention"]["enabled"])
         with tempfile.TemporaryDirectory() as directory:
             caller = Path(directory)
             (caller / ".python-version").write_text("99.0.0\n")
@@ -123,7 +124,7 @@ class LinterRuntimeIsolationTests(unittest.TestCase):
             if guard == "runners":
                 command = [str(shared_scripts / "lint-workflow-runners.sh"), str(workflows)]
             else:
-                command = ["bash", "-c", retention_step]
+                command = checks["artifact-retention"]["command"]
             return subprocess.run(command, cwd=caller, env=environment, capture_output=True, text=True, timeout=30)
 
     def test_runner_guard_ignores_caller_python_and_still_enforces_policy(self):

@@ -12,7 +12,7 @@ Reusable GitHub Actions workflows + canonical caller workflows for jr200-labs / 
 
 1. Drop `.github/.shared-config.yaml` declaring which **groups** to opt into.
 2. Run `./scripts/sync-shared` (or first-run `--bootstrap`) — fetches the canonical caller workflows for each declared group and writes them to `.github/workflows/`.
-3. Commit. The `drift-check` workflow runs on every PR thereafter and fails CI if the on-disk files diverge from the canonical.
+3. Commit. The drift check runs on every PR thereafter and fails CI if the on-disk files diverge from the canonical.
 
 Normal syncs also refresh the two `scripts/sync-shared*` entrypoints from the
 pinned ref and re-execute the refreshed implementation before applying changes.
@@ -48,10 +48,10 @@ declares. See README.md for the schedule algorithm and adoption boundary.
 
 ```yaml
 includes:
-  - lint-pr-metadata
-  - commitlint
-  - drift-check
+  - lint
+  - sync-shared-drift
   - renovate
+  - actions-storage
 ```
 
 Each entry names a workflow file in `consumers/workflows/`. Resolution unions all declared groups' `includes` lists and dedupes — so multi-language repos can list `python` and `node` together with overlapping members.
@@ -60,7 +60,7 @@ Current groups:
 
 | Group | Pulls in | Use when |
 |---|---|---|
-| `hygiene` | lint-pr-metadata, commitlint (Cocogitto conventional-commit check), drift-check, renovate, lint-version-downgrades | every repo that wants any CI |
+| `hygiene` | lint, sync-shared-drift, renovate, actions-storage | every repo that wants any CI |
 | `python` | ci-python | repo has `pyproject.toml` |
 | `node` | ci-node | repo has `package.json` |
 | `node-size-limit` | ci-node-size-limit | repo has `package.json`, a `size` script, and wants size-limit PR comments |
@@ -182,8 +182,8 @@ workflow.
 
 ## Shared lint
 
-The `hygiene` group with a `lint` mapping installs lint.yaml and retains the `commitlint / commitlint` status.
-Keep adoption explicit on bootstrap. Register checks in consumers/lint-policy.jq.
+The `hygiene` group installs lint.yaml and retains the `commitlint / commitlint` status.
+Use the optional lint mapping for individual checks. Register checks in consumers/lint-policy.jq.
 Batch independent scripts and keep setup actions in the existing lint job. Use the base revision when resolving optional
 checks and test both sync and drift detection. See README for migration and
 the required `commitlint / commitlint` status.
@@ -229,7 +229,7 @@ The canonical caller workflows encode invariants that are easy to break by hand 
 
 - **`permissions:`** — declare workflow permissions and explicit job permissions for lanes that differ. A called reusable workflow can maintain or reduce the permissions granted by its caller. Validation lanes use contents read; publication lanes use contents write.
 - **Secret name match** — the reusable declares a secret name; the caller must pass it under exactly that name. `app_private_key` vs `INTEGRATION_APP_PRIVATE_KEY` is a one-character bug that fails the run at startup.
-- **Runner selection** — select `${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].<role> }}` in direct jobs and reusable callers. Linux CI generally uses `default`; native Swift/Xcode CI uses `macos`. Reusable primitives may forward an empty-default `workflow_call` runner input supplied by a checked caller. Manual runner overrides, fixed profile keys, literal labels, and arbitrary runner expressions are forbidden. Run `./scripts/lint-workflow-runners.sh` against both `.github/workflows` and `consumers/workflows` when changing workflows. The hygiene group installs `lint-workflow-runners` on every PR, including bespoke workflows. Consumer-owned `.github/runner-policy.json` can declare the required profile and role labels; CI compares it to effective GitHub variables to detect repository overrides.
+- **Runner selection** — select `${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].<role> }}` in direct jobs and reusable callers. Linux CI generally uses `default`; native Swift/Xcode CI uses `macos`. Reusable primitives may forward an empty-default `workflow_call` runner input supplied by a checked caller. Manual runner overrides, fixed profile keys, literal labels, and arbitrary runner expressions are forbidden. Run `./scripts/lint-workflow-runners.sh` against both `.github/workflows` and `consumers/workflows` when changing workflows. The hygiene group runs `lint-workflow-runners` on every PR, including bespoke workflows. Consumer-owned `.github/runner-policy.json` can declare the required profile and role labels; CI compares it to effective GitHub variables to detect repository overrides.
 
 ## Tests: unit vs integration
 
@@ -280,12 +280,9 @@ The CI guard compares this policy to effective `vars.RUNNER_PROFILE` and
 `vars.RUNNER_PROFILES`, including any repository overrides. Remove repository
 runner overrides so organization variables remain authoritative.
 
-Roll out in this order: merge and release the shared changes; update consumer
-shared refs and sync callers; verify the guard passes; then require the check
-`lint-workflow-runners / lint-workflow-runners` in branch rulesets. Requiring it
-before callers are installed blocks merges. A PR check protects merges but
-cannot prevent another PR job from being scheduled first. The trunk-protect ruleset template requires this check; reconcile that
-ruleset only after consumers install it. An organization that forbids hosted
+Require `commitlint / commitlint` for hygiene. Runner policy runs in that job.
+A PR check protects merges but cannot prevent another PR job from being scheduled first.
+An organization that forbids hosted
 execution also needs platform-level controls. A zero-dollar Actions budget with
 usage stopped at the limit blocks paid usage beyond the included quota; it does
 not block consumption of the included minutes. Agent instructions alone do not

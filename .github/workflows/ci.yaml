@@ -189,7 +189,7 @@ jobs:
       - name: Enforce policy on reusable and consumer workflows
         if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
         run: |
-          # The required lint-workflow-runners workflow covers PRs.
+          # The shared lint job checks this repository on PRs.
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
             ./scripts/lint-workflow-runners.sh .github/workflows
           fi

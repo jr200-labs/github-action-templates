@@ -18,7 +18,6 @@ def catalogue:
 . as $config |
 (.workflows // []) as $groups |
 if has("lint") and (.lint | type) != "object" then error("lint must be a mapping") end |
-if has("hygiene-checks") and (.["hygiene-checks"] | type) != "object" then error("invalid hygiene-checks") end |
 (.lint // {}) as $flags |
 ($flags | keys - (catalogue | keys)) as $unknown |
 if ($unknown | length) > 0 then error("Unknown lint checks: " + ($unknown|join(", "))) end |
@@ -26,8 +25,6 @@ catalogue | with_entries(
     .key as $name |
     .value as $rule |
     (if $flags | has($name) then $flags[$name]
-     elif $name == "version-downgrades" and ($config["hygiene-checks"] | has($name))
-     then $config["hygiene-checks"][$name]
      else ($rule.required == true or $rule.default == true or
            any($rule.groups[]?; . as $group | $groups | index($group) != null))
      end) as $enabled |

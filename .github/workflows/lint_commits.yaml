@@ -13,24 +13,6 @@ on:
         required: false
         type: string
         default: ''
-      unified-lint:
-        description: Use the lint status name and repository lint configuration
-        type: boolean
-        default: false
-      consolidated-hygiene:
-        description: Run the shared hygiene checks in this job.
-        type: boolean
-        default: false
-      fail-on-warnings:
-        description: 'Deprecated; retained for caller compatibility'
-        required: false
-        type: boolean
-        default: false
-      config-file:
-        description: 'Deprecated; retained for caller compatibility'
-        required: false
-        type: string
-        default: ''
 
 env:
   GAT_MANAGED_CACHE: 'true'
@@ -56,45 +38,10 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
-          ref: ${{ github.event_name == 'pull_request' && !inputs.consolidated-hygiene && github.event.pull_request.head.sha || github.sha }}
-
-      - name: Install Cocogitto
-        id: cocogitto
-        uses: jr200-labs/github-action-templates/actions/setup-cocogitto@master
-
-      - name: Configure Git identity for Cocogitto
-        shell: bash
-        run: |
-          git config user.name "github-actions"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-
-      - name: Install message text policy
-        id: message-policy
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl -sfL "https://raw.githubusercontent.com/jr200-labs/github-action-templates/master/shared/.githooks/lint-message-text.sh" \
-            -o /tmp/lint-message-text.sh
-          chmod +x /tmp/lint-message-text.sh
-
-      - name: Verify PR title
-        id: title
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.cocogitto.outcome == 'success' && steps.message-policy.outcome == 'success' }}
-        uses: jr200-labs/github-action-templates/actions/lint-pr-title@master
-
-      - name: Check commits
-        id: commits
-        if: ${{ !cancelled() && steps.cocogitto.outcome == 'success' && steps.message-policy.outcome == 'success' }}
-        uses: jr200-labs/github-action-templates/actions/lint-commits@master
-
-      - name: Lint PR metadata
-        id: metadata
-        if: ${{ !cancelled() && inputs.consolidated-hygiene && github.event_name == 'pull_request' }}
-        uses: jr200-labs/github-action-templates/actions/lint-pr-metadata@master
 
       - name: Checkout shared lint tools
         id: lint-tools
-        if: ${{ !cancelled() && inputs.consolidated-hygiene && steps.source.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.source.outcome == 'success' }}
         uses: actions/checkout@v7
         with:
           repository: jr200-labs/github-action-templates
@@ -107,19 +54,43 @@ jobs:
             consumers
           persist-credentials: false
 
+      - name: Install Cocogitto
+        id: cocogitto
+        uses: ./_gha_templates/actions/setup-cocogitto
+
+      - name: Configure Git identity for Cocogitto
+        shell: bash
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Verify PR title
+        id: title
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.cocogitto.outcome == 'success' }}
+        uses: ./_gha_templates/actions/lint-pr-title
+
+      - name: Check commits
+        id: commits
+        if: ${{ !cancelled() && steps.cocogitto.outcome == 'success' }}
+        uses: ./_gha_templates/actions/lint-commits
+
+      - name: Lint PR metadata
+        id: metadata
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        uses: ./_gha_templates/actions/lint-pr-metadata
+
       - name: Resolve optional checks from the PR base
         id: policy
         if: ${{ !cancelled() && steps.lint-tools.outcome == 'success' }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
-          UNIFIED_LINT: ${{ inputs.unified-lint }}
         run: bash _gha_templates/scripts/resolve-hygiene-policy.sh
 
       - name: Check Docker version downgrades
         id: versions
         if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.policy.outputs.version-downgrades == 'true' }}
         env:
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         uses: ./_gha_templates/actions/lint-version-downgrades
 
       - name: Set up workflow lint dependencies
@@ -127,7 +98,7 @@ jobs:
         if: ${{ !cancelled() && steps.lint-tools.outcome == 'success' }}
         uses: astral-sh/setup-uv@v10.4.2
         with:
-          enable-cache: ${{ env.GAT_MANAGED_CACHE == 'true' && 'false' || 'auto' }}
+          enable-cache: false
 
       - name: Check workflow and release policies
         id: policies
@@ -141,23 +112,23 @@ jobs:
 
       - name: Lint Dockerfiles
         id: dockerfile
-        if: ${{ !cancelled() && inputs.unified-lint && steps.policy.outputs.dockerfile == 'true' }}
+        if: ${{ !cancelled() && steps.policy.outputs.dockerfile == 'true' }}
         uses: ./_gha_templates/actions/lint-dockerfile
 
       - name: Check Python lint and formatting
         id: ruff
-        if: ${{ !cancelled() && inputs.unified-lint && steps.policy.outputs.ruff == 'true' && steps.workflow-lint-setup.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.policy.outputs.ruff == 'true' && steps.workflow-lint-setup.outcome == 'success' }}
         uses: ./_gha_templates/actions/lint-ruff
 
       - name: Check generated workflow drift
         id: drift
-        if: ${{ !cancelled() && inputs.consolidated-hygiene && steps.source.outcome == 'success' }}
-        uses: jr200-labs/github-action-templates/actions/lint-shared-drift@master
+        if: ${{ !cancelled() && github.repository != 'jr200-labs/github-action-templates' && steps.lint-tools.outcome == 'success' }}
+        uses: ./_gha_templates/actions/lint-shared-drift
 
       # Repository code runs last, after the mandatory policy checks.
       - name: Run lightweight project checks
         id: project
-        if: inputs.unified-lint && steps.policy.outputs.project == 'true'
+        if: steps.policy.outputs.project == 'true'
         timeout-minutes: 15
         shell: bash
         run: |
@@ -166,7 +137,7 @@ jobs:
           bash -euo pipefail scripts/ci-check
 
       - name: Summarize lint checks
-        if: ${{ !cancelled() && inputs.consolidated-hygiene }}
+        if: ${{ !cancelled() }}
         env:
           RESULTS: ${{ toJSON(steps) }}
         run: |

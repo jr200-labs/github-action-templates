@@ -18,6 +18,4 @@ jobs:
   commitlint:
     uses: jr200-labs/github-action-templates/.github/workflows/lint_commits.yaml@master
     with:
-      unified-lint: true
-      consolidated-hygiene: true
       runner: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}

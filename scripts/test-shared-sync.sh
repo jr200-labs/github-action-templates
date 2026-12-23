@@ -18,7 +18,7 @@ trap 'rm -rf "$TMPDIR"' EXIT
     if git grep --cached -E '^[[:space:]-]*uses: jr200-labs/github-action-templates/.*@master|raw.githubusercontent.com/jr200-labs/github-action-templates/master/' -- .github actions consumers/workflows; then
         exit 1
     fi
-    grep -Fq 'ref: shared-v9.1.2' .github/workflows/lint_no_auto_merge.yaml
+    grep -Fq 'ref: shared-v9.1.2' .github/workflows/check_package_access.yaml
     pinned=$(git write-tree)
     bash "$ROOT/scripts/pin-image-actions.sh" shared-v9.1.2
     test "$pinned" = "$(git write-tree)"
@@ -144,7 +144,7 @@ make_consumer_repo "$consumer_repo"
     cd "$consumer_repo"
     git init -q
     SYNC_BASE_URL="file://$ROOT/consumers" ./scripts/sync-shared
-    test -f .github/workflows/commitlint.yaml
+    test -f .github/workflows/lint.yaml
     test -f .github/workflows/sync-shared-drift.yaml
     ! yq -e '.on.workflow_run' .github/workflows/sync-shared-drift.yaml >/dev/null 2>&1
     ! yq -e '.jobs."sync-shared-drift".if' .github/workflows/sync-shared-drift.yaml >/dev/null 2>&1
@@ -351,7 +351,7 @@ YAML
     cd "$metadata_repo"
     git init -q
     SYNC_BASE_URL="file://$ROOT/consumers" ./scripts/sync-shared
-    test -f .github/workflows/lint-pr-metadata.yaml
+    test -f .github/workflows/lint.yaml
     test -f .github/workflows/ci.yaml
     ! grep -q 'lint_pr_metadata.yaml@master' .github/workflows/ci.yaml
     mv .github/workflows/ci.yaml .github/workflows/bespoke_ci.yaml
@@ -459,48 +459,27 @@ YAML
     grep -Fq 'rust-bazel-targets must be' rust-drift.log
 )
 
-hygiene_repo="$TMPDIR/consolidated-hygiene-consumer"
-mkdir -p "$hygiene_repo/.github" "$hygiene_repo/scripts"
-cp "$ROOT/consumers/scripts/sync-shared" "$hygiene_repo/scripts/sync-shared"
+# A private checkout has no persisted credentials. Compare with its local PR base.
 (
-    cd "$hygiene_repo"
-    export GITHUB_REPOSITORY=example/hygiene-consumer
-    export STRICT=1 SYNC_BASE_URL="file://$ROOT/consumers" SYNC_SHARED_BASE_URL="file://$ROOT/shared"
+    mkdir "$TMPDIR/pins-test"
+    cd "$TMPDIR/pins-test"
     git init -q
     git config user.name Fixture
     git config user.email fixture@example.invalid
-    config=.github/.shared-config.yaml
-    printf 'ref: fixture\nworkflows: [hygiene]\n' > "$config"
-    ./scripts/sync-shared
-    test -f .github/workflows/lint-workflow-runners.yaml
-    git add "$config"
-    git -c core.hooksPath=/dev/null commit -qm 'test: record the default base policy'
-    base=$(git rev-parse HEAD)
-
-    cat >> "$config" <<'YAML'
-consolidate-hygiene: true
-hygiene-checks:
-  version-downgrades: false
-YAML
-    ./scripts/sync-shared
-    ./scripts/sync-shared --check
-    yq -e '.name == "commitlint" and .jobs.commitlint.with."consolidated-hygiene" == true' \
-        .github/workflows/commitlint.yaml >/dev/null
-    for old in drift-check lint-pr-metadata lint-no-auto-merge lint-version-downgrades lint-workflow-runners; do
-        test ! -f ".github/workflows/$old.yaml"
+    for version in 2.0.0 1.0.0; do
+        printf '# renovate: datasource=docker depName=example/app\nARG APP_VERSION=%s\n' "$version" > Dockerfile
+        git add Dockerfile
+        git -c core.hooksPath=/dev/null commit -qm "test: pin $version"
     done
-    test -f .github/workflows/actions-storage.yaml
-    test -f .github/workflows/sync-shared-drift.yaml
-
-    BASE_SHA="$base" GITHUB_OUTPUT="$TMPDIR/hygiene-base.out" bash "$ROOT/scripts/resolve-hygiene-policy.sh"
-    grep -qx 'version-downgrades=true' "$TMPDIR/hygiene-base.out"
-    git add "$config"
-    git -c core.hooksPath=/dev/null commit -qm 'test: opt out of the optional version check'
-    BASE_SHA="$(git rev-parse HEAD)" GITHUB_OUTPUT="$TMPDIR/hygiene-opt-out.out" bash "$ROOT/scripts/resolve-hygiene-policy.sh"
-    grep -qx 'version-downgrades=false' "$TMPDIR/hygiene-opt-out.out"
+    unset GITHUB_EVENT_PATH
+    bash "$ROOT/scripts/lint-version-downgrades.sh" "$(git rev-parse HEAD)"
+    if bash "$ROOT/scripts/lint-version-downgrades.sh" "$(git rev-parse HEAD^)" 2> downgrade.log; then
+        exit 1
+    fi
+    grep -q 'downgraded 2.0.0 -> 1.0.0' downgrade.log
 )
 
-unified_repo="$TMPDIR/unified-lint"
+unified_repo="$TMPDIR/lint"
 mkdir -p "$unified_repo/.github"
 (
     cd "$unified_repo"
@@ -512,9 +491,15 @@ mkdir -p "$unified_repo/.github"
     printf 'ref: shared-v0.1.0\nworkflows: [hygiene, python, docker, node, go]\n' > "$config"
     bash "$ROOT/consumers/scripts/sync-shared" --bootstrap
     ./scripts/sync-shared --check
-    test -f .github/workflows/commitlint.yaml
-    test -f .github/workflows/lint-workflow-runners.yaml
-    echo 'lint: {}' >> "$config"
+    test -f .github/workflows/lint.yaml
+    for old in commitlint drift-check lint-pr-metadata lint-no-auto-merge lint-version-downgrades lint-workflow-runners; do
+        head -n 1 .github/workflows/lint.yaml > ".github/workflows/$old.yaml"
+    done
+    cp .github/workflows/lint.yaml .github/workflows/bespoke_custom.yaml
+    if ./scripts/sync-shared --check >/dev/null 2>&1; then
+        echo "retired callers did not trigger drift" >&2
+        exit 1
+    fi
     ./scripts/sync-shared
     ./scripts/sync-shared --check
     (
@@ -533,7 +518,8 @@ MOCK
         FIXTURE="$TMPDIR" PATH="$TMPDIR/mock-bin:$PATH" ./scripts/sync-shared --check
         test "$(wc -l < "$TMPDIR/calls")" -eq 1
     )
-    yq -e '.jobs.commitlint.with."unified-lint" == true and .jobs.commitlint.with."consolidated-hygiene" == true' .github/workflows/lint.yaml >/dev/null
+    test -f .github/workflows/bespoke_custom.yaml
+    yq -e '.jobs.commitlint.uses == "jr200-labs/github-action-templates/.github/workflows/lint_commits.yaml@shared-v0.1.0"' .github/workflows/lint.yaml >/dev/null
     yq -e '(.jobs.commitlint | has("name")) == false' "$ROOT/.github/workflows/lint_commits.yaml" >/dev/null
     for old in commitlint drift-check lint-pr-metadata lint-no-auto-merge lint-version-downgrades lint-workflow-runners; do
         test ! -f ".github/workflows/$old.yaml"
@@ -543,7 +529,7 @@ MOCK
     done
     git add "$config"
     git -c core.hooksPath=/dev/null commit -qm 'test: record consolidated defaults'
-    export UNIFIED_LINT=true BASE_SHA="$(git rev-parse HEAD)" GITHUB_OUTPUT="$TMPDIR/checks"
+    export BASE_SHA="$(git rev-parse HEAD)" GITHUB_OUTPUT="$TMPDIR/checks"
     yq -i '.lint = {"dockerfile":false,"ruff":false,"release-please":true,"version-downgrades":false}' "$config"
     ./scripts/sync-shared --check
     bash "$ROOT/scripts/resolve-hygiene-policy.sh"

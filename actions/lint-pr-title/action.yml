@@ -12,7 +12,7 @@ runs:
         if [[ "${PR_BRANCH:-}" == renovate/* && "${PR_AUTHOR:-}" == *'[bot]' && "${PR_BODY:-}" == *'<!--renovate-debug:'* ]]; then
           echo "PR title attribution check: skipped (Renovate)"
         else
-          /tmp/lint-message-text.sh "PR title" "${title_file}"
+          bash "$GITHUB_ACTION_PATH/../../shared/.githooks/lint-message-text.sh" "PR title" "${title_file}"
         fi
         cog verify --file "${title_file}"
         rm -f "${title_file}"

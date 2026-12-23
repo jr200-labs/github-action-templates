@@ -10,7 +10,7 @@ if git cat-file -e "$BASE_SHA:$config" 2>/dev/null; then
     base=$(git show "$BASE_SHA:$config" | yq -o=json '.')
 fi
 proposed='{}'
-if [[ "${UNIFIED_LINT:-false}" == true ]]; then
+if [[ -f "$config" ]]; then
     proposed=$(yq -o=json '.' "$config")
 fi
 
@@ -23,14 +23,12 @@ if [[ -f release-please-config.json || -f .release-please.local.json ]]; then
 fi
 existing=$(resolve "$base")
 next=$(resolve "$proposed")
-jq -nr --argjson base "$existing" --argjson head "$next" --arg unified "${UNIFIED_LINT:-false}" '
+jq -nr --argjson base "$existing" --argjson head "$next" '
   ($base | with_entries(
     .key as $name |
     if $name != "version-downgrades" then
       .value.enabled = (.value.enabled or $head[$name].enabled)
-    end |
-    if $unified != "true" and $name == "release-please"
-    then .value.enabled = false end
+    end
   )) as $checks |
   ($checks | to_entries[] | "\(.key)=\(.value.enabled)"),
   "parallel=" + ($checks | with_entries(select(.value.enabled and .value.command) | .value = .value.command) | tojson)

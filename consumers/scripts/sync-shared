@@ -162,10 +162,7 @@ fetch_workflow() {
             yq -i 'del(.jobs.finish.needs) | del(.jobs.finish.with.results)' "$staged" || return 1
         fi
     fi
-    if [[ "$workflow" = commitlint && "$consolidate_hygiene" == true ]]; then
-        yq -i '.jobs.commitlint.with."consolidated-hygiene" = true' "$staged" || return 1
-    fi
-    if [[ "$unified_lint" == true && "$workflow" =~ ^ci-(go|python|node|node-size-limit)$ ]]; then
+    if has_resolved_workflow lint && [[ "$workflow" =~ ^ci-(go|python|node|node-size-limit)$ ]]; then
         yq -i '.jobs.ci.with."shared-pr-lint" = true' "$staged" || return 1
     fi
     if [[ "$workflow" = ci-docker ]]; then
@@ -426,12 +423,12 @@ is_gat_lint_pr_metadata_job() {
 cleanup_duplicate_workflow_hygiene_jobs() {
     local ci_file="${WORKFLOWS_DIR}/ci.yaml"
 
-    if { has_resolved_workflow commitlint || [[ "$unified_lint" == true ]]; } && is_gat_commitlint_job "$ci_file"; then
+    if has_resolved_workflow lint && is_gat_commitlint_job "$ci_file"; then
         yq -i 'del(.jobs.commitlint)' "$ci_file"
         echo "updated: ${ci_file} removed duplicate commitlint job"
     fi
 
-    if { has_resolved_workflow lint-pr-metadata || [[ "$consolidate_hygiene" == true ]]; } && is_gat_lint_pr_metadata_job "$ci_file"; then
+    if has_resolved_workflow lint && is_gat_lint_pr_metadata_job "$ci_file"; then
         yq -i 'del(.jobs."lint-pr-metadata")' "$ci_file"
         echo "updated: ${ci_file} removed duplicate lint-pr-metadata job"
     fi
@@ -458,23 +455,12 @@ if ! WORKFLOWS=$(resolve_workflows); then
 fi
 [ -z "$WORKFLOWS" ] && die "no workflows resolved"
 
-# Changing required status names requires explicit adoption, including on bootstrap.
-unified_lint=false
-consolidate_hygiene=false
-if yq -e 'has("lint")' "$CONFIG" >/dev/null 2>&1; then
-    has_resolved_workflow commitlint || die "lint requires the hygiene group"
+if has_resolved_workflow lint; then
     fetch lint-policy.jq "$scratch/lint-policy.jq" || die "missing lint catalogue"
     yq -o=json '.' "$CONFIG" | jq -e -f "$scratch/lint-policy.jq" >/dev/null ||
         die "invalid lint configuration"
-    unified_lint=true
-fi
-if [[ "$unified_lint" == true ]] || yq -e '."consolidate-hygiene" == true' "$CONFIG" >/dev/null 2>&1; then
-    has_resolved_workflow commitlint || die "consolidate-hygiene requires the hygiene group"
-    consolidate_hygiene=true
-    if [[ "$unified_lint" == true ]]; then
-        WORKFLOWS=$(sed 's/^commitlint$/lint/' <<<"$WORKFLOWS")
-    fi
-    WORKFLOWS=$(sed -E '/^(drift-check|lint-pr-metadata|lint-no-auto-merge|lint-version-downgrades|lint-workflow-runners)$/d' <<<"$WORKFLOWS")
+elif yq -e 'has("lint")' "$CONFIG" >/dev/null 2>&1; then
+    die "lint requires the hygiene group"
 fi
 
 # Both groups use the same build, tests and triggers.
@@ -642,11 +628,11 @@ case "$MODE" in
                 rc=1
             fi
         done
-        if { has_resolved_workflow commitlint || [[ "$unified_lint" == true ]]; } && is_gat_commitlint_job "${WORKFLOWS_DIR}/ci.yaml"; then
+        if has_resolved_workflow lint && is_gat_commitlint_job "${WORKFLOWS_DIR}/ci.yaml"; then
             echo "drift: ${WORKFLOWS_DIR}/ci.yaml has duplicate commitlint job; run ./scripts/sync-shared"
             rc=1
         fi
-        if { has_resolved_workflow lint-pr-metadata || [[ "$consolidate_hygiene" == true ]]; } && is_gat_lint_pr_metadata_job "${WORKFLOWS_DIR}/ci.yaml"; then
+        if has_resolved_workflow lint && is_gat_lint_pr_metadata_job "${WORKFLOWS_DIR}/ci.yaml"; then
             echo "drift: ${WORKFLOWS_DIR}/ci.yaml has duplicate lint-pr-metadata job; run ./scripts/sync-shared"
             rc=1
         fi
