@@ -15,7 +15,7 @@ artifact_callers=(
 )
 
 grep -Fq 'releases: ${{ steps.release.outputs.releases_created' "$reusable" || \
-    grep -Fq 'releases: ${{ steps.normalize-releases.outputs.releases' "$reusable"
+    grep -Fq 'releases: ${{ steps.inline.outputs.releases || steps.normalize-releases.outputs.releases' "$reusable"
 grep -Fq 'id: release-retry' "$reusable"
 grep -Fq "if: steps.release.outcome == 'failure'" "$reusable"
 grep -Fq 'Snapshot releases before release-please' "$reusable"

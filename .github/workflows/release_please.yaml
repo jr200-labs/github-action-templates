@@ -94,7 +94,7 @@ jobs:
     outputs:
       promoted: ${{ steps.inline.outputs.promoted }}
       release_created: ${{ steps.normalize-releases.outputs.release_created }}
-      releases: ${{ steps.normalize-releases.outputs.releases || '[]' }}
+      releases: ${{ steps.inline.outputs.releases || steps.normalize-releases.outputs.releases || '[]' }}
       tag_name: ${{ steps.normalize-releases.outputs.tag_name }}
       sha: ${{ steps.normalize-releases.outputs.sha }}
       version: ${{ steps.normalize-releases.outputs.version }}
@@ -298,16 +298,13 @@ jobs:
             echo "patch=${patch_rest%%-*}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Check for tag-only release
+      - name: Validate release revision and plan publishers
         id: inline
-        if: steps.normalize-releases.outputs.release_created == 'true'
-        run: |
-          set -euo pipefail
-          plan=.github/workflows/release-artifacts.yaml
-          if [[ -f "$plan" && ! -f .github/artifacts.yaml ]] &&
-             yq -e '.jobs | (length == 1 and has("notify"))' "$plan" >/dev/null; then
-            echo "promoted=true" >> "$GITHUB_OUTPUT"
-          fi
+        if: steps.normalize-releases.outputs.release_created == 'true' && hashFiles('.github/workflows/release-artifacts.yaml') != ''
+        uses: jr200-labs/github-action-templates/actions/plan-release@master
+        with:
+          releases: ${{ steps.normalize-releases.outputs.releases }}
+          config: ${{ inputs.config-file }}
 
       - name: Detect duplicate release tag
         id: duplicate-release

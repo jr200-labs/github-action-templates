@@ -15,6 +15,11 @@ promotion = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(promotion)
 
 
+spec = importlib.util.spec_from_file_location("planner", ROOT / "actions/plan-release/plan.py")
+planner = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(planner)
+
+
 class ReleaseGate(unittest.TestCase):
     def test_generated_plan(self):
         cases = [
@@ -41,26 +46,45 @@ class ReleaseGate(unittest.TestCase):
                 workflows = root / ".github/workflows"
                 plan = workflows / "release-artifacts.yaml"
                 jobs = json.loads(subprocess.check_output(["yq", "-o=json", ".jobs", plan]))
-                inline = subprocess.check_output([
-                    "yq", "-r", '.jobs."release-please".steps[] | select(.id == "inline").run',
-                    ROOT / ".github/workflows/release_please.yaml",
-                ], text=True)
+                subprocess.run(["git", "add", "."], cwd=root, check=True)
+                subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                                "-c", "core.hooksPath=/dev/null", "commit", "-qm", "test: plan"], cwd=root, check=True)
+                sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
                 output = root / "output"
-                output.touch()
-                subprocess.run(["bash", "-c", inline], cwd=root, env=dict(env, GITHUB_OUTPUT=str(output)), check=True)
-                self.assertEqual(output.read_text().strip(), "" if lanes else "promoted=true")
-                notify = jobs.pop("notify")
+                env.update(CONFIG=config.name, RELEASES=json.dumps([dict(sha=sha, path=".", component=".")]),
+                           GITHUB_OUTPUT=str(output))
+                subprocess.run(["python3", planner.__file__], cwd=root, env=env, check=True)
+                self.assertEqual("promoted=true" in output.read_text(), not lanes)
+                finish = jobs.pop("finish")
                 self.assertEqual(list(jobs), lanes)
-                self.assertEqual(notify.get("needs", []), lanes)
-                self.assertNotIn("if", notify)
-                self.assertEqual(notify["with"]["publisher"].split(), ["release", *lanes])
-                self.assertEqual("assets" in notify["with"], "macos" in lanes)
+                self.assertEqual(finish.get("needs", []), lanes)
+                self.assertIn("!failure()", finish["if"])
+                self.assertEqual("assets" in finish["with"], "macos" in lanes)
                 for job in jobs.values():
                     caller = root / job["uses"]
                     self.assertIn("workflow_call:", caller.read_text())
                     self.assertNotIn("preconfigure.yaml", caller.read_text())
                 if shutil.which("actionlint"):
                     subprocess.run(["actionlint", "-shellcheck="], cwd=root, check=True)
+
+    def test_owner_selection_and_revision_guard(self):
+        packages = [".", "worker"]
+        owners = planner.owners(["cargo", "npm", "pypi"], packages, {"npm": ["worker"]})
+        self.assertEqual(owners, {"cargo": packages, "npm": ["worker"], "pypi": ["."]})
+        with self.assertRaises(ValueError):
+            planner.owners(["npm"], packages, {"npm": packages})
+        with patch.object(planner.subprocess, "run", return_value=subprocess.CompletedProcess([], 1)):
+            with self.assertRaisesRegex(ValueError, "Replay"):
+                planner.validate_revision("a" * 40, "config.json")
+
+    def test_selected_publisher_must_succeed(self):
+        script = subprocess.check_output(["yq", "-r", ".jobs.finish.steps[0].run",
+                                          ROOT / ".github/workflows/finish_release.yaml"], text=True)
+        for result in ["success", "skipped", "failure", "cancelled", None]:
+            jobs = {"docker": {"result": "skipped"}, "npm": {"result": result}}
+            env = dict(os.environ, RESULTS=json.dumps(jobs), RELEASE='{"publishers":["npm"],"targets":[]}')
+            proc = subprocess.run(["bash", "-c", script], env=env)
+            self.assertEqual(proc.returncode == 0, result == "success")
 
     def test_promotion_and_retry(self):
         sha = "a" * 40

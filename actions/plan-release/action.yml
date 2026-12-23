@@ -1,0 +1,25 @@
+name: Plan component releases
+description: Validate the release revision and select applicable publishers and downstream consumers
+inputs:
+  releases:
+    description: Reconciled release identities
+    required: true
+  config:
+    description: Release Please configuration
+    required: true
+outputs:
+  releases:
+    description: Releases with selected publishers and notification targets
+    value: ${{ steps.plan.outputs.releases }}
+  promoted:
+    description: All releases can finish inline
+    value: ${{ steps.plan.outputs.promoted }}
+runs:
+  using: composite
+  steps:
+    - id: plan
+      shell: bash
+      env:
+        RELEASES: ${{ inputs.releases }}
+        CONFIG: ${{ inputs.config }}
+      run: python3 "$GITHUB_ACTION_PATH/plan.py"

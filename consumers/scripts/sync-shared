@@ -129,27 +129,18 @@ fetch_workflow() {
     if [[ "$workflow" = release-artifacts ]]; then
         # Local reusable workflows must exist even when a job has an if guard.
         # Render only installed publishers, with the same list as dependencies.
-        local lane caller
-        local -a publishers=()
-        local candidates
-        candidates=$(yq -er '.jobs | to_entries[] | select(.key != "notify") |
-            .key + " " + (.value.uses | split("/") | .[-1] | sub("[.]yaml$", ""))' "$staged") || return 1
-        while read -r lane caller; do
-            if has_resolved_workflow "$caller"; then
-                publishers+=("$lane")
-            else
-                LANE="$lane" yq -i 'del(.jobs[strenv(LANE)])' "$staged" || return 1
-            fi
-        done <<<"$candidates"
+        INSTALLED="$WORKFLOWS" yq -i '
+            (strenv(INSTALLED) | split("\n")) as $installed |
+            .jobs |= with_entries(select(.key == "finish" or
+                ((.value.uses | split("/") | .[-1] | sub("[.]yaml$", "")) as $caller |
+                ($installed | any_c(. == $caller))))) |
+            .jobs.finish.needs = (.jobs | keys | map(select(. != "finish")))
+        ' "$staged" || return 1
         if ! has_resolved_workflow macos-app; then
-            yq -i 'del(.jobs.notify.with.assets)' "$staged" || return 1
+            yq -i 'del(.jobs.finish.with.assets)' "$staged" || return 1
         fi
-        if (( ${#publishers[@]} )); then
-            LANES="${publishers[*]}" yq -i '
-                .jobs.notify.needs = (strenv(LANES) | split(" ")) |
-                .jobs.notify.with.publisher = ("release " + strenv(LANES))' "$staged" || return 1
-        else
-            yq -i 'del(.jobs.notify.needs) | .jobs.notify.with.publisher = "release"' "$staged" || return 1
+        if yq -e '.jobs.finish.needs | length == 0' "$staged" >/dev/null 2>&1; then
+            yq -i 'del(.jobs.finish.needs) | del(.jobs.finish.with.results)' "$staged" || return 1
         fi
     fi
     if [[ "$workflow" = commitlint && "$consolidate_hygiene" == true ]]; then

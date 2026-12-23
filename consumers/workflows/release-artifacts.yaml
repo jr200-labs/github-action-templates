@@ -17,57 +17,62 @@ permissions:
 
 jobs:
   docker:
+    if: contains(fromJSON(inputs.release).publishers, 'docker')
     uses: ./.github/workflows/build-docker-image.yaml
     with:
       release: ${{ inputs.release }}
     secrets: inherit
   helm:
+    if: contains(fromJSON(inputs.release).publishers, 'helm')
     uses: ./.github/workflows/build-helm-chart.yaml
     with:
       release: ${{ inputs.release }}
     secrets: inherit
   cargo:
+    if: contains(fromJSON(inputs.release).publishers, 'cargo')
     uses: ./.github/workflows/publish-crate.yaml
     with:
       release: ${{ inputs.release }}
     secrets: inherit
   npm:
+    if: contains(fromJSON(inputs.release).publishers, 'npm')
     uses: ./.github/workflows/publish-npm-package.yaml
     with:
       release: ${{ inputs.release }}
     secrets: inherit
   oci:
+    if: contains(fromJSON(inputs.release).publishers, 'oci')
     uses: ./.github/workflows/publish-oci-artifact.yaml
     with:
       release: ${{ inputs.release }}
     secrets: inherit
   pypi:
+    if: contains(fromJSON(inputs.release).publishers, 'pypi')
     uses: ./.github/workflows/publish-wheel.yaml
     with:
       release: ${{ inputs.release }}
     secrets: inherit
   helm-oci:
+    if: contains(fromJSON(inputs.release).publishers, 'helm-oci')
     uses: ./.github/workflows/publish-helm-oci.yaml
     with:
       release: ${{ inputs.release }}
     secrets: inherit
   macos:
+    if: contains(fromJSON(inputs.release).publishers, 'macos')
     uses: ./.github/workflows/macos-app.yaml
     with:
       release: ${{ inputs.release }}
     secrets: inherit
-  notify:
+  finish:
+    if: ${{ !cancelled() && !failure() }}
     needs: [docker, helm, cargo, npm, oci, pypi, helm-oci, macos]
     permissions:
       contents: write
-    uses: jr200-labs/github-action-templates/.github/workflows/notify_artifact_published.yaml@master
+    uses: jr200-labs/github-action-templates/.github/workflows/finish_release.yaml@master
     with:
-      checkout-ref: ${{ fromJSON(inputs.release).sha }}
+      results: ${{ toJSON(needs) }}
       assets: ${{ needs.macos.outputs.assets }}
-      publisher: release docker helm cargo npm oci pypi helm-oci macos
-      component: ${{ fromJSON(inputs.release).component }}
-      version: v${{ fromJSON(inputs.release).version }}
-      source-sha: ${{ fromJSON(inputs.release).sha }}
       release: ${{ inputs.release }}
       runner: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
     secrets:

@@ -191,8 +191,7 @@ workflow.
 
 Release Please creates a draft and tag per component. Add each canonical publisher
 to `consumers/workflows/release-artifacts.yaml` as a local workflow call accepting
-the release JSON. Sync retains installed publishers and derives the notification
-job's dependencies from that list. The resolver promotes only after success.
+the release JSON. Sync retains installed publishers and derives the completion job dependencies from that list. The completion workflow promotes only after all selected publishers succeed.
 Legacy dispatches remain supported by individual publishers.
 
 ## Adding a new group

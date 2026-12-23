@@ -49,11 +49,27 @@ workflows and release configuration together. The `release` group sets
 consumers while GitHub keeps the previous published release visible.
 
 Sync generates `release-artifacts.yaml` with one dependency per installed
-publisher. Each released component runs that graph independently. The existing
-Renovate resolver checks the tag commit, release ID and uploaded assets after
+publisher. Each released component runs that graph independently. The release job validates the committed workflow configuration against each
+release SHA before any publisher starts. The completion step checks the tag commit, release ID and uploaded assets after
 every publisher succeeds, then publishes and sends notifications. A single
 notification runs inline. Tag-only releases without an artifact catalog finish
-inside Release Please. Registry writes and Git tags can be visible before
+inside Release Please. Notifications combine all matching publishers for
+each destination and component.
+
+In multi-package repositories, repository-wide publishers such as npm and
+PyPI default to the root package. For a different owner or a repository
+without a root package, map each publisher to its Release Please path in
+.github/.shared-config.yaml. Cargo and Docker can select multiple packages.
+
+```yaml
+release-publishers:
+  npm: [web]
+  pypi: [client]
+  cargo: [crates/server, crates/worker]
+  docker: [crates/server]
+```
+
+Registry writes and Git tags can be visible before
 GitHub publication.
 
 Use **Re-run failed jobs** on the release-please run to preserve successful
