@@ -39,6 +39,11 @@ def pages(path, key=None):
 
 
 def category(name):
+    if name.startswith("gat-v1-"):
+        kind, sep, label = name[7:].partition("--")
+        if sep and label and kind in schema["CATEGORIES"] | {"docker-images", "docker-build-records"}:
+            return kind
+        return "unclassified"
     for prefix, kind in (
         ("docker-verified-", "docker-images"), ("docker-build-timings.", "docker-build-records"),
         ("macos-release-candidate-", "release-candidates"), ("macos-promoted-", "release-candidates"),
@@ -112,19 +117,32 @@ def collect(owner, minimum):
         return list(workers.map(inventory, repos.values())), gaps
 
 
-def report(owner, rows, previous, now, quota_mib, gaps):
+def priority(line):
+    critical = ("projected quota exhaustion", "estimated usage reached 90%")
+    return (0 if line in critical else 1 if "75%" in line or "unapproved" in line else 2, line)
+
+
+def report(owner, rows, previous, now, quota_mib, gaps, *, expected=(), retired=(), partial=False):
     start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     end = start + timedelta(days=calendar.monthrange(now.year, now.month)[1])
     prior = previous.get("history", {})
     if previous and previous.get("organization") != owner:
         raise ValueError("wrong history owner")
-    old = set(previous.get("repositories", []))
-    missing = old - {r["repository"] for r in rows}
-    if missing:
-        gaps.append(f"{len(missing)} repositories no longer visible")
+    old = (set(previous.get("repositories", [])) | set(expected)) - set(retired)
+    visible = {r["repository"] for r in rows}
+    if set(retired) & (set(expected) | visible):
+        raise ValueError("cannot retire a current or required repository")
+    missing = set() if partial else old - visible
+    for name in sorted(missing):
+        gaps.append(name + " missing from inventory")
     history = {k: dict(v) for k, v in prior.items() if stamp(v["expires"]) > start}
     current = set()
     violations = []
+    if partial:
+        # Keep other repositories' notifications and coverage status intact.
+        violations = [line for line in previous.get("violations", [])
+                      if not any(line.startswith((repo + " ", repo + "/")) for repo in visible)]
+        gaps.extend(previous.get("gaps", []))
     for row in rows:
         name = row["repository"]
         if row["errors"]:
@@ -136,14 +154,24 @@ def report(owner, rows, previous, now, quota_mib, gaps):
             history[key] = dict(item, private=row["private"], last=now.isoformat())
             if item["violations"]:
                 violations.append(key + " " + ", ".join(item["violations"]))
-    accrued = projected = 0
+    complete = {r["repository"] for r in rows if not r["errors"]}
+    accrued = projected = uncertainty = 0
     for key, item in history.items():
         if not item["private"]:
             continue
         first = max(start, stamp(item["created"]))
         expiry = stamp(item["expires"])
         last = min(stamp(item["last"]), expiry, now)
-        stop = min(end, expiry) if key in current else last
+        if key not in current and "missing_at" not in item and key.rsplit("/", 1)[0] in complete:
+            item["missing_at"] = now.isoformat()
+        missing_at = stamp(item["missing_at"]) if "missing_at" in item else None
+        if missing_at and missing_at >= expiry:
+            # No earlier evidence of deletion. Estimate through scheduled expiry.
+            last = min(expiry, now)
+        elif missing_at:
+            uncertainty += item["bytes"] * max(0, (missing_at - last).total_seconds()) / GIB / 3600
+        live = key in current or (partial and key.rsplit("/", 1)[0] not in visible and not missing_at)
+        stop = min(end, expiry) if live else last
         accrued += item["bytes"] * max(0, (last - first).total_seconds()) / GIB / 3600
         projected += item["bytes"] * max(0, (stop - first).total_seconds()) / GIB / 3600
     capacity = quota_mib / 1024 * (end - start).total_seconds() / 3600
@@ -154,17 +182,18 @@ def report(owner, rows, previous, now, quota_mib, gaps):
             alerts.append(f"estimated usage reached {threshold}%")
         if projected >= capacity:
             alerts.append("projected quota exhaustion")
-    else:
+    elif "quota unavailable" not in gaps:
         gaps.append("quota unavailable")
     when = now.isoformat()
-    state = dict(organization=owner, observed=when, history=history,
+    state = dict(organization=owner, observed=when, history=history, violations=violations, gaps=gaps,
                  repositories=sorted(old | {r["repository"] for r in rows}),
-                 alerts=alerts + gaps, daily=when[:10])
+                 alerts=alerts + gaps, daily=previous.get("daily") if partial else when[:10])
     return dict(organization=owner, observed=when, rows=rows, state=state, gaps=gaps,
+                base=previous.get("observed"), partial=partial,
                 new=sorted(current - prior.keys()), alerts=alerts,
-                notify=sorted(set(alerts + gaps) - set(previous.get("alerts", []))),
-                daily=previous.get("daily") != when[:10], accrued=accrued, projected=projected,
-                quota_gib_hours=capacity or None)
+                notify=sorted(set(alerts + gaps) - set(previous.get("alerts", [])), key=priority),
+                daily=not partial and previous.get("daily") != when[:10], accrued=accrued, projected=projected,
+                quota_gib_hours=capacity or None, quota_mib=quota_mib, uncertainty=uncertainty)
 
 
 def safe(text):
@@ -177,6 +206,7 @@ def summary(data):
     yield "## Actions storage for " + data["organization"]
     yield (f"Observed private artifacts this UTC month • {data['accrued']:.2f} GiB-hours • "
            f"{used} • {data['projected']:.2f} projected through expiry")
+    yield f"Early deletion uncertainty • up to {data['uncertainty']:.2f} additional GiB-hours"
     yield "Estimates exclude unobserved uploads and Packages. Cache use is separate. Billing may differ."
     yield f"Newly observed artifacts • {len(data['new'])}"
     for gap in data["gaps"]:
@@ -220,6 +250,13 @@ def collector(owner, payload=None):
             return json.load(response)
 
 
+def repo_names(owner, key):
+    names = os.getenv(key, "").replace(",", " ").split()
+    if any(not re.fullmatch(r"[A-Za-z0-9_.-]+", name) for name in names):
+        raise ValueError("invalid repository list")
+    return {owner + "/" + name for name in names}
+
+
 def main():
     owner = os.environ["GITHUB_REPOSITORY_OWNER"]
     rows, gaps = collect(owner, int(os.environ["MIN_REPOS"]))
@@ -233,13 +270,26 @@ def main():
             gaps.append("private collector unavailable")
     else:
         gaps.append("private history and notification delivery not configured")
-    result = report(owner, rows, previous, datetime.now(timezone.utc),
-                    int(os.environ.get("QUOTA_MIB") or 0), gaps)
-    if connected:
+    for attempt in range(3):
+        result = report(owner, rows, previous, datetime.now(timezone.utc),
+                        int(os.environ.get("QUOTA_MIB") or 0), list(gaps),
+                        expected=repo_names(owner, "EXPECTED_REPOSITORIES"),
+                        retired=repo_names(owner, "RETIRED_REPOSITORIES"))
+        if not connected:
+            break
         try:
             collector(owner, result)
+            break
         except Exception:
-            gaps.append("private history delivery failed")
+            if attempt == 2:
+                result["gaps"].append("private history delivery failed")
+                break
+            try:
+                previous = collector(owner)
+            except Exception:
+                result["gaps"].append("private history refresh failed")
+                break
+    gaps = result["gaps"]
     if os.environ.get("PRIVATE_REPORT") != "true":
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as output:
             print(f"Checked {len(rows)} repositories. {len(gaps)} coverage warnings and "

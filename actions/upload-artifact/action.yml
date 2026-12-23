@@ -30,6 +30,7 @@ runs:
       uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
       with:
         category: ${{ inputs.category }}
+        artifact-name: ${{ inputs.name }}
         required: ${{ inputs.required }}
     - id: stage
       if: steps.policy.outputs.allowed == 'true'
@@ -47,7 +48,7 @@ runs:
       if: steps.stage.outputs.path != ''
       uses: actions/upload-artifact@v7
       with:
-        name: ${{ inputs.name }}
+        name: ${{ steps.policy.outputs.artifact-name }}
         path: ${{ steps.stage.outputs.path }}
         retention-days: ${{ steps.stage.outputs.days }}
         overwrite: false

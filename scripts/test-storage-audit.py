@@ -1,4 +1,6 @@
 import os
+import hashlib
+import hmac
 import io
 import json
 import tempfile
@@ -63,7 +65,8 @@ class Audit(unittest.TestCase):
         self.assertEqual(audit["report"]("o", [row], {}, now, 2048, [])["accrued"], 0)
 
     def test_private_delivery_and_retry(self):
-        app = runpy.run_path(str(Path(__file__).with_name("storage-collector.py")))["application"]
+        collector = runpy.run_path(str(Path(__file__).with_name("storage-collector.py")))
+        app = collector["application"]
         first = audit["report"]("o", [self.inventory({})], {}, now, 2048, [])
 
         def send(data=None, token="fixture"):
@@ -80,14 +83,74 @@ class Audit(unittest.TestCase):
                 STORAGE_NOTIFY="/example/adapter"), patch("subprocess.run") as delivery:
             self.assertEqual(send(token="wrong")[0], 403)
             delivery.side_effect = subprocess.CalledProcessError(1, "adapter")
-            self.assertEqual(send(first)[0], 503)
-            self.assertEqual(send(), (200, {}))
+            self.assertEqual(send(first)[0], 200)
+            self.assertEqual(send(), (200, first["state"]))
+            with patch("time.time", return_value=100), self.assertRaises(subprocess.CalledProcessError):
+                collector["work"]("notify")
+            self.assertEqual(send(), (200, first["state"]))
             delivery.side_effect = None
+            self.assertTrue(collector["work"]("notify"))
+            self.assertFalse(collector["work"]("notify"))
             self.assertEqual(send(first)[0], 200)
             self.assertEqual(send(first)[0], 200)
             self.assertEqual(send(), (200, first["state"]))
             self.assertEqual(delivery.call_count, 2)
-            self.assertEqual(json.loads(delivery.call_args.kwargs["input"]), first)
+            self.assertEqual(json.loads(delivery.call_args.kwargs["input"])["notify"], first["notify"])
+
+    def test_expiry_early_deletion_and_retirement(self):
+        row = self.inventory({})
+        row["artifacts"][0].update(created=(now - timedelta(hours=18)).isoformat(),
+                                   expires=(now + timedelta(hours=6)).isoformat())
+        report = audit["report"]
+        first = report("o", [row], {}, now, 2048, [], expected={"o/hidden"})
+        self.assertIn("o/hidden missing from inventory", first["gaps"])
+        row["artifacts"] = []
+        expired = report("o", [row], first["state"], now + timedelta(hours=6), 2048, [],
+                         retired={"o/hidden"})
+        self.assertEqual(expired["accrued"], 24)
+        self.assertFalse(expired["gaps"])
+        early = report("o", [row], first["state"], now + timedelta(hours=2), 2048, [])
+        later = report("o", [row], early["state"], now + timedelta(hours=7), 2048, [])
+        self.assertEqual((later["accrued"], later["uncertainty"]), (18, 2))
+        with self.assertRaises(ValueError):
+            report("o", [row], {}, now, 2048, [], retired={"o/r"})
+
+    def test_transfer_categories_round_trip_without_guessing_custom_labels(self):
+        schema = audit["schema"]
+        for kind in schema["CATEGORIES"] | {"docker-images", "docker-build-records"}:
+            stored = schema["artifact_name"](kind, "arbitrary-test.output")
+            self.assertEqual(audit["category"](stored), kind)
+        self.assertEqual(schema["artifact_name"]("docker-images", "docker-verified-x"), "docker-verified-x")
+        self.assertEqual(audit["category"]("gat-v1-cache--name"), "unclassified")
+
+    def test_signed_event_before_next_daily_scan(self):
+        collector = runpy.run_path(str(Path(__file__).with_name("storage-collector.py")))
+        event = json.dumps(dict(action="completed", repository=repo)).encode()
+        env = {"HTTP_X_GITHUB_EVENT": "workflow_run"}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, STORAGE_OWNER="o",
+                STORAGE_DATABASE=str(Path(tmp, "test.db")), STORAGE_WEBHOOK_SECRET="fixture",
+                STORAGE_READ_TOKEN_FILE=str(Path(tmp, "mock"))):
+            Path(tmp, "mock").write_text("fixture")
+            with self.assertRaises(PermissionError):
+                collector["webhook"](env, event)
+            env["HTTP_X_HUB_SIGNATURE_256"] = "sha256=" + hmac.new(b"fixture", event, hashlib.sha256).hexdigest()
+            for _ in range(2):
+                collector["webhook"](env, event)
+            row = self.inventory({})
+            other = dict(row, repository="o/other")
+            prior = audit["report"]("o", [other], {}, now, 2048, [])
+            with collector["database"]() as db:
+                collector["record"](db, prior)
+            with patch.dict(collector["audit"], inventory=lambda repo: row), patch.dict(
+                    collector["scan"].__globals__, datetime=unittest.mock.Mock(now=lambda zone: now + timedelta(hours=1))):
+                self.assertTrue(collector["work"]("scan"))
+                self.assertFalse(collector["work"]("scan"))
+            with collector["database"]() as db:
+                result = collector["latest"](db)
+                self.assertEqual(result["notify"], ["o/r/12 unapproved"])
+                self.assertFalse(result["daily"] or result["gaps"])
+                self.assertIn("o/other/12 unapproved", result["alerts"])
+                self.assertEqual(db.execute("SELECT count(*) FROM queue WHERE kind='notify'").fetchone()[0], 2)
 
     def test_pagination_and_inaccessible_repos(self):
         pages = audit["pages"]

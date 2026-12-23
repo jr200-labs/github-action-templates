@@ -1,6 +1,9 @@
 name: Resolve approved storage
 description: Load the repository policy from its default branch
 inputs:
+  artifact-name:
+    description: Logical name for this transfer
+    default: ''
   category:
     description: Specific transfer to authorize, empty for job defaults
     default: ''
@@ -11,6 +14,9 @@ inputs:
     description: Disable GitHub caches even when approved
     default: 'false'
 outputs:
+  artifact-name:
+    description: Stored artifact label with the authorized category
+    value: ${{ steps.policy.outputs.name }}
   allowed:
     description: Transfer authorization
     value: ${{ steps.policy.outputs.allowed }}
@@ -28,6 +34,7 @@ runs:
       env:
         POLICY_TOKEN: ${{ github.token }}
         DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        ARTIFACT_NAME: ${{ inputs.artifact-name }}
         CATEGORY: ${{ inputs.category }}
         REQUIRED: ${{ inputs.required }}
         LOCAL_ONLY: ${{ inputs.local-only }}

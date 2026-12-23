@@ -26,13 +26,14 @@ runs:
       uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
       with:
         category: ${{ inputs.category }}
+        artifact-name: ${{ inputs.name }}
         required: 'true'
     - if: steps.policy.outputs.allowed == 'true'
       uses: actions/download-artifact@v8
       with:
         github-token: ${{ inputs.run-id != '' && github.token || '' }}
         run-id: ${{ inputs.run-id || github.run_id }}
-        name: ${{ inputs.name }}
+        name: ${{ steps.policy.outputs.artifact-name }}
         artifact-ids: ${{ inputs.artifact-ids }}
         merge-multiple: ${{ inputs.merge-multiple }}
         path: ${{ inputs.path }}

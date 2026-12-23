@@ -55,6 +55,20 @@ def parse(raw):
     return policy
 
 
+def artifact_name(category, name):
+    """Keep protocol names used by immutable promotion. Encode custom labels reversibly."""
+    if not name:
+        return ""
+    if "\n" in name or "\r" in name:
+        raise ValueError("invalid artifact label")
+    if category == "docker-images" and name.startswith("docker-verified-"):
+        return name
+    if category == "release-candidates" and name.startswith(
+            ("macos-release-candidate-", "macos-appcast-", "macos-promoted-")):
+        return name
+    return f"gat-v1-{category}--{name}"
+
+
 def permission(policy, category):
     kind = "artifacts" if category in CATEGORIES else category
     if kind not in KINDS:
@@ -94,12 +108,13 @@ def resolve():
     if required not in {"true", "false"} or (required == "true" and not category):
         raise ValueError("invalid storage request")
     if category:
-        if category == "cache":
+        if category in {"cache", "artifacts"}:
             raise ValueError("cache approval cannot authorize an artifact")
         options = permission(policy, category)
         if not options and required == "true":
             raise ValueError("required storage denied by default branch policy for " + category)
         with open(env["GITHUB_OUTPUT"], "a") as output:
+            print("name=" + artifact_name(category, env.get("ARTIFACT_NAME", "")), file=output)
             print("allowed=" + str(bool(options)).lower(), file=output)
             print("days=" + str(options.get("retention-days", 1)), file=output)
             print("mib=" + str(options.get("max-size-mib", 0)), file=output)
