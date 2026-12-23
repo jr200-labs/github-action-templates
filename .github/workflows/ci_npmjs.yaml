@@ -177,25 +177,17 @@ jobs:
         env:
           PNPM_CONFIG_MINIMUM_RELEASE_AGE: ${{ inputs.minimum-release-age }}
 
-      - name: Lint
-        run: |
-          if node -e "const p=require('./package.json'); process.exit(p.scripts?.lint ? 0 : 1)" 2>/dev/null; then
-            pnpm lint
-          else
-            echo "No lint script found, skipping"
-          fi
+      - name: Lint and unit tests
         env:
           PNPM_CONFIG_MINIMUM_RELEASE_AGE: ${{ inputs.minimum-release-age }}
-
-      - name: Test
-        run: |
-          if node -e "const p=require('./package.json'); process.exit(p.scripts?.test ? 0 : 1)" 2>/dev/null; then
-            pnpm test
-          else
-            echo "No test script found, skipping"
-          fi
-        env:
-          PNPM_CONFIG_MINIMUM_RELEASE_AGE: ${{ inputs.minimum-release-age }}
+        uses: jr200-labs/github-action-templates/actions/run-checks@master
+        with:
+          workers: ${{ vars.GAT_CHECK_WORKERS || '2' }}
+          checks: |
+            {
+              "lint": ["pnpm", "run", "--if-present", "lint"],
+              "test": ["pnpm", "run", "--if-present", "test"]
+            }
 
       - name: Build
         run: |

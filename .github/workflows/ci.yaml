@@ -177,7 +177,10 @@ jobs:
       - name: Enforce policy on reusable and consumer workflows
         if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
         run: |
-          ./scripts/lint-workflow-runners.sh .github/workflows
+          # The required lint-workflow-runners workflow covers PRs.
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            ./scripts/lint-workflow-runners.sh .github/workflows
+          fi
           ./scripts/lint-workflow-runners.sh consumers/workflows
 
   validate-shared-sync:
@@ -186,32 +189,38 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
       - name: Test shared sync scripts
-        run: |
-          ./scripts/test-message-text-policy.sh
-          python3 scripts/test-cocogitto-install.py
-          ./scripts/test-component-releases.sh
-          python3 scripts/test-release-pr-cleanup.py
-          python3 scripts/test-release-pr-lockfiles.py
-          uv run --script scripts/test-artifact-retention.py
-          python3 scripts/test-actions-artifact-cleanup.py
-          python3 scripts/test-release-asset-cleanup.py
-          python3 scripts/test-github-app-inventory.py
-          python3 scripts/test-macos-app.py
-          python3 scripts/test-macos-verified-build.py
-          python3 scripts/test-macos-release-candidate.py
-          python3 scripts/test-unattended-swift.py
-          python3 scripts/test-project-ci.py
-          python3 scripts/test-docker-ci.py
-          ./scripts/test-docker-ci-integration.sh
-          ./scripts/test-docker-image-platform-toggle.sh
-          uv run --with PyYAML==6.0.3 python scripts/test-build-provenance.py
-          ./scripts/test-npm-preview-publish.sh
-          ./scripts/test-artifact-renovate-config.sh
-          ./scripts/test-package-access.sh
-          ./scripts/test-lint-no-auto-merge.sh
-          ./scripts/test-shared-sync.sh
-          ./scripts/test-repair-renovate-uv-lock-branches.sh
-          ./scripts/test-repair-renovate-shared-workflow-branches.sh
-          uv run --script scripts/test-ruleset-drift.py
-          bash ./scripts/test-ruleset-canonicalization.sh
-          bash ./scripts/test-apply-rulesets-actions-policy.sh
+        uses: ./actions/run-checks
+        with:
+          workers: ${{ vars.GAT_CHECK_WORKERS || '2' }}
+          checks: |
+            {
+              "shared-sync": ["./scripts/test-shared-sync.sh"],
+              "message-text-policy": ["./scripts/test-message-text-policy.sh"],
+              "cocogitto-install": ["python3", "scripts/test-cocogitto-install.py"],
+              "component-releases": ["./scripts/test-component-releases.sh"],
+              "release-pr-cleanup": ["python3", "scripts/test-release-pr-cleanup.py"],
+              "release-pr-lockfiles": ["python3", "scripts/test-release-pr-lockfiles.py"],
+              "artifact-retention": ["uv", "run", "--script", "scripts/test-artifact-retention.py"],
+              "actions-artifact-cleanup": ["python3", "scripts/test-actions-artifact-cleanup.py"],
+              "release-asset-cleanup": ["python3", "scripts/test-release-asset-cleanup.py"],
+              "github-app-inventory": ["python3", "scripts/test-github-app-inventory.py"],
+              "macos-app": ["python3", "scripts/test-macos-app.py"],
+              "macos-verified-build": ["python3", "scripts/test-macos-verified-build.py"],
+              "macos-release-candidate": ["python3", "scripts/test-macos-release-candidate.py"],
+              "unattended-swift": ["python3", "scripts/test-unattended-swift.py"],
+              "project-ci": ["python3", "scripts/test-project-ci.py"],
+              "docker-ci": ["python3", "scripts/test-docker-ci.py"],
+              "docker-ci-integration": ["./scripts/test-docker-ci-integration.sh"],
+              "docker-image-platform-toggle": ["./scripts/test-docker-image-platform-toggle.sh"],
+              "build-provenance": ["uv", "run", "--with", "PyYAML==6.0.3", "python", "scripts/test-build-provenance.py"],
+              "npm-preview-publish": ["./scripts/test-npm-preview-publish.sh"],
+              "artifact-renovate-config": ["./scripts/test-artifact-renovate-config.sh"],
+              "package-access": ["./scripts/test-package-access.sh"],
+              "lint-no-auto-merge": ["./scripts/test-lint-no-auto-merge.sh"],
+              "repair-renovate-uv-lock-branches": ["./scripts/test-repair-renovate-uv-lock-branches.sh"],
+              "repair-renovate-shared-workflow-branches": ["./scripts/test-repair-renovate-shared-workflow-branches.sh"],
+              "ruleset-drift": ["uv", "run", "--script", "scripts/test-ruleset-drift.py"],
+              "ruleset-canonicalization": ["bash", "./scripts/test-ruleset-canonicalization.sh"],
+              "apply-rulesets-actions-policy": ["bash", "./scripts/test-apply-rulesets-actions-policy.sh"],
+              "run-checks": ["python3", "scripts/test-run-checks.py"]
+            }
