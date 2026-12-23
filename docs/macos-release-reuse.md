@@ -1,6 +1,10 @@
 # One-runner macOS releases
 
-PR validation uses one read-only macOS job with no publish credentials.
+PR and manual validation run configured portable checks on the default
+runner first. A failure stops validation before requesting a Mac. The Mac
+requires the checked commit to match HEAD before native work. Sync skips
+the default runner for applications without portable checks. Neither job
+receives publish credentials or transfers intermediate files.
 Release runs rebuild the tagged source on a trusted, isolated Mac. Use
 ephemeral machines or separate trusted release runners where PR code can
 leave persistent state. Never run an untrusted PR with signing credentials.

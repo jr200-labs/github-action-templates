@@ -425,9 +425,11 @@ identities or raw run logs into PRs or comments.
 
 App packaging config accepts an optional `portable` argv, for example
 `["uv", "run", "--locked", "python", "scripts/check-portable.py"]`. The shared
-workflow runs it on the Mac before Metal setup. A successful check exports
-`MACOS_PORTABLE_COMMIT` for the rest of the job. The consumer should check
-the SHA before skipping duplicate checks. Receipts stay in the workspace.
+workflow runs it on the default Linux runner before requesting a Mac for PR
+or manual validation. Only the verified commit ID crosses runners. A Mac
+checks that ID against HEAD before reusing the result. Sync skips the Linux
+job for apps without portable checks. Trusted publication verifies the actual
+tag in one Mac workspace and uploads only final release assets.
 
 Provisioned full Apple verifiers own their execution deadlines after admission.
 Their Actions job/step lifetime allows up to six hours for queueing and execution;
