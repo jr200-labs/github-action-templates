@@ -22,7 +22,7 @@ on:
 
 env:
   GAT_RUST_BUILDER_REGISTRY: ${{ vars.GAT_RUST_BUILDER_REGISTRY || vars.DOCKER_STAGING_OIDC_REGISTRY || 'ghcr.io' }}
-  GAT_MANAGED_CACHE: ${{ vars.RUNNER_PROFILE != 'github-hosted' && (vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '') }}
+  GAT_MANAGED_CACHE: 'true'
 
 jobs:
   rust-format:
@@ -55,6 +55,10 @@ jobs:
         with:
           fetch-depth: ${{ github.event_name == 'pull_request' && 3 || 2 }}
           persist-credentials: false
+      - name: Resolve approved repository storage
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        with:
+          local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Connect to managed BuildKit if configured
         id: managed
         timeout-minutes: 1

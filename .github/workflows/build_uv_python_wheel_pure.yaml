@@ -30,7 +30,7 @@ on:
         default: ''
 
 env:
-  GAT_MANAGED_CACHE: ${{ vars.RUNNER_PROFILE != 'github-hosted' && (vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '') }}
+  GAT_MANAGED_CACHE: 'true'
 
 jobs:
   build-wheel:
@@ -48,6 +48,10 @@ jobs:
         with:
           ref: ${{ inputs.checkout-ref }}
 
+      - name: Resolve approved repository storage
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        with:
+          local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
@@ -70,10 +74,11 @@ jobs:
           WHEEL_NAME=`ls -l $artifacts_glob | awk '{print $9}'`
           echo "wheel_name=$WHEEL_NAME" >> $GITHUB_OUTPUT
 
-      - uses: actions/upload-artifact@v7
-        if: env.GAT_MANAGED_CACHE == 'false' && inputs.artifact_glob != ''
+      - uses: jr200-labs/github-action-templates/actions/upload-artifact@master
+        if: env.GAT_ALLOW_WHEELS == 'true' && inputs.artifact_glob != ''
         id: upload-wheel-github
         with:
+          category: wheels
           name: ${{ inputs.artifact_name }}
           path: ${{ steps.get-wheel-name.outputs.wheel_name }}
           if-no-files-found: error

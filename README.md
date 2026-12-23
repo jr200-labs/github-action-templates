@@ -115,10 +115,10 @@ language-specific lint in language CI continue to use their existing triggers.
 
 ### Managed cache policy
 
-On local runners enable managed caching with `GAT_MANAGED_CACHE=true` or
-`DOCKER_STAGING_OIDC_REGISTRY`. The `github-hosted` profile ignores both
-settings for workflow caches and Docker staging.
-The policy remains active when a builder or cache is unavailable.
+Shared CI denies GitHub Actions storage by default on every runner profile.
+See [the storage contract](docs/storage.md) for reviewed repository exceptions.
+The local cache flag and the Zot registry can further restrict cache transfers.
+Changing runner profiles never grants storage permission.
 
 Keep compiler outputs in Bazel and layers in BuildKit. Rust Docker releases
 stage the tested image and receipt in Zot and copy only the final image to
@@ -270,10 +270,10 @@ The runner profile determines how Rust images reach the publisher. Use the
 same runner type for verification and publication. Set `DOCKER_IMAGE_PLATFORMS`
 to the single native platform, such as `linux/amd64`.
 
-GitHub-hosted runners automatically use a per-job builder, GHCR and Actions
-artifacts. Pull requests restore Bazel outputs
-from Actions cache. Successful default-branch builds populate the cache and
-upload the tested OCI layouts and proofs for five days. The publisher selects
+GitHub-hosted runners use a per-job builder and GHCR. Verification works
+without storage. To promote tested OCI layouts and proofs on hosted runners,
+approve storage.docker-images with enough space for the full snapshot.
+Actions cache transfers require separate storage.cache approval. The publisher selects
 a successful push for the release SHA and downloads its exact run attempt.
 It checks each image identity, transfers the verified digest to GHCR and
 passes it to the existing release publisher. If the artifact has expired,
@@ -508,8 +508,7 @@ Include every role required by the callers, including `macos` for Apple jobs.
 
 Change only `RUNNER_PROFILE` for new runs. Use `github-hosted` for public
 runners and `self-hosted` for local capacity. Keep local registry and cache
-configuration in place. Other profile names preserve the previous cache
-behavior. GitHub Free private repositories need repository-level variables.
+configuration in place. Storage stays off by default on every profile. GitHub Free private repositories need repository-level variables.
 Elsewhere, remove repository overrides for an organization-wide switch.
 
 For repositories with a committed `.github/runner-policy.json`, allow both
@@ -520,8 +519,8 @@ Before switching, verify runner access and the required local services.
 Only allow trusted code on local infrastructure. Configure the protected
 Bazel writer and Zot for local Rust image releases. Finish a release on
 the same fleet as its verification, or rerun verification at the exact SHA
-after switching. Managed cache policy still prevents the macOS signing
-artifact handoff. Use a fleet permitting artifacts for those releases.
+after switching. Cross-run macOS signing requires an explicit release-candidates
+exception with enough space for the signed archive.
 
 Sync generated Docker callers after upgrading the shared ref. Start a fresh
 run after changing profiles. Both fleets depend on GitHub Actions scheduling.

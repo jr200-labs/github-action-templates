@@ -42,7 +42,7 @@ on:
         description: Optional private key used by a configured Sparkle appcast generator
         required: false
 env:
-  GAT_MANAGED_CACHE: ${{ vars.RUNNER_PROFILE != 'github-hosted' && (vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '') }}
+  GAT_MANAGED_CACHE: 'true'
 
 jobs:
   release:
@@ -69,6 +69,10 @@ jobs:
         with:
           ref: ${{ inputs.release-tag != '' && format('refs/tags/{0}', inputs.release-tag) || (github.event_name == 'pull_request' && (github.event.pull_request.user.type == 'Bot' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--branches--')) && github.event.pull_request.head.sha) || inputs.checkout-ref }}
           persist-credentials: false
+      - name: Resolve approved repository storage
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        with:
+          local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Read portable configuration
         id: config
         env:
@@ -107,6 +111,10 @@ jobs:
         with:
           ref: ${{ inputs.release-tag != '' && format('refs/tags/{0}', inputs.release-tag) || (github.event_name == 'pull_request' && (github.event.pull_request.user.type == 'Bot' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--branches--')) && github.event.pull_request.head.sha) || inputs.checkout-ref }}
           persist-credentials: false
+      - name: Resolve approved repository storage
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        with:
+          local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Ensure Metal toolchain
         shell: bash
         env:
@@ -172,9 +180,9 @@ jobs:
           key: ${{ steps.verification.outputs.key }}
           spent: ${{ steps.checks.outputs.execution-seconds || '0' }}
       - name: Require artifact handoff for macOS publishing
-        if: env.GAT_MANAGED_CACHE == 'true' && env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
+        if: env.GAT_ALLOW_RELEASE_CANDIDATES != 'true' && env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
         run: |
-          echo "::error::This release requires GitHub Actions artifacts, disabled by managed cache policy."
+          echo "::error::This release requires GitHub Actions artifacts, enable storage.artifacts for release-candidates on the default branch."
           exit 1
       - name: Seal fully verified release candidate
         if: env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
@@ -186,11 +194,11 @@ jobs:
           key: ${{ steps.verification.outputs.key }}
           full: 'true'
       - name: Retain fully verified release candidate
-        if: env.GAT_MANAGED_CACHE == 'false' && env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
-        uses: actions/upload-artifact@v7
+        if: env.GAT_ALLOW_RELEASE_CANDIDATES == 'true' && env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
+        uses: jr200-labs/github-action-templates/actions/upload-artifact@master
         with:
+          category: release-candidates
           name: ${{ steps.candidate.outputs.name }}
           path: ${{ runner.temp }}/macos-release
           if-no-files-found: error
           retention-days: 5
-          overwrite: false

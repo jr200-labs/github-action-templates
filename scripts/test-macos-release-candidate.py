@@ -417,7 +417,7 @@ class WorkflowTest(unittest.TestCase):
         self.assertLess(names.index('Build package'), names.index('Seal fully verified release candidate'))
         uploaded = next(step for step in steps if step.get('name') == 'Retain fully verified release candidate')
         self.assertEqual(uploaded['with']['retention-days'], 5)
-        self.assertIs(uploaded['with']['overwrite'], False)
+        self.assertEqual(uploaded['with']['category'], 'release-candidates')
         self.assertNotIn('actions/cache', json.dumps(build))
 
     def test_publication_retries_use_successful_job_outputs_and_resolver_digests(self):
@@ -430,10 +430,10 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(original['with']['artifact-ids'], '${{ needs.resolve.outputs.artifact-id }}')
         self.assertEqual(original['with']['run-id'], '${{ needs.resolve.outputs.producer-run }}')
         uploads = [(name, step) for name, settings in publish['jobs'].items() for step in settings['steps']
-                   if step.get('uses', '').startswith('actions/upload-artifact@')]
+                   if step.get('uses', '').endswith('/actions/upload-artifact@master')]
         [(resolver, staging), (signer, upload)] = uploads
         self.assertEqual((resolver, signer), ('resolve', 'sign'))
-        self.assertEqual(staging['if'], "env.GAT_MANAGED_CACHE == 'false' && inputs.generate-appcast && steps.config.outputs.appcast != ''")
+        self.assertEqual(staging['if'], "env.GAT_ALLOW_RELEASE_CANDIDATES == 'true' && inputs.generate-appcast && steps.config.outputs.appcast != ''")
         self.assertEqual(upload['with']['path'].splitlines(), [
             '${{ runner.temp }}/macos-release/${{ needs.resolve.outputs.appcast }}',
             '${{ runner.temp }}/macos-release/publication.json',

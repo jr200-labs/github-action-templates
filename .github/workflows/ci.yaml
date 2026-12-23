@@ -38,7 +38,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  GAT_MANAGED_CACHE: ${{ vars.RUNNER_PROFILE != 'github-hosted' && (vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '') }}
+  GAT_MANAGED_CACHE: 'true'
 
 jobs:
   validate-renovate-preset:
@@ -236,5 +236,7 @@ jobs:
               "ruleset-drift": ["uv", "run", "--script", "scripts/test-ruleset-drift.py"],
               "ruleset-canonicalization": ["bash", "./scripts/test-ruleset-canonicalization.sh"],
               "apply-rulesets-actions-policy": ["bash", "./scripts/test-apply-rulesets-actions-policy.sh"],
+              "storage-audit": ["python3", "scripts/test-storage-audit.py"],
+              "storage-policy": ["python3", "scripts/test-storage-policy.py"],
               "run-checks": ["python3", "scripts/test-run-checks.py"]
             }

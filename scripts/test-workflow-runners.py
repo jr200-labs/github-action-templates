@@ -113,8 +113,8 @@ class LinterRuntimeIsolationTests(unittest.TestCase):
             workflows = caller / ".github/workflows"
             workflows.mkdir(parents=True)
             runner = PROFILE if valid else "ubuntu-latest"
-            retention = 5 if valid else 90
-            (workflows / "ci.yaml").write_text(f"on: push\njobs:\n  build:\n    runs-on: {runner}\n    steps:\n      - uses: actions/upload-artifact@v7\n        with:\n          retention-days: {retention}\n")
+            step = "run: true" if valid else "uses: actions/upload-artifact@v7\n        with:\n          retention-days: 90"
+            (workflows / "ci.yaml").write_text(f"on: push\njobs:\n  ci:\n    runs-on: {runner}\n    steps:\n      - {step}\n")
             environment = os.environ.copy()
             environment["UV_PYTHON_DOWNLOADS"] = "never"
             environment.pop("RUNNER_PROFILE", None)

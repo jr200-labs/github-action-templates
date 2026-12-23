@@ -5,6 +5,7 @@
 # ///
 """Check artifact retention and managed cache policy in workflows and composite actions."""
 import argparse
+import runpy
 import os
 from pathlib import Path
 import re
@@ -30,7 +31,7 @@ def valid_days(value):
     return isinstance(value, str) and re.fullmatch(r"[1-5]", value) is not None
 
 
-MANAGED = "${{ vars.RUNNER_PROFILE != 'github-hosted' && (vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '') }}"
+MANAGED = "true"
 GUARD = "env.GAT_MANAGED_CACHE == 'false'"
 
 
@@ -39,10 +40,19 @@ def storage_violation(action, step, env, template):
     inputs = step.get("with", {})
     condition = str(step.get("if", ""))
     condition = condition.removeprefix("${{").removesuffix("}}").strip()
-    guarded = template and "||" not in condition and (
-        GUARD in condition.split(" && ") or condition.startswith(
-            "vars.GAT_MANAGED_CACHE != 'true' && vars.DOCKER_STAGING_OIDC_REGISTRY == '' && "))
-
+    guarded = template and "||" not in condition and GUARD in condition.split(" && ")
+    if not template and (action.endswith(("/upload-artifact", "/download-artifact"))
+                         or action.startswith(("actions/cache/", "actions/upload-artifact/"))):
+        if not action.startswith("jr200-labs/github-action-templates/actions/"):
+            return "direct artifact transfer or cache operation"
+    if not template and any(k.startswith("GAT_ALLOW_") or k == "GAT_MANAGED_CACHE" and v != "true"
+                            for k, v in env.items()):
+        return "storage policy override"
+    if not template and re.search(
+            r"@actions/(artifact|cache)|CreateArtifact|FinalizeArtifact|ACTIONS_RESULTS_URL|"
+            r"ACTIONS_CACHE_URL|ACTIONS_RUNTIME_TOKEN|GAT_(ALLOW_\w+|MANAGED_CACHE)\s*=",
+            str(step.get("run", "")), re.I):
+        return "direct storage access or policy override"
     if action in {"actions/cache", "actions/cache/save", "actions/cache/restore",
                   "actions/upload-artifact", "actions/upload-pages-artifact",
                   "actions/download-artifact", "swatinem/rust-cache"}:
@@ -84,7 +94,7 @@ def storage_violation(action, step, env, template):
     return None
 
 
-def scan(path, managed=False, template=False):
+def scan(path, managed=True, template=False):
     errors = []
     try:
         source = path.read_text()
@@ -105,6 +115,16 @@ def scan(path, managed=False, template=False):
                 effective_env = {**env, **step.get("env", {})}
                 if template and "runs" not in data and effective_env.get("GAT_MANAGED_CACHE", MANAGED) != MANAGED:
                     errors.append(f"{path}: {name} step {index + 1}: managed cache policy override")
+                if template and path.parent.name in {"upload-artifact", "download-artifact"} and action in {
+                        "actions/upload-artifact", "actions/download-artifact"}:
+                    expected = ("steps.stage.outputs.path != ''" if action == "actions/upload-artifact"
+                                else "steps.policy.outputs.allowed == 'true'")
+                    if step.get("if") != expected or (
+                            action == "actions/upload-artifact" and
+                            (inputs.get("retention-days") != "${{ steps.stage.outputs.days }}" or
+                             inputs.get("path") != "${{ steps.stage.outputs.path }}")):
+                        errors.append(f"{path}: missing storage guard")
+                    continue
                 if managed:
                     violation = storage_violation(action, step, effective_env, template)
                     if violation:
@@ -130,11 +150,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directories", nargs="*", default=[".github/workflows", ".github/actions", "actions"])
     args = parser.parse_args()
-    managed = os.getenv("RUNNER_PROFILE", "").lower() != "github-hosted" and (
-        os.getenv("GAT_MANAGED_CACHE", "").lower() == "true"
-        or bool(os.getenv("DOCKER_STAGING_OIDC_REGISTRY"))
-    )
+    # Always check consumers, including hosted failover and jobs without org variables.
+    managed = True
+    template = os.getenv("GITHUB_REPOSITORY") == "jr200-labs/github-action-templates"
     errors = []
+    config = Path(".github/.shared-config.yaml")
+    if config.is_file():
+        schema = Path(__file__).resolve().parents[1] / "consumers/scripts/storage-policy.py"
+        runpy.run_path(str(schema))["parse"](config.read_bytes())
     files = set()
     for directory in args.directories:
         root = Path(directory)
@@ -144,7 +167,16 @@ def main():
             files.update(root.rglob("*.yaml"))
             files.update(root.rglob("*.yml"))
     for path in sorted(files):
-        errors.extend(scan(path, managed=managed))
+        errors.extend(scan(path, managed=managed, template=template))
+    if not template:
+        for root in map(Path, ("scripts", ".github/scripts", ".github/actions", "actions")):
+            for path in sorted(root.rglob("*")):
+                if path.suffix not in {".sh", ".bash", ".js", ".mjs", ".cjs", ".ts", ".py", ".ps1"} and path.suffix:
+                    continue
+                if path.is_file() and not path.is_symlink():
+                    violation = storage_violation("", {"run": path.read_text(errors="replace")}, {}, False)
+                    if violation:
+                        errors.append(f"{path}: {violation} prohibited under managed cache policy")
     for error in errors:
         print(error, file=sys.stderr)
     if not errors:

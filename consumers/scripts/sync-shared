@@ -208,6 +208,14 @@ fetch_workflow() {
     mv "$staged" "$out"
 }
 
+# Use the same schema as the runtime and PR guard before writing any files.
+if yq -e 'has("storage")' "$CONFIG" >/dev/null; then
+    validator=$(mktemp) || die "cannot stage storage policy validator"
+    fetch scripts/storage-policy.py "$validator" || die "missing storage policy validator"
+    python3 -I "$validator" < "$CONFIG" || die "invalid storage configuration"
+    rm -f "$validator"
+fi
+
 refresh_entrypoints() {
     local temp_dir changed_self=0 entry staged
     temp_dir=$(mktemp -d)

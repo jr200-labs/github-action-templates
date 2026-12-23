@@ -1,0 +1,34 @@
+name: Resolve approved storage
+description: Load the repository policy from its default branch
+inputs:
+  category:
+    description: Specific transfer to authorize, empty for job defaults
+    default: ''
+  required:
+    description: Fail if authorization is missing
+    default: 'false'
+  local-only:
+    description: Disable GitHub caches even when approved
+    default: 'false'
+outputs:
+  allowed:
+    description: Transfer authorization
+    value: ${{ steps.policy.outputs.allowed }}
+  days:
+    description: Retention ceiling
+    value: ${{ steps.policy.outputs.days }}
+  mib:
+    description: Uncompressed size ceiling
+    value: ${{ steps.policy.outputs.mib }}
+runs:
+  using: composite
+  steps:
+    - id: policy
+      shell: bash
+      env:
+        POLICY_TOKEN: ${{ github.token }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        CATEGORY: ${{ inputs.category }}
+        REQUIRED: ${{ inputs.required }}
+        LOCAL_ONLY: ${{ inputs.local-only }}
+      run: python3 -I "$GITHUB_ACTION_PATH/../../consumers/scripts/storage-policy.py" resolve

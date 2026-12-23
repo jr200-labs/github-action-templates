@@ -29,7 +29,7 @@ on:
       SPARKLE_EDDSA_PRIVATE_KEY:
         required: false
 env:
-  GAT_MANAGED_CACHE: ${{ vars.RUNNER_PROFILE != 'github-hosted' && (vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '') }}
+  GAT_MANAGED_CACHE: 'true'
 
 jobs:
   resolve:
@@ -48,10 +48,14 @@ jobs:
       archive-sha256: ${{ steps.promoted.outputs.archive-sha256 }}
       checksum-sha256: ${{ steps.promoted.outputs.checksum-sha256 }}
     steps:
+      - name: Resolve approved repository storage
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        with:
+          local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Require artifact handoff for macOS publishing
-        if: env.GAT_MANAGED_CACHE == 'true'
+        if: env.GAT_ALLOW_RELEASE_CANDIDATES != 'true'
         run: |
-          echo "::error::This release requires GitHub Actions artifacts, disabled by managed cache policy."
+          echo "::error::This release requires GitHub Actions artifacts, enable storage.artifacts for release-candidates on the default branch."
           exit 1
       - uses: actions/checkout@v7
         with:
@@ -80,12 +84,12 @@ jobs:
           release-tag: ${{ inputs.release-tag }}
           token: ${{ github.token }}
       - name: Download fully verified candidate
-        if: env.GAT_MANAGED_CACHE == 'false'
-        uses: actions/download-artifact@v8
+        if: env.GAT_ALLOW_RELEASE_CANDIDATES == 'true'
+        uses: jr200-labs/github-action-templates/actions/download-artifact@master
         with:
+          category: release-candidates
           artifact-ids: ${{ steps.candidate.outputs.artifact-id }}
           run-id: ${{ steps.candidate.outputs.producer-run }}
-          github-token: ${{ github.token }}
           path: ${{ runner.temp }}/macos-candidate
           merge-multiple: true
       - name: Validate and promote verified bytes
@@ -98,14 +102,14 @@ jobs:
           artifact-id: ${{ steps.candidate.outputs.artifact-id }}
           token: ${{ github.token }}
       - name: Retain publication input for isolated Sparkle signing
-        if: env.GAT_MANAGED_CACHE == 'false' && inputs.generate-appcast && steps.config.outputs.appcast != ''
-        uses: actions/upload-artifact@v7
+        if: env.GAT_ALLOW_RELEASE_CANDIDATES == 'true' && inputs.generate-appcast && steps.config.outputs.appcast != ''
+        uses: jr200-labs/github-action-templates/actions/upload-artifact@master
         with:
+          category: release-candidates
           name: ${{ format('macos-promoted-{0}-{1}', github.run_id, github.run_attempt) }}
           path: ${{ runner.temp }}/macos-release
           if-no-files-found: error
           retention-days: 5
-          overwrite: false
   sign:
     needs: resolve
     if: needs.resolve.outputs.appcast != ''
@@ -116,14 +120,19 @@ jobs:
         with:
           ref: refs/tags/${{ inputs.release-tag }}
           persist-credentials: false
+      - name: Resolve approved repository storage
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        with:
+          local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: ${{ env.GAT_MANAGED_CACHE == 'true' && 'false' || 'auto' }}
         if: needs.resolve.outputs.setup-uv == 'true'
       - name: Download promoted publication input
-        if: env.GAT_MANAGED_CACHE == 'false'
-        uses: actions/download-artifact@v8
+        if: env.GAT_ALLOW_RELEASE_CANDIDATES == 'true'
+        uses: jr200-labs/github-action-templates/actions/download-artifact@master
         with:
+          category: release-candidates
           name: ${{ needs.resolve.outputs.bundle-name }}
           path: ${{ runner.temp }}/macos-release
       - name: Generate signed Sparkle appcast
@@ -142,16 +151,16 @@ jobs:
           release-tag: ${{ inputs.release-tag }}
           appcast: ${{ needs.resolve.outputs.appcast }}
       - name: Retain signed appcast and publication proof
-        if: env.GAT_MANAGED_CACHE == 'false'
-        uses: actions/upload-artifact@v7
+        if: env.GAT_ALLOW_RELEASE_CANDIDATES == 'true'
+        uses: jr200-labs/github-action-templates/actions/upload-artifact@master
         with:
+          category: release-candidates
           name: ${{ format('macos-appcast-{0}-{1}', github.run_id, github.run_attempt) }}
           path: |
             ${{ runner.temp }}/macos-release/${{ needs.resolve.outputs.appcast }}
             ${{ runner.temp }}/macos-release/publication.json
           if-no-files-found: error
           retention-days: 5
-          overwrite: false
     permissions:
       contents: read
     outputs:
@@ -168,13 +177,17 @@ jobs:
         with:
           ref: refs/tags/${{ inputs.release-tag }}
           persist-credentials: false
-      - name: Download original verified candidate
-        if: env.GAT_MANAGED_CACHE == 'false'
-        uses: actions/download-artifact@v8
+      - name: Resolve approved repository storage
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
         with:
+          local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
+      - name: Download original verified candidate
+        if: env.GAT_ALLOW_RELEASE_CANDIDATES == 'true'
+        uses: jr200-labs/github-action-templates/actions/download-artifact@master
+        with:
+          category: release-candidates
           artifact-ids: ${{ needs.resolve.outputs.artifact-id }}
           run-id: ${{ needs.resolve.outputs.producer-run }}
-          github-token: ${{ github.token }}
           path: ${{ runner.temp }}/macos-candidate
           merge-multiple: true
       - name: Validate candidate for this job
@@ -186,9 +199,10 @@ jobs:
           artifact-id: ${{ needs.resolve.outputs.artifact-id }}
           token: ${{ github.token }}
       - name: Download signed appcast and publication proof
-        if: env.GAT_MANAGED_CACHE == 'false' && needs.sign.result == 'success'
-        uses: actions/download-artifact@v8
+        if: env.GAT_ALLOW_RELEASE_CANDIDATES == 'true' && needs.sign.result == 'success'
+        uses: jr200-labs/github-action-templates/actions/download-artifact@master
         with:
+          category: release-candidates
           name: ${{ needs.sign.outputs.appcast-artifact }}
           path: ${{ runner.temp }}/macos-appcast
       - name: Assemble signed publication files

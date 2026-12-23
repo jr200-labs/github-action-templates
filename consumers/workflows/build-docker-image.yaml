@@ -82,7 +82,7 @@ permissions:
   id-token: write
 
 env:
-  GAT_MANAGED_CACHE: ${{ vars.RUNNER_PROFILE != 'github-hosted' && (vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '') }}
+  GAT_MANAGED_CACHE: 'true'
 
 jobs:
   configure:
@@ -113,6 +113,10 @@ jobs:
       # runner-images >= v0.4.0, JRL-39). Installing it via the
       # mikefarah/yq action doesn't put the binary on PATH — that
       # action is a docker container action for running yq commands.
+      - name: Resolve approved repository storage
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        with:
+          local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - id: gen
         env:
           REPO_NAME: ${{ github.event.repository.name }}

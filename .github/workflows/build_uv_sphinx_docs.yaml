@@ -31,7 +31,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GAT_MANAGED_CACHE: ${{ vars.RUNNER_PROFILE != 'github-hosted' && (vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '') }}
+  GAT_MANAGED_CACHE: 'true'
 
 jobs:
   build_and_deploy:
@@ -42,6 +42,10 @@ jobs:
         with:
           ref: ${{ inputs.checkout-ref }}
 
+      - name: Resolve approved repository storage
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        with:
+          local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
@@ -60,9 +64,10 @@ jobs:
           docs-folder: "docs/"
 
       - name: Upload artifacts
-        if: env.GAT_MANAGED_CACHE == 'false'
-        uses: actions/upload-artifact@v7
+        if: env.GAT_ALLOW_DOCS == 'true'
+        uses: jr200-labs/github-action-templates/actions/upload-artifact@master
         with:
+          category: docs
           retention-days: 5
           name: html-docs
           path: docs/build/html/

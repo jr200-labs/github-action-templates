@@ -1,5 +1,5 @@
 name: Retain selected iOS evidence
-description: Upload caller-selected diagnostic or review files for five days
+description: Upload caller-selected diagnostic or review files under the approved diagnostic policy
 inputs:
   name:
     description: Name of the evidence archive
@@ -18,13 +18,14 @@ runs:
         EVIDENCE_MAX_MIB: ${{ vars.ACTIONS_EVIDENCE_MAX_MIB }}
       run: python3 "$GITHUB_ACTION_PATH/check-size.py"
     - id: upload
-      if: vars.GAT_MANAGED_CACHE != 'true' && vars.DOCKER_STAGING_OIDC_REGISTRY == '' && steps.size.outcome == 'success'
+      if: steps.size.outcome == 'success'
       continue-on-error: true
-      uses: actions/upload-artifact@v7
+      uses: jr200-labs/github-action-templates/actions/upload-artifact@master
       with:
+        category: diagnostics
+        required: "false"
         name: ${{ inputs.name }}
         path: ${{ inputs.path }}
-        include-hidden-files: true
         retention-days: 5
     - if: steps.upload.outcome == 'failure'
       shell: bash

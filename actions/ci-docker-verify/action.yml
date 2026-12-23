@@ -61,10 +61,6 @@ runs:
       run: |
         if [[ "${GAT_RUNNER_ENVIRONMENT:-}" == github-hosted && -f .github/images.yaml ]] &&
            yq -e 'has("rust")' .github/images.yaml >/dev/null; then
-          if [[ "${GAT_MANAGED_CACHE:-false}" == true ]]; then
-            echo "::error::GitHub-hosted Rust jobs require managed caching and Zot staging to be disabled."
-            exit 1
-          fi
           echo 'transfer=true' >> "$GITHUB_OUTPUT"
           echo 'hosted=true' >> "$GITHUB_OUTPUT"
           echo 'enabled=true' >> "$GITHUB_OUTPUT"
@@ -148,6 +144,7 @@ runs:
           IMAGE_MATRIX=$(yq -o=json -I=0 '{"include": .images}' .github/images.yaml)
           export IMAGE_MATRIX
           if [[ "${{ steps.image-cache.outputs.hosted }}" == true ]]; then
+            [[ "${GAT_ALLOW_DOCKER_IMAGES:-}" == true ]] || exit 0
             echo 'value=true' >> "$GITHUB_OUTPUT"
           else
             python3 "$GITHUB_ACTION_PATH/../promote-docker-candidate/promote.py" eligible
@@ -210,14 +207,14 @@ runs:
       run: bash "$GITHUB_ACTION_PATH/run-verifier.sh"
 
     - name: Upload verified native images
-      if: env.GAT_MANAGED_CACHE == 'false' && steps.image-cache.outputs.hosted == 'true' && steps.release-candidate.outputs.path != ''
-      uses: actions/upload-artifact@v7
+      if: env.GAT_ALLOW_DOCKER_IMAGES == 'true' && steps.image-cache.outputs.hosted == 'true' && steps.release-candidate.outputs.path != ''
+      uses: jr200-labs/github-action-templates/actions/upload-artifact@master
       with:
+        category: docker-images
         name: docker-verified-${{ github.sha }}-${{ github.run_attempt }}
         path: ${{ steps.release-candidate.outputs.path }}
         if-no-files-found: error
         retention-days: 5
-        compression-level: 0
 
     - name: Save image layers
       if: env.GAT_MANAGED_CACHE == 'false' && inputs.rust-format != 'true' && steps.image-cache.outputs.enabled == 'true' && steps.buildx.outcome == 'success' && github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && steps.restore.outputs.cache-hit != 'true'

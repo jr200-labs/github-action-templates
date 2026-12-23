@@ -954,21 +954,22 @@ sys.exit(int(os.environ['BAZEL_STATUS']))
         definition = json.loads(subprocess.check_output(['yq', '-o=json', str(action)]))
         workflow = json.loads(subprocess.check_output(['yq', '-o=json', str(caller)]))
         policy = workflow['env']['GAT_MANAGED_CACHE']
-        self.assertIn('vars.GAT_MANAGED_CACHE', policy)
-        self.assertIn('vars.DOCKER_STAGING_OIDC_REGISTRY', policy)
+        self.assertEqual(policy, 'true')
+        self.assertTrue(any('resolve-storage-policy@' in s.get('uses', '')
+                            for s in workflow['jobs']['discover-images']['steps']))
         steps = definition['runs']['steps']
-        self.assertIn("env.GAT_MANAGED_CACHE == 'false'", steps[1]['if'])
+        self.assertIn("env.GAT_ALLOW_DOCKER_IMAGES == 'true'", steps[1]['if'])
         fixture = self.root / '.github/images.yaml'
         fixture.parent.mkdir(exist_ok=True)
         fixture.write_text('rust: {}\n')
         helper = self.root / 'promote.py'
         helper.write_text('import sys; print(sys.argv[1])\n')
-        for state, expected in [('', 1), ('true', 1), ('false', 0)]:
+        for state, expected in [('', 1), ('true', 0), ('false', 1)]:
             with self.subTest(managed_cache=state):
                 result = subprocess.run(['bash', '-c', steps[0]['run']], cwd=self.root,
                                         env=dict(self.env, GITHUB_ACTION_PATH=str(self.root),
                                                  GAT_RUNNER_ENVIRONMENT='github-hosted',
-                                                 GAT_MANAGED_CACHE=state),
+                                                 GAT_ALLOW_DOCKER_IMAGES=state),
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                 if expected == 0:
@@ -1011,7 +1012,7 @@ sys.exit(int(os.environ['BAZEL_STATUS']))
                        GAT_MANAGED_CACHE=managed, RUST_FORMAT="true",
                        RUNNER_BAZEL_MODE='remote' if runner == 'self-hosted' else '')
             result = subprocess.run(['bash', '-e', '-c', script], cwd=self.root, env=env)
-            expected = runner == 'github-hosted' and managed == 'false'
+            expected = runner == 'github-hosted'
             self.assertEqual(result.returncode == 0, expected or runner == 'self-hosted')
             self.assertEqual('hosted=true' in output.read_text(), expected)
             self.assertEqual('bazel=disk' in output.read_text(), expected)

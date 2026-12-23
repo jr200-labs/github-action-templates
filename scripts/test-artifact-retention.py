@@ -21,7 +21,7 @@ class RetentionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             file = Path(root) / "ci.yaml"
             file.write_text("name: ci\non: push\n" + env + "jobs:\n  build:\n    runs-on: example\n    steps:\n" + steps)
-            return policy.scan(file)
+            return policy.scan(file, managed=False)
 
     def test_old_app_bundle_policy_is_rejected(self):
         self.assertTrue(self.check("      - uses: actions/upload-artifact@v7\n        with:\n          retention-days: 14\n"))
@@ -77,8 +77,8 @@ class StorageTests(unittest.TestCase):
             path.write_text("jobs:\n  ci:\n    steps:\n      - uses: actions/cache@v6\n")
             for profile, registry, flag, status in (
                 ("", "registry.example", "false", 1), ("custom", "", "true", 1),
-                ("", "", "", 0), ("self-hosted", "registry.example", "true", 1),
-                ("github-hosted", "registry.example", "true", 0),
+                ("", "", "", 1), ("self-hosted", "registry.example", "true", 1),
+                ("github-hosted", "registry.example", "true", 1),
                 ("self-hosted", "registry.example", "true", 1),
             ):
                 result = subprocess.run([sys.executable, policy.__file__, str(path)], capture_output=True,
@@ -87,6 +87,17 @@ class StorageTests(unittest.TestCase):
                 self.assertEqual(result.returncode, status, result.stderr)
                 if status:
                     self.assertIn(b"managed cache policy", result.stderr)
+
+    def test_bespoke_scripts_are_checked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, ".github/scripts/report.js")
+            path.parent.mkdir(parents=True)
+            path.write_text("require('@actions/artifact')")
+            result = subprocess.run([sys.executable, policy.__file__], cwd=directory,
+                                    env=dict(os.environ, GITHUB_REPOSITORY="example/project"),
+                                    capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"report.js", result.stderr)
 
     def test_real_shared_workflows(self):
         root = Path(__file__).resolve().parents[1]

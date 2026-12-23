@@ -127,7 +127,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  GAT_MANAGED_CACHE: ${{ vars.RUNNER_PROFILE != 'github-hosted' && (vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '') }}
+  GAT_MANAGED_CACHE: 'true'
 
 jobs:
   renovate:
@@ -136,6 +136,10 @@ jobs:
     # every older caller invalid immediately because this reusable tracks
     # master and called workflows cannot elevate the caller's token.
     steps:
+      - name: Resolve approved repository storage
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        with:
+          local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Mint App installation token
         id: app-token
         # Use App auth whenever the App credentials are wired through.

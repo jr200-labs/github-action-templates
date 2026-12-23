@@ -434,7 +434,7 @@ class PackagingTest(unittest.TestCase):
         text = json.dumps(publish)
         for forbidden in ('macos-package', 'mode": "identity', 'stage-identity', 'generate_appcast', 'xcodebuild', 'simulator', 'setup-uv'):
             self.assertNotIn(forbidden, text)
-        self.assertIn('actions/download-artifact@v8', text)
+        self.assertIn('actions/download-artifact@master', text)
         self.assertIn('check-publication', text)
         self.assertNotIn('SPARKLE_EDDSA_PRIVATE_KEY', text)
         self.assertNotIn('permissions', publish)
