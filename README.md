@@ -41,12 +41,11 @@ from the target branch even when release notes are unchanged. Consumers inherit
 this policy when they adopt the corresponding shared ref and regenerate their
 committed configuration; no repository-local override is needed.
 
-The single `macos-app` workflow validates ordinary code PRs and publishes releases.
-Release Please version-bump PRs run full verification and retain an immutable
-app archive. The release dispatch promotes that archive only when its complete
-Git tree matches the tag, signs the update feed on macOS when configured, and
-publishes from the default fleet. It runs no build or test commands. Manual runs
-publish when `publish-release` is true; validation-only manual runs prepare proof.
+The `macos-app` workflow runs read-only validation on PRs. A trusted release
+checks the draft ID and the tagged commit on the default branch before running
+project code. Portable checks, native verification, packaging, feed signing
+and verified release uploads share one Mac and one checkout. No Actions
+artifact transfer, identity service or signing secret is needed on PRs.
 Shared sync removes the retired `publish-macos-app` caller on upgrade.
 
 The reusable workflow runs the provider's `macos-package` action so execution
@@ -126,7 +125,7 @@ GHCR. Standalone crates publish directly with Cargo. Renovate keeps its cache
 inside the job, so scheduled runs may perform more upstream lookups.
 Shared workflows skip GitHub cache transfers, diagnostic archives, Docker
 records and intermediate Actions artifacts. The macOS release workflow
-requires a private handoff or an approved artifact exception for signing.
+keeps intermediate files on one trusted runner.
 
 Both hygiene paths check workflow YAML and local composite actions for known
 storage actions, implicit caches and Docker cache exports. Run the check locally
@@ -425,13 +424,9 @@ identities or raw run logs into PRs or comments.
 
 App packaging config accepts an optional `portable` argv, for example
 `["uv", "run", "--locked", "python", "scripts/check-portable.py"]`. The shared
-workflow runs it on the configured default fleet before allocating a macOS job.
-The optional `setup_uv` setting applies to both jobs. Failure prevents native
-allocation; successful preflight passes the checkout SHA as
-`MACOS_PORTABLE_COMMIT`. A consumer may omit repeated portable checks only after
-validating that SHA against its own checkout. Verification receipts and immutable release archives cross jobs as checked
-workflow artifacts; mutable build work stays on the native runner. Consumers without `portable` keep their normal
-build command and receive an empty verification SHA.
+workflow runs it on the Mac before Metal setup. A successful check exports
+`MACOS_PORTABLE_COMMIT` for the rest of the job. The consumer should check
+the SHA before skipping duplicate checks. Receipts stay in the workspace.
 
 Provisioned full Apple verifiers own their execution deadlines after admission.
 Their Actions job/step lifetime allows up to six hours for queueing and execution;
@@ -519,8 +514,8 @@ Before switching, verify runner access and the required local services.
 Only allow trusted code on local infrastructure. Configure the protected
 Bazel writer and Zot for local Rust image releases. Finish a release on
 the same fleet as its verification, or rerun verification at the exact SHA
-after switching. Use the [private macOS handoff](docs/private-macos.md) or approve
-a release-candidates exception with enough space for the signed archive.
+after switching.
+
 
 Sync generated Docker callers after upgrading the shared ref. Start a fresh
 run after changing profiles. Both fleets depend on GitHub Actions scheduling.
@@ -545,8 +540,10 @@ other steps' outputs in ordinary ordered steps.
 Set `ci-workspace-check: [./scripts/check-workspace]` in `.github/images.yaml` to run a repository command once alongside image verification on the same runner. The job requires both the workspace check and all image checks to pass.
 
 Set `ci-image-parallelism: 2` in `.github/images.yaml` to build and smoke
-up to two catalog entries concurrently inside the Docker CI job. The default
-is one. Each entry retains its own image tag, layer-cache directory and smoke
+up to two catalog entries concurrently inside the Docker CI job. Without an
+override, independent image checks use two workers on Linux with at least
+four available CPUs and 8 GiB available memory, accounting for cgroup v2
+limits. Unknown capacity or a concurrent workspace check defaults to one. Each entry retains its own image tag, layer-cache directory and smoke
 command. Any failed build or assertion fails the job.
 
 In `.github/.shared-config.yaml`, set `docker-ci-ghcr-read: true` for private

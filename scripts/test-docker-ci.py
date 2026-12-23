@@ -406,6 +406,18 @@ print(json.dumps({
         build, cleanup = self.calls()
         self.assertEqual(build[-3:], ['--build-arg', f'APP_REVISION={sha}', '.'])
 
+    def test_image_capacity(self):
+        import sys
+        with patch.object(sys, "path", [str(self.root / ".shared"), *sys.path]):
+            workers = runpy.run_path(str(self.root / ".shared/check-docker-images.py"))["image_workers"]
+        with patch("os.sched_getaffinity", return_value=set(range(8)), create=True):
+            for quota, memory, expected in [("max 100", "max", 2), ("200 100", "max", 1),
+                                            ("max 100", str(2**30), 1)]:
+                with patch.object(Path, "read_text", side_effect=["MemAvailable: 16000000 kB", quota, memory, "0"]):
+                    self.assertEqual(workers(), expected)
+            with patch.object(Path, "read_text", side_effect=OSError):
+                self.assertEqual(workers(), 1)
+
     def test_parallel_smokes_overlap_and_failure_cleans_up_both_images(self):
         smoke = self.root / 'smoke'
         smoke.write_text("""#!/usr/bin/env python3

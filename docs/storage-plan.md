@@ -23,13 +23,9 @@ storage:
     enabled: false
 ```
 
-## Work and rollout order
+## Adoption
 
-1. P0. Correct #619 so failover cannot activate storage. Cover caches, implicit tool caching, Docker build records, diagnostic archives, screenshots, test reports and image handoffs.
-2. P0. Centralize policy resolution, upload, download and summary handling in GAT. Validate category, measure bytes before transfer, bound retention and report decisions. No automatic GitHub fallback. Integrate strict generation and mandatory lint into #618 and legacy checks. Detect direct actions, nested actions, scripts, implicit caches, storage overrides and unapproved third-party uploaders.
-3. P1. Protect #617 release gates. Use Zot and digest verification for images, private storage or a single trusted runner for signed macOS archives, local caches and same-job wheel builds. Use summaries or private storage for diagnostics and benchmarks. Fail required handoffs closed and leave drafts unpublished.
-4. P1. Run one audit every six hours per organization with bounded concurrency. Include all repos, even inaccessible ones. Record current artifacts, names, bytes, workflows, timestamps, expirations, exceptions, violations, source links and cache usage separately. Distinguish actual billing from estimated GiB-hours, quotas, projections and coverage gaps. Store history externally on owned infrastructure. Send Padd daily summaries and immediate alerts. Never upload audit artifacts.
-5. Alert immediately on unauthorized, oversized or over-budget uploads, projected exhaustion and 90% usage. Warn at 50% and incomplete coverage, escalate at 75%. Do not assume a budget stops included usage.
-6. P1. Inventory and migrate bespoke consumer workflows. Review exceptions via protected branch. Sync pinned shared refs after release, retain existing CI status names and check both runner profiles.
-7. P2. Validate organization action restrictions against the guarded path, protect policy and workflow edits, require lint, configure hard spending limits where supported. No blanket ban that breaks approved exceptions. Keep existing expiry cleanup until centralized coverage and retention enforcement are verified. Then retire redundant cleanup jobs, targeting four scheduled starts per organization per day.
-8. Verify default denial, per-capability opt-in, malformed policy, untrusted config, limits, both runner profiles, failure and skipped publishers, audit pagination, partial coverage, historical accounting, notification delivery and zero audit artifact writes. Confirm live rollout separately from code tests.
+1. Roll out draft releases and the one-runner trusted Mac workflow. Validate a real release and failure retry before relying on it.
+2. Require workflow lint and sync managed storage controls on both runner profiles. Verify custom uploaders and exceptions against the storage contract.
+3. Use the existing private status relay for periodic inventory. Review coverage, alert delivery and live budget thresholds. Compare with billing separately.
+4. Keep legacy cleanup until expiry and enforcement are proven. Measure queue time and job counts before retiring redundant checks.
