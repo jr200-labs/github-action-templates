@@ -75,9 +75,15 @@ class StorageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "workflow.yml"
             path.write_text("jobs:\n  ci:\n    steps:\n      - uses: actions/cache@v6\n")
-            for registry, flag, status in (("registry.example", "false", 1), ("", "true", 1), ("", "", 0)):
+            for profile, registry, flag, status in (
+                ("", "registry.example", "false", 1), ("custom", "", "true", 1),
+                ("", "", "", 0), ("self-hosted", "registry.example", "true", 1),
+                ("github-hosted", "registry.example", "true", 0),
+                ("self-hosted", "registry.example", "true", 1),
+            ):
                 result = subprocess.run([sys.executable, policy.__file__, str(path)], capture_output=True,
-                                        env=dict(os.environ, DOCKER_STAGING_OIDC_REGISTRY=registry, GAT_MANAGED_CACHE=flag))
+                                        env=dict(os.environ, RUNNER_PROFILE=profile,
+                                                 DOCKER_STAGING_OIDC_REGISTRY=registry, GAT_MANAGED_CACHE=flag))
                 self.assertEqual(result.returncode, status, result.stderr)
                 if status:
                     self.assertIn(b"managed cache policy", result.stderr)
@@ -86,8 +92,6 @@ class StorageTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         for directory in (".github/workflows", "consumers/workflows", ".github/actions", "actions"):
             for path in (root / directory).rglob("*.y*ml"):
-                if path == root / ".github/workflows/ci.yaml":  # GAT self-CI only
-                    continue
                 with self.subTest(path=path):
                     self.assertEqual([], policy.scan(path, managed=True, template=True))
 

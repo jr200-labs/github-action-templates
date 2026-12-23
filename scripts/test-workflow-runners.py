@@ -68,6 +68,21 @@ class RunnerPolicyTests(unittest.TestCase):
         check_rule = next(rule for rule in rules if rule["type"] == "required_status_checks")
         self.assertIn({"context": "lint-workflow-runners / lint-workflow-runners"}, check_rule["parameters"]["required_status_checks"])
 
+    def test_permitted_profile_switch(self):
+        profiles = {"self-hosted": {"default": "arc-linux", "macos": "example-mac"},
+                    "github-hosted": {"default": "ubuntu-latest", "macos": "macos-latest"}}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "policy.json"
+            path.write_text(json.dumps({"profiles": profiles}))
+            for name in ("self-hosted", "github-hosted", "self-hosted"):
+                self.assertEqual([], lint.policy_errors(path, name, json.dumps(profiles)))
+            profiles["github-hosted"]["default"] = "wrong"
+            self.assertTrue(lint.policy_errors(path, "github-hosted", json.dumps(profiles)))
+            self.assertTrue(lint.policy_errors(path, "other", json.dumps(profiles)))
+            for value in ({}, {"github-hosted": {}}, {"github-hosted": {"default": ""}}):
+                path.write_text(json.dumps({"profiles": value}))
+                self.assertTrue(lint.policy_errors(path, "github-hosted", json.dumps(profiles)))
+
     def test_effective_variable_policy(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "policy.json"

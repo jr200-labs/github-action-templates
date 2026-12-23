@@ -806,6 +806,25 @@ esac
         self.assertIn('--cache-from', self.calls()[0])
         self.assertNotIn('--cache-to', self.calls()[0])
 
+    def test_hosted_profile_isolates_staging_and_protected_writer(self):
+        def workflow(path):
+            return json.loads(subprocess.check_output(['yq', '-o=json', str(ROOT / path)]))
+
+        gate = "vars.RUNNER_PROFILE != 'github-hosted' && "
+        caller = workflow('consumers/workflows/build-docker-image.yaml')
+        publish = caller['jobs']['main']
+        for key in ('staging-registry', 'staging-oidc'):
+            self.assertTrue(publish['with'][key].startswith('${{ ' + gate))
+        self.assertTrue(publish['secrets']['staging_read_password'].startswith('${{ ' + gate))
+        for name in ('ci_docker.yaml', 'ci_docker_ghcr.yaml'):
+            jobs = workflow('.github/workflows/' + name)['jobs']
+            writer = ' '.join(jobs['image-cache-writer']['if'].split())
+            self.assertTrue(writer.startswith(gate))
+            self.assertEqual(' '.join(jobs['image']['if'].split()), '!(' + writer + ')')
+            verify = next(s for s in jobs['image']['steps'] if 'ci-docker-verify' in s.get('uses', ''))
+            for key in ('DOCKER_STAGING_REGISTRY', 'DOCKER_STAGING_OIDC'):
+                self.assertTrue(verify['env'][key].startswith('${{ ' + gate))
+
     def test_cache_policy_variables_are_resolved_by_workflows(self):
         def yaml(path):
             return json.loads(subprocess.check_output(['yq', '-o=json', str(ROOT / path)], text=True))
@@ -815,7 +834,7 @@ esac
         for filename in ('ci_docker.yaml', 'ci_docker_ghcr.yaml'):
             steps = yaml(f'.github/workflows/{filename}')['jobs']['image']['steps']
             verify = next(step for step in steps if '/actions/ci-docker-verify@' in step.get('uses', ''))
-            self.assertEqual(verify['env']['GAT_BAZEL_CACHE_WRITE_POLICY'], '${{ vars.BAZEL_CACHE_WRITE }}')
+            self.assertEqual(verify['env']['GAT_BAZEL_CACHE_WRITE_POLICY'], "${{ vars.RUNNER_PROFILE == 'github-hosted' && 'false' || vars.BAZEL_CACHE_WRITE }}")
             self.assertEqual(verify['env']['BAZEL_CACHE_DIAGNOSTICS'], '${{ vars.BAZEL_CACHE_DIAGNOSTICS }}')
         steps = yaml('.github/workflows/build_docker_image_multiplatform.yaml')['jobs']['publish']['steps']
         select = next(step for step in steps if step.get('id') == 'runner-bazel')

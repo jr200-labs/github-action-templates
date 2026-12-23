@@ -19,7 +19,7 @@ permissions:
 
 env:
   SCRIPT_ROOT: ${{ github.repository == 'jr200-labs/github-action-templates' && '.' || './_gha_templates' }}
-  GAT_MANAGED_CACHE: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
+  GAT_MANAGED_CACHE: ${{ vars.RUNNER_PROFILE != 'github-hosted' && (vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '') }}
 
 jobs:
   lint-workflow-runners:

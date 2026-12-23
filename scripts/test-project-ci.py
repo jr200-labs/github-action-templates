@@ -87,7 +87,7 @@ class ProjectCI(unittest.TestCase):
                 cache_miss = f"steps.{preinstalled_id}.outputs.binary == '' && steps.{cache_id}.outputs.cache-hit != 'true'"
                 if tool == 'actionlint':
                     self.assertEqual(install['if'], '${{ !cancelled() && ' + cache_miss + ' }}')
-                    self.assertEqual(save['if'], '${{ !cancelled() && steps.get_actionlint.outcome == \'success\' && ' + cache_miss + ' }}')
+                    self.assertEqual(save['if'], '${{ !cancelled() && env.GAT_MANAGED_CACHE == \'false\' && steps.get_actionlint.outcome == \'success\' && ' + cache_miss + ' }}')
                 else:
                     self.assertEqual(install['if'], cache_miss)
                     self.assertEqual(save['if'], "env.GAT_MANAGED_CACHE == 'false' && " + install['if'])

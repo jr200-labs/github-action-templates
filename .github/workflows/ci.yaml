@@ -37,6 +37,9 @@ concurrency:
   group: ${{ format('pr-validation:{0}:{1}', github.workflow_ref, github.event.pull_request.number || github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  GAT_MANAGED_CACHE: ${{ vars.RUNNER_PROFILE != 'github-hosted' && (vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '') }}
+
 jobs:
   validate-renovate-preset:
     # Keep this required status name while running the shared lint checks.
@@ -54,6 +57,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: '26.15.1'
+          package-manager-cache: false
 
       - name: Validate Renovate config
         if: steps.node.outcome == 'success'
@@ -84,7 +88,7 @@ jobs:
           cache: false
 
       - name: Cache actionlint binary
-        if: ${{ !cancelled() && steps.actionlint-preinstalled.outputs.binary == '' }}
+        if: ${{ !cancelled() && env.GAT_MANAGED_CACHE == 'false' && steps.actionlint-preinstalled.outputs.binary == '' }}
         id: actionlint-cache
         uses: actions/cache/restore@v6
         with:
@@ -116,7 +120,7 @@ jobs:
           echo "exe=$binary" >> "$GITHUB_OUTPUT"
 
       - name: Save actionlint binary
-        if: ${{ !cancelled() && steps.get_actionlint.outcome == 'success' && steps.actionlint-preinstalled.outputs.binary == '' && steps.actionlint-cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && env.GAT_MANAGED_CACHE == 'false' && steps.get_actionlint.outcome == 'success' && steps.actionlint-preinstalled.outputs.binary == '' && steps.actionlint-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/actionlint/bin
@@ -147,6 +151,8 @@ jobs:
         id: uv
         if: ${{ !cancelled() }}
         uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: ${{ env.GAT_MANAGED_CACHE == 'true' && 'false' || 'auto' }}
 
       - name: Lint Renovate uv.lock post-upgrade task
         if: ${{ !cancelled() }}
@@ -194,6 +200,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: ${{ env.GAT_MANAGED_CACHE == 'true' && 'false' || 'auto' }}
       - name: Test shared sync scripts
         uses: ./actions/run-checks
         with:

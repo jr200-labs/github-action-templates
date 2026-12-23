@@ -115,8 +115,9 @@ language-specific lint in language CI continue to use their existing triggers.
 
 ### Managed cache policy
 
-Set the Actions variable `GAT_MANAGED_CACHE=true` once for all
-participating repositories.
+On local runners enable managed caching with `GAT_MANAGED_CACHE=true` or
+`DOCKER_STAGING_OIDC_REGISTRY`. The `github-hosted` profile ignores both
+settings for workflow caches and Docker staging.
 The policy remains active when a builder or cache is unavailable.
 
 Keep compiler outputs in Bazel and layers in BuildKit. Rust Docker releases
@@ -491,6 +492,39 @@ app workflow.
   above 10 MiB. Set the repository Actions variable `ACTIONS_EVIDENCE_MAX_MIB`
   to a positive whole number to override the limit. The limit uses uncompressed
   bytes and applies to each upload through this action.
+
+### Switching runner fleets
+
+Define `RUNNER_PROFILES` once in Actions variables. Replace the local labels
+with registered runners available to the repositories that will switch.
+Include every role required by the callers, including `macos` for Apple jobs.
+
+```json
+{
+  "github-hosted": {"default": "ubuntu-latest", "heavy": "ubuntu-latest", "publish": "ubuntu-latest", "macos": "macos-latest"},
+  "self-hosted": {"default": "example-linux", "heavy": "example-heavy", "publish": "example-linux", "macos": "example-mac"}
+}
+```
+
+Change only `RUNNER_PROFILE` for new runs. Use `github-hosted` for public
+runners and `self-hosted` for local capacity. Keep local registry and cache
+configuration in place. Other profile names preserve the previous cache
+behavior. GitHub Free private repositories need repository-level variables.
+Elsewhere, remove repository overrides for an organization-wide switch.
+
+For repositories with a committed `.github/runner-policy.json`, allow both
+profiles by storing the reviewed map under the sole key `profiles`. The
+existing `profile` and `roles` format continues to pin one fleet.
+
+Before switching, verify runner access and the required local services.
+Only allow trusted code on local infrastructure. Configure the protected
+Bazel writer and Zot for local Rust image releases. Finish a release on
+the same fleet as its verification, or rerun verification at the exact SHA
+after switching. Managed cache policy still prevents the macOS signing
+artifact handoff. Use a fleet permitting artifacts for those releases.
+
+Sync generated Docker callers after upgrading the shared ref. Start a fresh
+run after changing profiles. Both fleets depend on GitHub Actions scheduling.
 
 ### Same-runner checks
 

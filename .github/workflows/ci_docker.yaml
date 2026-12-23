@@ -22,7 +22,7 @@ on:
 
 env:
   GAT_RUST_BUILDER_REGISTRY: ${{ vars.GAT_RUST_BUILDER_REGISTRY || vars.DOCKER_STAGING_OIDC_REGISTRY || 'ghcr.io' }}
-  GAT_MANAGED_CACHE: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
+  GAT_MANAGED_CACHE: ${{ vars.RUNNER_PROFILE != 'github-hosted' && (vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '') }}
 
 jobs:
   rust-format:
@@ -41,7 +41,8 @@ jobs:
     permissions:
       contents: read
     if: >-
-      !((vars.BAZEL_CACHE_WRITE != 'false' || inputs.rust-format) &&
+      !(vars.RUNNER_PROFILE != 'github-hosted' &&
+        (vars.BAZEL_CACHE_WRITE != 'false' || inputs.rust-format) &&
         (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     concurrency:
@@ -61,10 +62,10 @@ jobs:
       - uses: jr200-labs/github-action-templates/actions/ci-docker-verify@master
         env:
           GAT_SHARED_RUST_BUILDER: 'true'
-          GAT_BAZEL_CACHE_WRITE_POLICY: ${{ vars.BAZEL_CACHE_WRITE }}
+          GAT_BAZEL_CACHE_WRITE_POLICY: ${{ vars.RUNNER_PROFILE == 'github-hosted' && 'false' || vars.BAZEL_CACHE_WRITE }}
           BAZEL_CACHE_DIAGNOSTICS: ${{ vars.BAZEL_CACHE_DIAGNOSTICS }}
-          DOCKER_STAGING_REGISTRY: ${{ (vars.DOCKER_STAGING_OIDC_REGISTRY || vars.DOCKER_STAGING_REGISTRY) || '' }}
-          DOCKER_STAGING_OIDC: ${{ vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
+          DOCKER_STAGING_REGISTRY: ${{ vars.RUNNER_PROFILE != 'github-hosted' && (vars.DOCKER_STAGING_OIDC_REGISTRY || vars.DOCKER_STAGING_REGISTRY) || '' }}
+          DOCKER_STAGING_OIDC: ${{ vars.RUNNER_PROFILE != 'github-hosted' && vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
           DOCKER_STAGING_WRITE_USER: ${{ vars.DOCKER_STAGING_WRITE_USER }}
         with:
           managed-builder: ${{ steps.managed.outputs.builder }}
@@ -75,6 +76,7 @@ jobs:
 
   image-cache-writer:
     if: >-
+      vars.RUNNER_PROFILE != 'github-hosted' &&
       (vars.BAZEL_CACHE_WRITE != 'false' || inputs.rust-format) &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)

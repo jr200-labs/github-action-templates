@@ -82,7 +82,7 @@ permissions:
   id-token: write
 
 env:
-  GAT_MANAGED_CACHE: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
+  GAT_MANAGED_CACHE: ${{ vars.RUNNER_PROFILE != 'github-hosted' && (vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '') }}
 
 jobs:
   configure:
@@ -151,10 +151,10 @@ jobs:
         if: github.event_name == 'repository_dispatch'
         uses: jr200-labs/github-action-templates/actions/promote-docker-candidate@master
         with:
-          staging-password: ${{ secrets.DOCKER_STAGING_READ_PASSWORD }}
+          staging-password: ${{ runner.environment == 'self-hosted' && secrets.DOCKER_STAGING_READ_PASSWORD || '' }}
         env:
-          DOCKER_STAGING_REGISTRY: ${{ (vars.DOCKER_STAGING_OIDC_REGISTRY || vars.DOCKER_STAGING_REGISTRY) || '' }}
-          DOCKER_STAGING_OIDC: ${{ vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
+          DOCKER_STAGING_REGISTRY: ${{ vars.RUNNER_PROFILE != 'github-hosted' && (vars.DOCKER_STAGING_OIDC_REGISTRY || vars.DOCKER_STAGING_REGISTRY) || '' }}
+          DOCKER_STAGING_OIDC: ${{ vars.RUNNER_PROFILE != 'github-hosted' && vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
           DOCKER_STAGING_READ_USER: ${{ vars.DOCKER_STAGING_READ_USER }}
           IMAGE_MATRIX: ${{ steps.gen.outputs.matrix }}
           RELEASE_SHA: ${{ fromJson(needs.configure.outputs.context).sha || '' }}
@@ -180,8 +180,8 @@ jobs:
       verified-architecture: ${{ matrix.verified-architecture || '' }}
       verified-digest: ${{ matrix.verified-digest || '' }}
       verified-source: ${{ matrix.verified-source || '' }}
-      staging-registry: ${{ (vars.DOCKER_STAGING_OIDC_REGISTRY || vars.DOCKER_STAGING_REGISTRY) || '' }}
-      staging-oidc: ${{ vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
+      staging-registry: ${{ vars.RUNNER_PROFILE != 'github-hosted' && (vars.DOCKER_STAGING_OIDC_REGISTRY || vars.DOCKER_STAGING_REGISTRY) || '' }}
+      staging-oidc: ${{ vars.RUNNER_PROFILE != 'github-hosted' && vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       staging-reader: ${{ vars.DOCKER_STAGING_READ_USER }}
       success-tag-prefix: ${{ matrix.success-tag-prefix || '' }}
       platforms: ${{ fromJson(needs.configure.outputs.context).platforms || vars.DOCKER_IMAGE_PLATFORMS || '' }}
@@ -189,7 +189,7 @@ jobs:
     secrets:
       registry_username: ${{ github.actor }}
       registry_token: ${{ secrets.GITHUB_TOKEN }}
-      staging_read_password: ${{ secrets.DOCKER_STAGING_READ_PASSWORD }}
+      staging_read_password: ${{ vars.RUNNER_PROFILE != 'github-hosted' && secrets.DOCKER_STAGING_READ_PASSWORD || '' }}
       # GitHub App auth for cloning private git deps at build time
       # (e.g. uv sync over `pkg @ git+https://github.com/<org>/<repo>`).
       # The reusable mints an installation token and writes /tmp/.netrc

@@ -30,7 +30,7 @@ def valid_days(value):
     return isinstance(value, str) and re.fullmatch(r"[1-5]", value) is not None
 
 
-MANAGED = "${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}"
+MANAGED = "${{ vars.RUNNER_PROFILE != 'github-hosted' && (vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '') }}"
 GUARD = "env.GAT_MANAGED_CACHE == 'false'"
 
 
@@ -130,8 +130,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directories", nargs="*", default=[".github/workflows", ".github/actions", "actions"])
     args = parser.parse_args()
-    managed = (os.getenv("GAT_MANAGED_CACHE", "").lower() == "true"
-               or bool(os.getenv("DOCKER_STAGING_OIDC_REGISTRY")))
+    managed = os.getenv("RUNNER_PROFILE", "").lower() != "github-hosted" and (
+        os.getenv("GAT_MANAGED_CACHE", "").lower() == "true"
+        or bool(os.getenv("DOCKER_STAGING_OIDC_REGISTRY"))
+    )
     errors = []
     files = set()
     for directory in args.directories:

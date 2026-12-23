@@ -120,12 +120,26 @@ def policy_errors(path, profile, profiles):
     """Check a consumer's committed expectation against effective GitHub vars."""
     try:
         policy = json.loads(path.read_text())
-        if set(policy) != {"profile", "roles"} or not isinstance(policy["roles"], dict) or not policy["roles"]:
-            raise ValueError("policy requires profile and a nonempty roles mapping")
-        if profile != policy["profile"]:
-            raise ValueError(f"effective RUNNER_PROFILE={profile!r}; expected {policy['profile']!r}; remove repository variable overrides")
+        if not isinstance(policy, dict):
+            raise ValueError("expected a runner policy object")
+        if set(policy) == {"profile", "roles"}:
+            allowed = {policy["profile"]: policy["roles"]}
+        elif set(policy) == {"profiles"}:
+            allowed = policy["profiles"]
+        else:
+            raise ValueError("expected profile and roles, or profiles")
+        if not isinstance(allowed, dict) or not allowed:
+            raise ValueError("expected at least one permitted profile")
+        for name, roles in allowed.items():
+            if (not isinstance(name, str) or not name or not isinstance(roles, dict)
+                    or not roles or any(not isinstance(v, str) or not v.strip() for v in roles.values())):
+                raise ValueError("each profile requires nonempty role labels")
+        if profile not in allowed:
+            raise ValueError(f"effective RUNNER_PROFILE={profile!r} is not permitted; check repository overrides")
         actual = json.loads(profiles)[profile]
-        for role, label in policy["roles"].items():
+        if not isinstance(actual, dict):
+            raise ValueError("expected a runner role mapping")
+        for role, label in allowed[profile].items():
             if actual.get(role) != label:
                 raise ValueError(f"effective runner for {role} differs from the committed policy; check RUNNER_PROFILES overrides")
         return []
