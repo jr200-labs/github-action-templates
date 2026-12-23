@@ -23,7 +23,7 @@ runs:
   using: composite
   steps:
     - id: policy
-      uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+      uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@shared-v0.1.162
       with:
         category: ${{ inputs.category }}
         artifact-name: ${{ inputs.name }}

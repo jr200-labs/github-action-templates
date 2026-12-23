@@ -60,7 +60,7 @@ jobs:
           ref: ${{ inputs.checkout-ref }}
 
       - name: Resolve approved repository storage
-        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@shared-v0.1.162
         with:
           local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Resolve Node.js version
@@ -114,7 +114,7 @@ jobs:
       - name: Sync shared lint config
         run: |
           mkdir -p .shared
-          curl -sfL "https://raw.githubusercontent.com/jr200-labs/github-action-templates/master/shared/eslint.config.mjs" \
+          curl -sfL "https://raw.githubusercontent.com/jr200-labs/github-action-templates/shared-v0.1.162/shared/eslint.config.mjs" \
             -o .shared/eslint.config.mjs
 
       - run: pnpm run lint
@@ -223,7 +223,7 @@ jobs:
 
       - name: Publish the verified single-publisher draft
         if: inputs.inline-release != ''
-        uses: jr200-labs/github-action-templates/actions/promote-release@master
+        uses: jr200-labs/github-action-templates/actions/promote-release@shared-v0.1.162
         with:
           releases: ${{ format('[{0}]', inputs.inline-release) }}
           token: ${{ github.token }}

@@ -136,7 +136,7 @@ jobs:
 
     steps:
       - name: Resolve approved repository storage
-        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@shared-v0.1.162
         with:
           local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Resolve platforms
@@ -407,7 +407,7 @@ jobs:
       - name: Select the runner Bazel cache
         if: steps.verified.outputs.complete != 'true'
         id: runner-bazel
-        uses: jr200-labs/github-action-templates/actions/docker-bazel-cache@master
+        uses: jr200-labs/github-action-templates/actions/docker-bazel-cache@shared-v0.1.162
         env:
           BAZEL_CACHE_DIAGNOSTICS: ${{ vars.BAZEL_CACHE_DIAGNOSTICS }}
         with:
@@ -512,7 +512,7 @@ jobs:
       - uses: oras-project/setup-oras@v2
         if: inputs.verified-source != ''
 
-      - uses: jr200-labs/github-action-templates/actions/zot-release-login@master
+      - uses: jr200-labs/github-action-templates/actions/zot-release-login@shared-v0.1.162
         if: inputs.verified-source != '' && inputs.staging-oidc
         with:
           registry: ${{ inputs.staging-registry }}
@@ -710,7 +710,7 @@ jobs:
       - name: Upload Docker build timing reports
         if: ${{ !cancelled() && env.GAT_ALLOW_DOCKER_BUILD_RECORDS == 'true' && steps.build-timings.outputs.path != '' }}
         continue-on-error: true
-        uses: jr200-labs/github-action-templates/actions/upload-artifact@master
+        uses: jr200-labs/github-action-templates/actions/upload-artifact@shared-v0.1.162
         with:
           category: docker-build-records
           name: ${{ steps.build-timings.outputs.name }}
