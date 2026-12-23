@@ -325,7 +325,7 @@ class PackagingTest(unittest.TestCase):
         workflow = json.loads(subprocess.check_output(['yq', '-o=json', str(ROOT / '.github/workflows/publish_macos_app.yaml')], text=True))
         sign = workflow['jobs']['sign']
         self.assertEqual(sign['if'], "needs.resolve.outputs.appcast != ''")
-        self.assertEqual(sign['permissions'], {'contents': 'read'})
+        self.assertEqual(sign['permissions'], {'contents': 'read', 'id-token': 'write'})
         step = next(step for step in sign['steps'] if step.get('name') == 'Generate signed Sparkle appcast')
         self.assertEqual(step['env']['SPARKLE_EDDSA_PRIVATE_KEY'], '${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY }}')
         jobs = json.loads(subprocess.check_output(['yq', '-o=json', str(ROOT / '.github/workflows/build_macos_app.yaml')], text=True))['jobs']
@@ -403,8 +403,8 @@ class PackagingTest(unittest.TestCase):
                 if uses.startswith(prefix):
                     visit(uses[len(prefix):].split('@')[0], granted, f'{trail}/{name}')
 
-        visit('consumers/workflows/macos-app.yaml', {'contents': 'write', 'actions': 'read', 'pull-requests': 'read'}, 'consumer')
-        visit('.github/workflows/publish_macos_app.yaml', {'contents': 'write', 'actions': 'read', 'pull-requests': 'read'}, 'release-wrapper')
+        visit('consumers/workflows/macos-app.yaml', {'contents': 'write', 'actions': 'read', 'pull-requests': 'read', 'id-token': 'write'}, 'consumer')
+        visit('.github/workflows/publish_macos_app.yaml', {'contents': 'write', 'actions': 'read', 'pull-requests': 'read', 'id-token': 'write'}, 'release-wrapper')
 
     def test_draft_release_resolution_uses_the_publication_permission_boundary(self):
         workflow = json.loads(subprocess.check_output(['yq', '-o=json', str(ROOT / '.github/workflows/publish_macos_app.yaml')], text=True))
@@ -420,7 +420,7 @@ class PackagingTest(unittest.TestCase):
         self.assertIn('resolve', workflow['jobs']['publish']['needs'])
         preparation = json.loads(subprocess.check_output(['yq', '-o=json', str(ROOT / '.github/workflows/build_macos_app.yaml')], text=True))
         for name in ('portable', 'package'):
-            self.assertEqual(preparation['jobs'][name]['permissions'], {'contents': 'read'})
+            self.assertEqual(preparation['jobs'][name]['permissions'], {'contents': 'read', **({'id-token': 'write'} if name == 'package' else {})})
             self.assertNotIn('macos-release@', json.dumps(preparation['jobs'][name]))
 
     def test_publish_only_consumes_verified_artifacts_without_native_work(self):
@@ -438,7 +438,7 @@ class PackagingTest(unittest.TestCase):
         self.assertIn('check-publication', text)
         self.assertNotIn('SPARKLE_EDDSA_PRIVATE_KEY', text)
         self.assertNotIn('permissions', publish)
-        self.assertEqual(package['permissions'], {'contents': 'read'})
+        self.assertEqual(package['permissions'], {'contents': 'read', 'id-token': 'write'})
         self.assertIn('MACOS_VERIFICATION_EXECUTION_SECONDS', json.dumps(package))
         names = [step.get('name') for step in package['steps']]
         self.assertLess(names.index('Run configured verification'), names.index('Build package'))
@@ -453,7 +453,7 @@ class PackagingTest(unittest.TestCase):
         self.assertIs(workflow["on"]["workflow_dispatch"]["inputs"]["publish-release"]["default"], False)
         self.assertEqual(set(workflow["jobs"]), {"app", "release"})
         ci, release = workflow["jobs"]["app"], workflow["jobs"]["release"]
-        self.assertEqual(ci["permissions"], {"contents": "read"})
+        self.assertEqual(ci["permissions"], {"contents": "read", "id-token": "write"})
         self.assertNotIn("secrets", ci)
         self.assertIs(ci["with"]["publish-release"], False)
         self.assertIs(release["with"]["publish-release"], True)

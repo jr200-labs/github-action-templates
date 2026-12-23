@@ -6,6 +6,7 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import runpy
 import subprocess
 import time
 from datetime import datetime
@@ -34,7 +35,7 @@ def digest(path):
 
 
 def policy():
-    files = ['actions/macos-release-candidate/candidate.py', 'actions/macos-release-candidate/action.yml',
+    files = ['actions/macos-release-candidate/private.py', 'actions/macos-release-candidate/candidate.py', 'actions/macos-release-candidate/action.yml',
              'actions/macos-verified-build/reuse.py', 'actions/macos-verify/action.yml',
              'consumers/files/.shared/package-macos-app.py',
              '.github/workflows/build_macos_app.yaml', '.github/workflows/publish_macos_app.yaml']
@@ -118,6 +119,8 @@ class API:
         self.prefix, self.token = '/repos/' + repository, token
 
     def __call__(self, path):
+        if os.getenv("PRIVATE_CANDIDATE_URL") and re.fullmatch(r"/actions/artifacts/[1-9][0-9]*", path):
+            return json.loads(private_get("metadata/" + path.split("/")[-1]))
         allowed = (r'/actions/artifacts(?:\?per_page=100&page=(?:[1-9]|10)|/[1-9][0-9]*)',
                    r'/actions/workflows/macos-app\.yaml/runs\?per_page=10&page=(?:[1-9][0-9]?|100)&event=(?:pull_request|workflow_dispatch)&status=(?:queued|in_progress|waiting|pending|requested)',
                    r'/actions/runs/[1-9][0-9]*/artifacts\?per_page=100&page=(?:[1-9]|10)',
@@ -188,7 +191,20 @@ def producer(api, repository, artifact, tree):
     return dict(artifact_id=str(artifact['id']), producer_run=str(run_id), source=source, tree=tree)
 
 
+def private_get(path):
+    return runpy.run_path(str(Path(__file__).with_name("private.py")))["request"](path)
+
+
 def find_candidate(api, repository, tree, run_id=None):
+    if os.getenv("PRIVATE_CANDIDATE_URL"):
+        for artifact in json.loads(private_get("index/" + tree)):
+            if run_id and str(artifact["workflow_run"]["id"]) != str(run_id):
+                continue
+            try:
+                return producer(api, repository, artifact, tree)
+            except (ValueError, KeyError):
+                continue
+        return None
     for page in range(1, 11):
         endpoint = '/actions/artifacts' if run_id is None else f'/actions/runs/{run_id}/artifacts'
         rows = api(f'{endpoint}?per_page=100&page={page}')['artifacts']

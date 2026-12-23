@@ -100,6 +100,7 @@ jobs:
     timeout-minutes: 360
     permissions:
       contents: read
+      id-token: write
     outputs:
       artifact: ${{ steps.config.outputs.artifact }}
     env:
@@ -180,9 +181,9 @@ jobs:
           key: ${{ steps.verification.outputs.key }}
           spent: ${{ steps.checks.outputs.execution-seconds || '0' }}
       - name: Require artifact handoff for macOS publishing
-        if: env.GAT_ALLOW_RELEASE_CANDIDATES != 'true' && env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
+        if: vars.MACOS_CANDIDATE_URL == '' && env.GAT_ALLOW_RELEASE_CANDIDATES != 'true' && env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
         run: |
-          echo "::error::This release requires GitHub Actions artifacts, enable storage.artifacts for release-candidates on the default branch."
+          echo "::error::Configure private candidate storage or approve release-candidates on the default branch."
           exit 1
       - name: Seal fully verified release candidate
         if: env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
@@ -194,7 +195,7 @@ jobs:
           key: ${{ steps.verification.outputs.key }}
           full: 'true'
       - name: Retain fully verified release candidate
-        if: env.GAT_ALLOW_RELEASE_CANDIDATES == 'true' && env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
+        if: vars.MACOS_CANDIDATE_URL == '' && env.GAT_ALLOW_RELEASE_CANDIDATES == 'true' && env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
         uses: jr200-labs/github-action-templates/actions/upload-artifact@master
         with:
           category: release-candidates
@@ -202,3 +203,9 @@ jobs:
           path: ${{ runner.temp }}/macos-release
           if-no-files-found: error
           retention-days: 5
+      - name: Private handoff for Retain fully verified release candidate
+        if: vars.MACOS_CANDIDATE_URL != '' && env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
+        uses: jr200-labs/github-action-templates/actions/private-macos-bundle@master
+        with:
+          name: ${{ steps.candidate.outputs.name }}
+          paths: ${{ runner.temp }}/macos-release

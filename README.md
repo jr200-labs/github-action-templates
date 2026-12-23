@@ -126,7 +126,7 @@ GHCR. Standalone crates publish directly with Cargo. Renovate keeps its cache
 inside the job, so scheduled runs may perform more upstream lookups.
 Shared workflows skip GitHub cache transfers, diagnostic archives, Docker
 records and intermediate Actions artifacts. The macOS release workflow
-requires an artifact handoff for signing and fails explicitly in this mode.
+requires a private handoff or an approved artifact exception for signing.
 
 Both hygiene paths check workflow YAML and local composite actions for known
 storage actions, implicit caches and Docker cache exports. Run the check locally
@@ -519,8 +519,8 @@ Before switching, verify runner access and the required local services.
 Only allow trusted code on local infrastructure. Configure the protected
 Bazel writer and Zot for local Rust image releases. Finish a release on
 the same fleet as its verification, or rerun verification at the exact SHA
-after switching. Cross-run macOS signing requires an explicit release-candidates
-exception with enough space for the signed archive.
+after switching. Use the [private macOS handoff](docs/private-macos.md) or approve
+a release-candidates exception with enough space for the signed archive.
 
 Sync generated Docker callers after upgrading the shared ref. Start a fresh
 run after changing profiles. Both fleets depend on GitHub Actions scheduling.

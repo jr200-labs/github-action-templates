@@ -1,5 +1,9 @@
 """Real Git trees, immutable bytes and adversarial producer metadata."""
 import copy
+import io
+import runpy
+import sqlite3
+import time
 from datetime import datetime, timezone, timedelta
 import importlib.util
 import json
@@ -94,6 +98,68 @@ class CandidateTest(unittest.TestCase):
     def promote(self):
         values = candidate.promote(self.config, self.directory, self.output, self.publish_env, self.api)
         self.publish_env.update(CANDIDATE_ARCHIVE_SHA256=values['archive_sha256'], CANDIDATE_CHECKSUM_SHA256=values['checksum_sha256'])
+
+    def test_private_handoff_keeps_the_same_producer_and_digest_checks(self):
+        store = runpy.run_path(str(ROOT / 'scripts/private_candidates.py'))
+        client = runpy.run_path(str(ROOT / 'actions/macos-release-candidate/private.py'))
+        now = int(time.time())
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        name = self.artifact['name']
+        bundle = client['pack'](self.directory.iterdir())
+        def transfer(path, payload=None, when=now):
+            return store['transfer'](db, 'PUT' if payload else 'GET', path, io.BytesIO(payload or b''),
+                                     len(payload or b''), when)
+        transfer(name, bundle)
+        with self.assertRaises(sqlite3.IntegrityError):
+            transfer(name, bundle)
+        with patch.dict(os.environ, PRIVATE_CANDIDATE_URL='https://example.invalid'), \
+             patch.object(candidate, 'private_get', side_effect=transfer):
+            result = candidate.resolve(self.api, 'example/app', self.tree)
+            self.assertEqual(result['artifact_id'], '1')
+            self.assertFalse(any('/artifacts' in path for path in self.calls))
+            real = candidate.API('example/app', 'x' * 32)
+            def api(path):
+                return real(path) if path.startswith('/actions/artifacts/') else self.api(path)
+            staged = self.root / 'private'
+            client['unpack'](transfer('data/1'), staged)
+            self.publish_env.update(CANDIDATE_ARTIFACT_ID='1')
+            values = candidate.promote(self.config, staged, self.output, self.publish_env, api)
+            self.publish_env.update(CANDIDATE_ARCHIVE_SHA256=values['archive_sha256'],
+                                    CANDIDATE_CHECKSUM_SHA256=values['checksum_sha256'])
+            candidate.publication(self.config, self.output, self.publish_env, None, save=True)
+            candidate.publication(self.config, self.output, self.publish_env, api)
+            self.run['conclusion'] = 'failure'
+            with self.assertRaises(ValueError):
+                candidate.publication(self.config, self.output, self.publish_env, api)
+            with self.assertRaises(FileNotFoundError):
+                transfer('data/1', when=now + store['TTL'])
+
+    def test_private_access_is_scoped_to_workflow_repository_run_and_attempt(self):
+        authorize = runpy.run_path(str(ROOT / 'scripts/private_candidates.py'))['authorize']
+        base = 'jr200-labs/github-action-templates/.github/workflows/'
+        claims = dict(repository='example/app', repository_id='1', run_id='123', run_attempt='1',
+                      job_workflow_sha='c' * 40, event_name='pull_request',
+                      workflow_ref='example/app/.github/workflows/macos-app.yaml@main',
+                      job_workflow_ref=base + 'build_macos_app.yaml@main')
+        with patch.dict(os.environ, CANDIDATE_REPOSITORY='example/app', CANDIDATE_REPOSITORY_ID='1',
+                        CANDIDATE_WORKFLOW_SHAS='c' * 40, CANDIDATE_BRANCH='main'):
+            name = self.artifact['name']
+            authorize(claims, 'PUT', name)
+            for change in [dict(repository_id='2'), dict(run_id='42'), dict(run_attempt='2'),
+                           dict(job_workflow_sha='a' * 40), dict(workflow_ref='other')]:
+                with self.assertRaises(PermissionError):
+                    authorize(dict(claims, **change), 'PUT', name)
+            with self.assertRaises(PermissionError):
+                authorize(claims, 'GET', 'data/1')
+            claims.update(event_name='push', ref='refs/heads/main',
+                          job_workflow_ref=base + 'publish_macos_app.yaml@main')
+            authorize(claims, 'GET', 'data/1')
+            authorize(claims, 'PUT', 'macos-appcast-123-1')
+            with self.assertRaises(PermissionError):
+                authorize(claims, 'PUT', name)
+            with self.assertRaises(PermissionError):
+                authorize(claims, 'GET', 'macos-appcast-999-1')
 
     def test_release_uses_prepared_bytes_across_runs_and_equivalent_merge_commit(self):
         self.command('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-qm', 'chore: merge release')
@@ -397,7 +463,7 @@ class WorkflowTest(unittest.TestCase):
         for forbidden in ('macos-verify@', 'macos-package@', 'stage-identity', 'xcodebuild', 'simctl', 'native_work', 'build-macos-app', 'build_macos_app.yaml'):
             self.assertNotIn(forbidden, text)
         self.assertEqual(set(publish['jobs']), {'resolve', 'sign', 'publish'})
-        self.assertEqual(publish['jobs']['sign']['permissions'], {'contents': 'read'})
+        self.assertEqual(publish['jobs']['sign']['permissions'], {'contents': 'read', 'id-token': 'write'})
         self.assertNotIn('github.token', json.dumps(publish['jobs']['sign']))
         self.assertGreaterEqual(publish['jobs']['resolve']['timeout-minutes'] * 60,
                                 candidate.PREPARATION_WAIT + 5 * 60)
@@ -433,7 +499,7 @@ class WorkflowTest(unittest.TestCase):
                    if step.get('uses', '').endswith('/actions/upload-artifact@master')]
         [(resolver, staging), (signer, upload)] = uploads
         self.assertEqual((resolver, signer), ('resolve', 'sign'))
-        self.assertEqual(staging['if'], "env.GAT_ALLOW_RELEASE_CANDIDATES == 'true' && inputs.generate-appcast && steps.config.outputs.appcast != ''")
+        self.assertEqual(staging['if'], "vars.MACOS_CANDIDATE_URL == '' && env.GAT_ALLOW_RELEASE_CANDIDATES == 'true' && inputs.generate-appcast && steps.config.outputs.appcast != ''")
         self.assertEqual(upload['with']['path'].splitlines(), [
             '${{ runner.temp }}/macos-release/${{ needs.resolve.outputs.appcast }}',
             '${{ runner.temp }}/macos-release/publication.json',

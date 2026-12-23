@@ -53,9 +53,9 @@ jobs:
         with:
           local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Require artifact handoff for macOS publishing
-        if: env.GAT_ALLOW_RELEASE_CANDIDATES != 'true'
+        if: vars.MACOS_CANDIDATE_URL == '' && env.GAT_ALLOW_RELEASE_CANDIDATES != 'true'
         run: |
-          echo "::error::This release requires GitHub Actions artifacts, enable storage.artifacts for release-candidates on the default branch."
+          echo "::error::Configure private candidate storage or approve release-candidates on the default branch."
           exit 1
       - uses: actions/checkout@v7
         with:
@@ -84,7 +84,7 @@ jobs:
           release-tag: ${{ inputs.release-tag }}
           token: ${{ github.token }}
       - name: Download fully verified candidate
-        if: env.GAT_ALLOW_RELEASE_CANDIDATES == 'true'
+        if: vars.MACOS_CANDIDATE_URL == '' && env.GAT_ALLOW_RELEASE_CANDIDATES == 'true'
         uses: jr200-labs/github-action-templates/actions/download-artifact@master
         with:
           category: release-candidates
@@ -92,6 +92,12 @@ jobs:
           run-id: ${{ steps.candidate.outputs.producer-run }}
           path: ${{ runner.temp }}/macos-candidate
           merge-multiple: true
+      - name: Private handoff for Download fully verified candidate
+        if: vars.MACOS_CANDIDATE_URL != ''
+        uses: jr200-labs/github-action-templates/actions/private-macos-bundle@master
+        with:
+          name: data/${{ steps.candidate.outputs.artifact-id }}
+          destination: ${{ runner.temp }}/macos-candidate
       - name: Validate and promote verified bytes
         id: promoted
         uses: jr200-labs/github-action-templates/actions/macos-release-candidate@master
@@ -102,7 +108,7 @@ jobs:
           artifact-id: ${{ steps.candidate.outputs.artifact-id }}
           token: ${{ github.token }}
       - name: Retain publication input for isolated Sparkle signing
-        if: env.GAT_ALLOW_RELEASE_CANDIDATES == 'true' && inputs.generate-appcast && steps.config.outputs.appcast != ''
+        if: vars.MACOS_CANDIDATE_URL == '' && env.GAT_ALLOW_RELEASE_CANDIDATES == 'true' && inputs.generate-appcast && steps.config.outputs.appcast != ''
         uses: jr200-labs/github-action-templates/actions/upload-artifact@master
         with:
           category: release-candidates
@@ -110,6 +116,12 @@ jobs:
           path: ${{ runner.temp }}/macos-release
           if-no-files-found: error
           retention-days: 5
+      - name: Private handoff for Retain publication input for isolated Sparkle signing
+        if: vars.MACOS_CANDIDATE_URL != '' && inputs.generate-appcast && steps.config.outputs.appcast != ''
+        uses: jr200-labs/github-action-templates/actions/private-macos-bundle@master
+        with:
+          name: ${{ format('macos-promoted-{0}-{1}', github.run_id, github.run_attempt) }}
+          paths: ${{ runner.temp }}/macos-release
   sign:
     needs: resolve
     if: needs.resolve.outputs.appcast != ''
@@ -129,12 +141,18 @@ jobs:
           enable-cache: ${{ env.GAT_MANAGED_CACHE == 'true' && 'false' || 'auto' }}
         if: needs.resolve.outputs.setup-uv == 'true'
       - name: Download promoted publication input
-        if: env.GAT_ALLOW_RELEASE_CANDIDATES == 'true'
+        if: vars.MACOS_CANDIDATE_URL == '' && env.GAT_ALLOW_RELEASE_CANDIDATES == 'true'
         uses: jr200-labs/github-action-templates/actions/download-artifact@master
         with:
           category: release-candidates
           name: ${{ needs.resolve.outputs.bundle-name }}
           path: ${{ runner.temp }}/macos-release
+      - name: Private handoff for Download promoted publication input
+        if: vars.MACOS_CANDIDATE_URL != ''
+        uses: jr200-labs/github-action-templates/actions/private-macos-bundle@master
+        with:
+          name: ${{ needs.resolve.outputs.bundle-name }}
+          destination: ${{ runner.temp }}/macos-release
       - name: Generate signed Sparkle appcast
         env:
           APP_CONFIG: ${{ inputs.config-path }}
@@ -151,7 +169,7 @@ jobs:
           release-tag: ${{ inputs.release-tag }}
           appcast: ${{ needs.resolve.outputs.appcast }}
       - name: Retain signed appcast and publication proof
-        if: env.GAT_ALLOW_RELEASE_CANDIDATES == 'true'
+        if: vars.MACOS_CANDIDATE_URL == '' && env.GAT_ALLOW_RELEASE_CANDIDATES == 'true'
         uses: jr200-labs/github-action-templates/actions/upload-artifact@master
         with:
           category: release-candidates
@@ -161,8 +179,17 @@ jobs:
             ${{ runner.temp }}/macos-release/publication.json
           if-no-files-found: error
           retention-days: 5
+      - name: Private handoff for Retain signed appcast and publication proof
+        if: vars.MACOS_CANDIDATE_URL != ''
+        uses: jr200-labs/github-action-templates/actions/private-macos-bundle@master
+        with:
+          name: ${{ format('macos-appcast-{0}-{1}', github.run_id, github.run_attempt) }}
+          paths: |
+            ${{ runner.temp }}/macos-release/${{ needs.resolve.outputs.appcast }}
+            ${{ runner.temp }}/macos-release/publication.json
     permissions:
       contents: read
+      id-token: write
     outputs:
       appcast-artifact: ${{ format('macos-appcast-{0}-{1}', github.run_id, github.run_attempt) }}
   publish:
@@ -182,7 +209,7 @@ jobs:
         with:
           local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Download original verified candidate
-        if: env.GAT_ALLOW_RELEASE_CANDIDATES == 'true'
+        if: vars.MACOS_CANDIDATE_URL == '' && env.GAT_ALLOW_RELEASE_CANDIDATES == 'true'
         uses: jr200-labs/github-action-templates/actions/download-artifact@master
         with:
           category: release-candidates
@@ -190,6 +217,12 @@ jobs:
           run-id: ${{ needs.resolve.outputs.producer-run }}
           path: ${{ runner.temp }}/macos-candidate
           merge-multiple: true
+      - name: Private handoff for Download original verified candidate
+        if: vars.MACOS_CANDIDATE_URL != ''
+        uses: jr200-labs/github-action-templates/actions/private-macos-bundle@master
+        with:
+          name: data/${{ needs.resolve.outputs.artifact-id }}
+          destination: ${{ runner.temp }}/macos-candidate
       - name: Validate candidate for this job
         uses: jr200-labs/github-action-templates/actions/macos-release-candidate@master
         with:
@@ -199,12 +232,18 @@ jobs:
           artifact-id: ${{ needs.resolve.outputs.artifact-id }}
           token: ${{ github.token }}
       - name: Download signed appcast and publication proof
-        if: env.GAT_ALLOW_RELEASE_CANDIDATES == 'true' && needs.sign.result == 'success'
+        if: vars.MACOS_CANDIDATE_URL == '' && env.GAT_ALLOW_RELEASE_CANDIDATES == 'true' && needs.sign.result == 'success'
         uses: jr200-labs/github-action-templates/actions/download-artifact@master
         with:
           category: release-candidates
           name: ${{ needs.sign.outputs.appcast-artifact }}
           path: ${{ runner.temp }}/macos-appcast
+      - name: Private handoff for Download signed appcast and publication proof
+        if: vars.MACOS_CANDIDATE_URL != '' && needs.sign.result == 'success'
+        uses: jr200-labs/github-action-templates/actions/private-macos-bundle@master
+        with:
+          name: ${{ needs.sign.outputs.appcast-artifact }}
+          destination: ${{ runner.temp }}/macos-appcast
       - name: Assemble signed publication files
         if: needs.sign.result == 'success'
         env:

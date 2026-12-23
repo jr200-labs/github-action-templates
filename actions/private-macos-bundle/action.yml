@@ -1,0 +1,22 @@
+name: Transfer a private macOS bundle
+description: Use the immutable private handoff service with job identity
+inputs:
+  name:
+    required: true
+    description: Run-bound object name or data ID
+  paths:
+    default: ''
+    description: Files to put
+  destination:
+    default: ''
+    description: New directory to receive files
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PRIVATE_CANDIDATE_URL: ${{ vars.MACOS_CANDIDATE_URL }}
+        BUNDLE_NAME: ${{ inputs.name }}
+        BUNDLE_PATHS: ${{ inputs.paths }}
+        BUNDLE_DESTINATION: ${{ inputs.destination }}
+      run: python3 -I "$GITHUB_ACTION_PATH/../macos-release-candidate/private.py"

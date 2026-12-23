@@ -35,7 +35,7 @@ Use the shared upload action with a literal file or directory per line under the
 
 Uploads recheck default-branch permission and stage up to 10,000 regular files within the uncompressed size cap. The action rejects hidden files and symlink entries. A required transfer fails when denied. An optional transfer skips when denied. The shorter of requested and approved retention wins. GitHub's stored archive size may differ from the staged bytes.
 
-Use Zot for local verified image promotion. Hosted Rust image releases require docker-images. Cross-run macOS signing requires release-candidates. Set a suitable size limit before enabling those releases. Missing required proof stops publication. Keep trusted release checks intact when moving to private handoffs. No automatic fallback to GitHub storage is permitted.
+Use Zot for local verified image promotion. Hosted Rust image releases require docker-images. Cross-run macOS signing uses the [private handoff](private-macos.md) when configured. Otherwise it requires release-candidates. Set a suitable size limit before enabling those releases. Missing required proof stops publication. Keep trusted release checks intact when moving to private handoffs. No automatic fallback to GitHub storage is permitted.
 
 Require the runner lint check and restrict actions to reviewed implementations. Lint detects known direct actions, implicit caches and common direct calls in workflow steps and CI script directories. It cannot sandbox arbitrary code, inspect remote actions or prevent an unreviewed workflow from running before review. Protect the default branch, review changes to trust boundaries and configure spending limits separately. Existing stored data expires independently.
 
@@ -53,7 +53,7 @@ Deploy scripts/storage-collector.py as a WSGI application behind authenticated H
 
 * Set STORAGE_OWNER to the organization and STORAGE_DATABASE to an absolute SQLite path.
 * Configure STORAGE_AUDIT_TOKEN on the collector and as a repository secret. Set the repository secret STORAGE_AUDIT_URL to the HTTPS base URL without the organization suffix.
-* Set STORAGE_NOTIFY to an absolute executable for the private Padd delivery adapter. It receives the report JSON on stdin with a minimal environment. Read adapter configuration from protected local files. Send the daily summary when daily is true and the new alerts in notify. Deduplicate on organization and observed time. Return success within ten seconds after durable acceptance. No adapter or destination is provisioned by the workflow.
+* Set STORAGE_NOTIFY to an absolute executable for the private Padd delivery adapter. It receives the report JSON on stdin with a minimal environment. Read adapter configuration from protected local files. Send the daily summary when daily is true and the new alerts in notify. Deduplicate on organization and observed time. Return success within ten seconds after durable acceptance. The supervisor storage-audit command implements this interface via a protected wrapper. Configure the destination outside the workflow.
 * Authenticated GET /<organization> returns the latest accepted state or an empty object. POST to the same path persists the report after required delivery succeeds. Failure returns an error and leaves the previous cursor in place for retry. Verify the first private report and a failed delivery before retiring existing cleanup jobs.
 
 See [the rollout checklist](storage-plan.md) for the remaining administrative controls.

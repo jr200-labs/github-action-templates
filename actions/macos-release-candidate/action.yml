@@ -53,6 +53,7 @@ runs:
     - id: candidate
       shell: bash
       env:
+        PRIVATE_CANDIDATE_URL: ${{ vars.MACOS_CANDIDATE_URL }}
         CANDIDATE_MODE: ${{ inputs.mode }}
         CANDIDATE_CONFIG: ${{ inputs.config }}
         CANDIDATE_TAG: ${{ inputs.release-tag }}
