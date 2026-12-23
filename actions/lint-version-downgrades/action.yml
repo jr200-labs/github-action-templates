@@ -1,0 +1,8 @@
+name: Check Docker version downgrades
+description: Check Docker version downgrades
+runs:
+  using: composite
+  steps:
+    - name: Check Docker version downgrades
+      shell: bash
+      run: _gha_templates/scripts/lint-version-downgrades.sh "$BASE_SHA"

@@ -1,0 +1,13 @@
+name: Check Apple runner
+description: Verify native Apple Silicon and the selected macOS and Xcode versions before building
+inputs:
+  require-ios-runtime:
+    description: Check for an available iOS runtime before simulator tests
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        REQUIRE_IOS_RUNTIME: ${{ inputs.require-ios-runtime }}
+      run: bash "$GITHUB_ACTION_PATH/check.sh"

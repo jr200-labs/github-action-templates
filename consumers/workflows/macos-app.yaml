@@ -1,16 +1,25 @@
 # GENERATED/SHARED WORKFLOW: copied into consuming repos by sync-shared.
 # Do not edit in consuming repos; change jr200-labs/github-action-templates and sync.
 name: macos-app
-run-name: ${{ github.event.pull_request.title || github.event.client_payload['release-tag'] || inputs.release-tag || 'macOS app validation' }}
+run-name: ${{ github.event.pull_request.title || fromJSON(inputs.release || '{}').tag_name || github.event.client_payload['release-tag'] || inputs.release-tag || 'macOS app validation' }}
 
 on:
+  workflow_call:
+    outputs:
+      assets:
+        description: Verified asset digests for promotion
+        value: ${{ jobs.release.outputs.assets }}
+    inputs:
+      release:
+        required: true
+        type: string
   pull_request:
   repository_dispatch:
     types: [release-published]
   workflow_dispatch:
     inputs:
       publish-release:
-        description: Publish the draft from an existing fully verified release artifact
+        description: Verify, build and publish the trusted release tag
         type: boolean
         default: false
       release-tag:
@@ -28,12 +37,12 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: macos-app-${{ github.event.pull_request.number || github.event.client_payload['release-tag'] || inputs.release-tag || github.ref }}
+  group: macos-app-${{ github.event.pull_request.number || fromJSON(inputs.release || '{}').tag_name || github.event.client_payload['release-tag'] || inputs.release-tag || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   app:
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.publish-release)
+    if: inputs.release == '' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.publish-release))
     permissions:
       contents: read
     uses: jr200-labs/github-action-templates/.github/workflows/build_macos_app.yaml@master
@@ -42,7 +51,7 @@ jobs:
       release-tag: ${{ inputs.release-tag }}
       runner: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].macos }}
   release:
-    if: github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && inputs.publish-release)
+    if: inputs.release != '' || github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && inputs.publish-release)
     permissions:
       contents: write
       actions: read
@@ -51,8 +60,10 @@ jobs:
     with:
       publish-release: true
       generate-appcast: true
-      release-tag: ${{ github.event.client_payload['release-tag'] || inputs.release-tag }}
-      release-id: ${{ github.event.client_payload['release-id'] || inputs.release-id }}
+      release-sha: ${{ fromJSON(inputs.release || '{}').sha || '' }}
+      defer-publication: ${{ inputs.release != '' && !fromJSON(inputs.release).inline }}
+      release-tag: ${{ fromJSON(inputs.release || '{}').tag_name || github.event.client_payload['release-tag'] || inputs.release-tag }}
+      release-id: ${{ format('{0}', fromJSON(inputs.release || '{}').release_id || github.event.client_payload['release-id'] || inputs.release-id) }}
       runner: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].macos }}
     secrets:
       SPARKLE_EDDSA_PRIVATE_KEY: ${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY }}

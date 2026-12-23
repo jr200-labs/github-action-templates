@@ -37,6 +37,9 @@ concurrency:
   group: ${{ format('pr-validation:{0}:{1}', github.workflow_ref, github.event.pull_request.number || github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+env:
+  GAT_MANAGED_CACHE: 'true'
+
 jobs:
   validate-renovate-preset:
     # Keep this required status name while running the shared lint checks.
@@ -54,6 +57,7 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: '26.15.1'
+          package-manager-cache: false
 
       - name: Validate Renovate config
         if: steps.node.outcome == 'success'
@@ -84,7 +88,7 @@ jobs:
           cache: false
 
       - name: Cache actionlint binary
-        if: ${{ !cancelled() && steps.actionlint-preinstalled.outputs.binary == '' }}
+        if: ${{ !cancelled() && env.GAT_MANAGED_CACHE == 'false' && steps.actionlint-preinstalled.outputs.binary == '' }}
         id: actionlint-cache
         uses: actions/cache/restore@v6
         with:
@@ -116,11 +120,17 @@ jobs:
           echo "exe=$binary" >> "$GITHUB_OUTPUT"
 
       - name: Save actionlint binary
-        if: ${{ !cancelled() && steps.get_actionlint.outcome == 'success' && steps.actionlint-preinstalled.outputs.binary == '' && steps.actionlint-cache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && env.GAT_MANAGED_CACHE == 'false' && steps.get_actionlint.outcome == 'success' && steps.actionlint-preinstalled.outputs.binary == '' && steps.actionlint-cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ runner.temp }}/actionlint/bin
           key: ${{ steps.actionlint-cache.outputs.cache-primary-key }}
+
+      - name: Report actionlint source
+        if: ${{ !cancelled() && steps.get_actionlint.outcome == 'success' }}
+        env:
+          SOURCE: ${{ steps.actionlint-preinstalled.outputs.binary != '' && 'preinstalled' || steps.actionlint-cache.outputs.cache-hit == 'true' && 'cache' || 'built' }}
+        run: echo "actionlint loaded from $SOURCE" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run actionlint
         if: ${{ !cancelled() && steps.get_actionlint.outcome == 'success' }}
@@ -141,6 +151,8 @@ jobs:
         id: uv
         if: ${{ !cancelled() }}
         uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: ${{ env.GAT_MANAGED_CACHE == 'true' && 'false' || 'auto' }}
 
       - name: Lint Renovate uv.lock post-upgrade task
         if: ${{ !cancelled() }}
@@ -177,7 +189,10 @@ jobs:
       - name: Enforce policy on reusable and consumer workflows
         if: ${{ !cancelled() && steps.uv.outcome == 'success' }}
         run: |
-          ./scripts/lint-workflow-runners.sh .github/workflows
+          # The shared lint job checks this repository on PRs.
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            ./scripts/lint-workflow-runners.sh .github/workflows
+          fi
           ./scripts/lint-workflow-runners.sh consumers/workflows
 
   validate-shared-sync:
@@ -185,33 +200,42 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: ${{ env.GAT_MANAGED_CACHE == 'true' && 'false' || 'auto' }}
       - name: Test shared sync scripts
-        run: |
-          ./scripts/test-message-text-policy.sh
-          python3 scripts/test-cocogitto-install.py
-          ./scripts/test-component-releases.sh
-          python3 scripts/test-release-pr-cleanup.py
-          python3 scripts/test-release-pr-lockfiles.py
-          uv run --script scripts/test-artifact-retention.py
-          python3 scripts/test-actions-artifact-cleanup.py
-          python3 scripts/test-release-asset-cleanup.py
-          python3 scripts/test-github-app-inventory.py
-          python3 scripts/test-macos-app.py
-          python3 scripts/test-macos-verified-build.py
-          python3 scripts/test-macos-release-candidate.py
-          python3 scripts/test-unattended-swift.py
-          python3 scripts/test-project-ci.py
-          python3 scripts/test-docker-ci.py
-          ./scripts/test-docker-ci-integration.sh
-          ./scripts/test-docker-image-platform-toggle.sh
-          uv run --with PyYAML==6.0.3 python scripts/test-build-provenance.py
-          ./scripts/test-npm-preview-publish.sh
-          ./scripts/test-artifact-renovate-config.sh
-          ./scripts/test-package-access.sh
-          ./scripts/test-lint-no-auto-merge.sh
-          ./scripts/test-shared-sync.sh
-          ./scripts/test-repair-renovate-uv-lock-branches.sh
-          ./scripts/test-repair-renovate-shared-workflow-branches.sh
-          uv run --script scripts/test-ruleset-drift.py
-          bash ./scripts/test-ruleset-canonicalization.sh
-          bash ./scripts/test-apply-rulesets-actions-policy.sh
+        uses: ./actions/run-checks
+        with:
+          workers: ${{ vars.GAT_CHECK_WORKERS || '2' }}
+          checks: |
+            {
+              "shared-sync": ["./scripts/test-shared-sync.sh"],
+              "message-text-policy": ["./scripts/test-message-text-policy.sh"],
+              "cocogitto-install": ["python3", "scripts/test-cocogitto-install.py"],
+              "component-releases": ["./scripts/test-component-releases.sh"],
+              "release-pr-cleanup": ["python3", "scripts/test-release-pr-cleanup.py"],
+              "release-pr-lockfiles": ["python3", "scripts/test-release-pr-lockfiles.py"],
+              "artifact-retention": ["uv", "run", "--script", "scripts/test-artifact-retention.py"],
+              "actions-artifact-cleanup": ["python3", "scripts/test-actions-artifact-cleanup.py"],
+              "release-asset-cleanup": ["python3", "scripts/test-release-asset-cleanup.py"],
+              "github-app-inventory": ["python3", "scripts/test-github-app-inventory.py"],
+              "macos-app": ["python3", "scripts/test-macos-app.py"],
+              "macos-verified-build": ["python3", "scripts/test-macos-verified-build.py"],
+              "macos-release-candidate": ["python3", "scripts/test-macos-release-candidate.py"],
+              "unattended-swift": ["python3", "scripts/test-unattended-swift.py"],
+              "project-ci": ["python3", "scripts/test-project-ci.py"],
+              "docker-ci": ["python3", "scripts/test-docker-ci.py"],
+              "docker-ci-integration": ["./scripts/test-docker-ci-integration.sh"],
+              "docker-image-platform-toggle": ["./scripts/test-docker-image-platform-toggle.sh"],
+              "build-provenance": ["uv", "run", "--with", "PyYAML==6.0.3", "python", "scripts/test-build-provenance.py"],
+              "npm-preview-publish": ["./scripts/test-npm-preview-publish.sh"],
+              "artifact-renovate-config": ["./scripts/test-artifact-renovate-config.sh"],
+              "package-access": ["./scripts/test-package-access.sh"],
+              "lint-no-auto-merge": ["./scripts/test-lint-no-auto-merge.sh"],
+              "repair-renovate-uv-lock-branches": ["./scripts/test-repair-renovate-uv-lock-branches.sh"],
+              "repair-renovate-shared-workflow-branches": ["./scripts/test-repair-renovate-shared-workflow-branches.sh"],
+              "ruleset-drift": ["uv", "run", "--script", "scripts/test-ruleset-drift.py"],
+              "ruleset-canonicalization": ["bash", "./scripts/test-ruleset-canonicalization.sh"],
+              "apply-rulesets-actions-policy": ["bash", "./scripts/test-apply-rulesets-actions-policy.sh"],
+              "storage-policy": ["python3", "scripts/test-storage-policy.py"],
+              "run-checks": ["python3", "scripts/test-run-checks.py"]
+            }

@@ -1,0 +1,8 @@
+name: Check generated workflow drift
+description: Check generated workflow drift
+runs:
+  using: composite
+  steps:
+    - name: Check generated workflow drift
+      shell: bash
+      run: ./scripts/sync-shared-drift-check

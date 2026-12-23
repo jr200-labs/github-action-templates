@@ -22,28 +22,16 @@ on:
 
 env:
   GAT_RUST_BUILDER_REGISTRY: ${{ vars.GAT_RUST_BUILDER_REGISTRY || vars.DOCKER_STAGING_OIDC_REGISTRY || 'ghcr.io' }}
-  GAT_MANAGED_CACHE: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
+  GAT_MANAGED_CACHE: 'true'
 
 jobs:
-  rust-format:
-    if: inputs.rust-format && github.event_name == 'pull_request'
-    permissions:
-      contents: read
-    runs-on: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
-      - uses: jr200-labs/github-action-templates/actions/ci-rust-format@master
-
   image:
     permissions:
       contents: read
       packages: read
     if: >-
-      !((vars.BAZEL_CACHE_WRITE != 'false' || inputs.rust-format) &&
+      !(vars.RUNNER_PROFILE != 'github-hosted' &&
+        (vars.BAZEL_CACHE_WRITE != 'false' || inputs.rust-format) &&
         (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     runs-on: ${{ inputs.runner }}
@@ -54,6 +42,10 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 2
           persist-credentials: false
+      - name: Resolve approved repository storage
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        with:
+          local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Authenticate private GHCR base image pulls
         uses: docker/login-action@v4
         with:
@@ -68,20 +60,20 @@ jobs:
       - uses: jr200-labs/github-action-templates/actions/ci-docker-verify@master
         env:
           GAT_SHARED_RUST_BUILDER: 'true'
-          GAT_BAZEL_CACHE_WRITE_POLICY: ${{ vars.BAZEL_CACHE_WRITE }}
+          GAT_BAZEL_CACHE_WRITE_POLICY: ${{ vars.RUNNER_PROFILE == 'github-hosted' && 'false' || vars.BAZEL_CACHE_WRITE }}
           BAZEL_CACHE_DIAGNOSTICS: ${{ vars.BAZEL_CACHE_DIAGNOSTICS }}
-          DOCKER_STAGING_REGISTRY: ${{ (vars.DOCKER_STAGING_OIDC_REGISTRY || vars.DOCKER_STAGING_REGISTRY) || '' }}
-          DOCKER_STAGING_OIDC: ${{ vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
+          DOCKER_STAGING_REGISTRY: ${{ vars.RUNNER_PROFILE != 'github-hosted' && (vars.DOCKER_STAGING_OIDC_REGISTRY || vars.DOCKER_STAGING_REGISTRY) || '' }}
+          DOCKER_STAGING_OIDC: ${{ vars.RUNNER_PROFILE != 'github-hosted' && vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
           DOCKER_STAGING_WRITE_USER: ${{ vars.DOCKER_STAGING_WRITE_USER }}
         with:
           managed-builder: ${{ steps.managed.outputs.builder }}
           rust-format: ${{ inputs.rust-format }}
-          check-rust-format: ${{ github.event_name != 'pull_request' }}
           bazel-cache-authorization: ${{ github.job == 'image-cache-writer' && secrets.BAZEL_CACHE_AUTHORIZATION || '' }}
           staging-password: ${{ github.job == 'image-cache-writer' && secrets.DOCKER_STAGING_WRITE_PASSWORD || '' }}
 
   image-cache-writer:
     if: >-
+      vars.RUNNER_PROFILE != 'github-hosted' &&
       (vars.BAZEL_CACHE_WRITE != 'false' || inputs.rust-format) &&
       (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)

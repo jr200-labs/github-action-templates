@@ -2,17 +2,11 @@
 
 Reusable GitHub Actions workflows + canonical caller workflows for jr200-labs / consumer orgs.
 
-## Two halves
+## Where to make changes
 
-**`.github/workflows/`** — *reusable* workflows (`workflow_call`). Each implements one piece of CI/release machinery (lint, build, publish). Consumer repos call these via `uses:`. These are the underlying primitives.
-
-**`consumers/`** — *caller* workflows. The one-line files that live in each consuming repo's `.github/workflows/` and just `uses:` a reusable. Consumers don't hand-author these; they're injected by `consumers/scripts/sync-shared` and held identical across repos by a drift-check.
-
-## How a consuming repo uses this
-
-1. Drop `.github/.shared-config.yaml` declaring which **groups** to opt into.
-2. Run `./scripts/sync-shared` (or first-run `--bootstrap`) — fetches the canonical caller workflows for each declared group and writes them to `.github/workflows/`.
-3. Commit. The `drift-check` workflow runs on every PR thereafter and fails CI if the on-disk files diverge from the canonical.
+- Edit reusable jobs in `.github/workflows/`, actions in `actions/` and generated caller templates in `consumers/workflows/`.
+- In a consumer, edit `.github/.shared-config.yaml` and use a published `shared-vX.Y.Z` tag. Run `./scripts/sync-shared` and `./scripts/sync-shared --check`. Commit the config and generated files together. Never patch generated callers by hand.
+- For a migration, follow [the single-pass checklist](README.md#migrate-existing-consumers). Remove replaced jobs and stale requirements with the sync. Preserve bespoke coverage and unrelated required checks.
 
 Normal syncs also refresh the two `scripts/sync-shared*` entrypoints from the
 pinned ref and re-execute the refreshed implementation before applying changes.
@@ -28,7 +22,7 @@ job so dependency preparation does not allocate another GitHub runner.
 # .github/.shared-config.yaml
 ref: shared-v0.1.0
 workflows:
-  - hygiene        # conventional commits + lint-pr-metadata + drift-check + renovate + version downgrade guard
+  - hygiene        # one PR lint job plus scheduled maintenance
   - go             # ci-go
   - docker         # build-docker-image
   - release        # release-please
@@ -36,11 +30,9 @@ workflows:
 
 `ref` pins the canonical consumer files to a `github-action-templates` tag. Tags for this surface use `shared-vX.Y.Z`; consumers should move between them through Renovate PRs, not by tracking `master`. `SYNC_REF=<branch-or-tag> ./scripts/sync-shared` is only for one-off diagnostics or bootstrapping.
 
-Files are verbatim copies except for the daily Renovate cron: `sync-shared`
-derives its stable UTC slot from `owner/repo` in both write and check modes.
-Keep that rendering in `fetch_workflow`; all other workflow content remains
-canonical. Per-repo workflow selection is captured by *which groups* the repo
-declares. See README.md for the schedule algorithm and adoption boundary.
+Use the same renderer for writing and checking callers. It pins shared references,
+selects installed publishers, delegates PR lint and derives the Renovate slot
+from the repository identity. See [the configuration guide](README.md#configure-a-repository).
 
 ## Groups
 
@@ -48,10 +40,10 @@ declares. See README.md for the schedule algorithm and adoption boundary.
 
 ```yaml
 includes:
-  - lint-pr-metadata
-  - commitlint
-  - drift-check
+  - lint
+  - sync-shared-drift
   - renovate
+  - actions-storage
 ```
 
 Each entry names a workflow file in `consumers/workflows/`. Resolution unions all declared groups' `includes` lists and dedupes — so multi-language repos can list `python` and `node` together with overlapping members.
@@ -60,7 +52,7 @@ Current groups:
 
 | Group | Pulls in | Use when |
 |---|---|---|
-| `hygiene` | lint-pr-metadata, commitlint (Cocogitto conventional-commit check), drift-check, renovate, lint-version-downgrades | every repo that wants any CI |
+| `hygiene` | lint, sync-shared-drift, renovate, actions-storage | every repo that wants any CI |
 | `python` | ci-python | repo has `pyproject.toml` |
 | `node` | ci-node | repo has `package.json` |
 | `node-size-limit` | ci-node-size-limit | repo has `package.json`, a `size` script, and wants size-limit PR comments |
@@ -80,7 +72,7 @@ Current groups:
 | `helm-chart` | build-helm-chart | repo publishes a Helm chart (needs `vars.HELM_CHART_REPO` + `secrets.CHARTS_WRITE_TOKEN`) |
 | `wheel` | publish-wheel | repo publishes a wheel to PyPI (needs `secrets.PYPI_API_TOKEN`) |
 | `rust-crate` | publish-crate | repo publishes a Rust crate to crates.io (needs `secrets.CRATES_IO_TOKEN`) |
-| `release` | release-please | repo cuts versioned releases |
+| `release` | release-please, release-artifacts, release-assets-retention | repo cuts versioned releases |
 | `oci-artifact` | publish-oci-artifact | repo publishes a generic OCI artifact bundle to GHCR on release |
 | `artifact-renovate` | renovate-artifact-published | repo runs targeted Renovate when a configured package or artifact is published |
 | `package-access` | package-access-drift | repo consumes private GitHub packages with granular Actions access |
@@ -89,10 +81,8 @@ Current groups:
 ## macOS app release bundles
 
 Before changing macOS verification, packaging, artifact promotion or publication,
-read [the release contract](docs/macos-release-reuse.md). Run native verification
-and packaging in one contents-read job. Full preparation produces an immutable
-archive on the release PR. Publication promotes exact-tree proof and the same
-bytes, and reports missing proof without starting verification.
+read [the release contract](docs/macos-release-reuse.md). Keep PR validation
+read-only. Verify, package and publish only trusted release commits in place.
 
 Consumer `.github/macos-app.json` supplies `app`, `artifact`, and `build` argv.
 Use `verify` argv for apps with separate test and build commands and declare
@@ -101,14 +91,9 @@ signing policy. The provider validates version and codesigning and shares a
 1200-second execution budget, excluding cooperative queue time.
 
 Canonical `macos-app` callers use configured runner profiles and create draft,
-force-tagged releases. Native jobs have contents-read permission. Sparkle signing
-is restricted to publication feed signing; the default generator is installed by shared
-sync. Optional `sparkle-development` supplies a committed public key, with its
-private counterpart kept in the selected-repository organization secret.
-Publication lookup/upload inherits contents-write, Actions-read and PR-read permission;
-native jobs remain contents-read. Validate successful same-repository producer
-metadata, complete Git tree, provider/configuration, app version and file hashes
-before promoting an artifact. A mismatch leaves the draft inspectable.
+force-tagged releases. Only the trusted release caller can write
+release assets. Limit the Sparkle key to feed signing and check archive digests
+before and after generating the feed. A mismatch leaves the draft inspectable.
 
 ## Package access drift
 
@@ -187,9 +172,46 @@ schemes should pass explicit `project` / `scheme` inputs from a bespoke caller
 workflow rather than hard-coding one app's name into the canonical shared
 workflow.
 
-## Trigger model
+## Shared lint
 
-`release-please.yaml` is the sole release fan-out. On a Release PR merge it cuts a tag + GitHub Release, then fires a single `repository_dispatch: release-published` event. Every artifact-publishing workflow (`build-docker-image.yaml`, etc.) listens on the same event type, so their callers can be verbatim across repos. Repos that don't publish docker simply omit `docker` from their groups; the dispatch fires anyway and goes nowhere.
+The `hygiene` group generates `lint.yaml` by default. Keep `commitlint / commitlint`
+as its single required status. Register checks in `consumers/lint-policy.jq`.
+Use the existing checkout and job. Group independent scripts in `actions/run-checks`
+with two workers by default. Keep setup and language-specific checks in the job
+that owns their dependencies. Avoid running delegated checks a second time.
+
+Optional switches live under `lint`. A PR cannot disable a check enabled on
+its base. Keep `scripts/ci-check` last and unprivileged when `lint.project` is enabled.
+
+After editing sync or lint, run these checks from the template root.
+
+```bash
+./scripts/test-shared-sync.sh
+./scripts/lint-workflow-runners.sh .github/workflows
+./scripts/lint-workflow-runners.sh consumers/workflows
+uv run --with PyYAML==6.0.3 python scripts/test-workflow-runners.py
+GITHUB_REPOSITORY=jr200-labs/github-action-templates uv run --script scripts/lint-artifact-retention.py
+```
+
+## Storage and runner time
+
+Use job summaries and local files by default. Follow [the storage contract](docs/storage.md).
+Only the consumer default branch can authorize transfers. Use the shared wrappers
+and request the specific category. Cache permission cannot authorize artifacts.
+Keep build records and implicit caches disabled unless the corresponding policy permits them.
+
+Run portable PR checks on the default runner. Reserve a Mac for native work.
+Pass only the checked SHA between jobs. Keep intermediate files local.
+A trusted Mac release rebuilds the tag on retry.
+
+## Release publication
+
+Release Please creates a draft and tag per component. Register publishers in
+`consumers/workflows/release-artifacts.yaml`. Sync derives dependencies from
+the installed publishers. Keep inline completion for eligible releases.
+Publish only after all required publishers and asset checks pass. Send
+notifications after publication on the same runner. A failed notification
+does not unpublish the release.
 
 ## Adding a new group
 
@@ -197,12 +219,15 @@ workflow.
 2. Add `consumers/groups/<group-name>.yaml` listing it under `includes:`. Optional supporting files live under `consumers/files/` and use repository-relative paths under the group's `files:` key.
 3. Update this doc.
 4. Open PR. Merge.
-5. The `release-shared-ref` workflow automatically tags a child of the merged commit that pins nested Docker actions with the next `shared-vX.Y.Z` ref and publishes a GitHub Release with generated notes.
+5. The `release-shared-ref` workflow automatically tags a child of the merged commit that pins generated callers, nested actions and shared tools with the next `shared-vX.Y.Z` ref and publishes a GitHub Release with generated notes.
 6. Repos opt in by adding `<group-name>` to their `.github/.shared-config.yaml`, bumping `ref:` to the new shared tag, and running `sync-shared`.
 
 ## Updating an existing canonical workflow
 
-Edit `consumers/workflows/<name>.yaml` and merge to `master`. The `release-shared-ref` workflow tags the shared surface with the next `shared-vX.Y.Z` ref and publishes a GitHub Release with generated notes when `consumers/**` or `shared/**` changed. Consumer repos pin `.github/.shared-config.yaml` to one of those tags. Renovate watches that pin and opens a dedicated PR per consumer repo; the generated drift-repair workflow is the fallback if a checked-in caller file falls behind the pinned ref.
+Edit the caller in `consumers/workflows/` or its reusable job in `.github/workflows/`.
+Check [the release trigger](.github/workflows/release-shared-ref.yaml) for the
+paths that publish a new shared tag. Consumers adopt that tag by updating
+`ref` and regenerating their callers.
 
 ## Bespoke workflows
 
@@ -225,21 +250,21 @@ The canonical caller workflows encode invariants that are easy to break by hand 
 
 - **`permissions:`** — declare workflow permissions and explicit job permissions for lanes that differ. A called reusable workflow can maintain or reduce the permissions granted by its caller. Validation lanes use contents read; publication lanes use contents write.
 - **Secret name match** — the reusable declares a secret name; the caller must pass it under exactly that name. `app_private_key` vs `INTEGRATION_APP_PRIVATE_KEY` is a one-character bug that fails the run at startup.
-- **Runner selection** — select `${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].<role> }}` in direct jobs and reusable callers. Linux CI generally uses `default`; native Swift/Xcode CI uses `macos`. Reusable primitives may forward an empty-default `workflow_call` runner input supplied by a checked caller. Manual runner overrides, fixed profile keys, literal labels, and arbitrary runner expressions are forbidden. Run `./scripts/lint-workflow-runners.sh` against both `.github/workflows` and `consumers/workflows` when changing workflows. The hygiene group installs `lint-workflow-runners` on every PR, including bespoke workflows. Consumer-owned `.github/runner-policy.json` can declare the required profile and role labels; CI compares it to effective GitHub variables to detect repository overrides.
+- **Runner selection** — select `${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].<role> }}` in direct jobs and reusable callers. Linux CI generally uses `default`; native Swift/Xcode CI uses `macos`. Reusable primitives may forward an empty-default `workflow_call` runner input supplied by a checked caller. Manual runner overrides, fixed profile keys, literal labels, and arbitrary runner expressions are forbidden. Run `./scripts/lint-workflow-runners.sh` against both `.github/workflows` and `consumers/workflows` when changing workflows. The hygiene group runs `lint-workflow-runners` on every PR, including bespoke workflows. Consumer-owned `.github/runner-policy.json` can declare the required profile and role labels; CI compares it to effective GitHub variables to detect repository overrides.
 
-## Tests: unit vs integration
+## Unit and integration tests
 
-The canonical `ci-python` / `ci-go` / `ci-node` / `ci-swift` callers run **lint/build + unit tests only**. For native Swift/Xcode macOS app development, `ci-swift` builds and tests the app scheme on a macOS runner with code signing disabled. Integration tests — anything that needs external infrastructure (database, message bus, S3, etc.) — stay **bespoke per repo** in a separate `integration-tests.yaml` workflow that owns its own service setup, fixtures, and secrets.
+Keep fast tests with the existing language job. Node runs integration scripts
+inline by default. Select `node-integration` only when a separate invocation
+is needed. Sync disables duplicate integration runs in the Node caller.
 
-Why: each repo's external deps are different, so there's no canonical infra setup that fits every consumer. Pushing infra into the canonical CI would either reintroduce per-repo substitution (rejected — see "How a consuming repo uses this" above) or impose a one-size-fits-none stack on every Python/Go/Node repo.
-
-How: canonical CI calls `pytest` (or `go test`, `vitest`) with the reusable's default flags. Each repo's test config (e.g. `pyproject.toml`'s `[tool.pytest.ini_options].addopts = "-m 'not integration'"`) excludes the integration subset from default collection. Tests carrying the marker (e.g. `@pytest.mark.integration`) only run when a bespoke workflow opts them in.
-
-Repos with infra-dependent tests that can't (yet) be split: stay on a fully bespoke `ci.yaml` and omit the language group from `.shared-config.yaml`. Drift-check warns on the bespoke file (`stale-or-bespoke: ...`) but doesn't fail. Track adoption per repo under JRL-33.
+For tests that need custom services or secrets, use a `bespoke_*.yaml`
+workflow and exclude those cases from the unit command. Preserve shared
+hygiene and keep signing credentials out of PR verification.
 
 ### Bespoke integration-tests checklist
 
-When you write a repo's `integration-tests.yaml`, follow these structural rules so it shares the load-bearing properties of the canonical callers even though the content is bespoke:
+When you write a repo's `bespoke_integration-tests.yaml`, follow these structural rules so it shares the load-bearing properties of the canonical callers even though the content is bespoke:
 
 - **Top-level `permissions:`** — minimum `contents: read`. Add `pull-requests: read` if any reusable inside needs it. Job-level perms on the caller don't cascade into reusables.
 - **`runs-on:`** — always `${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}` (or `.macos` for Apple jobs).
@@ -255,33 +280,23 @@ documentation. Consumer organization, repository, package, and application
 names belong in consumer-owned configuration or explicit workflow/script
 parameters.
 
-## Runner policy rollout
+## Runner policy
 
-The hygiene group runs `lint-workflow-runners` on every PR without path filters.
-Before adopting a new workflow, run `./scripts/lint-workflow-runners.sh` locally.
-Use `uv` to run the pinned YAML parser; literal labels, fixed profile keys,
-manual overrides, unverifiable dynamic matrices, and arbitrary fallback labels
-fail validation. Remote reusable callers must forward `with.runner` from the
-configured profile. The check audits repository YAML; external reusable workflow
-implementations remain a trust boundary and must themselves follow this policy.
+Select a declared fleet through `RUNNER_PROFILE`. Use `RUNNER_PROFILES`
+for the role labels. Forward `with.runner` to remote reusable workflows.
+Test both caller and reusable directories using the commands above.
 
-A consumer that requires a particular runner fleet should commit
-`.github/runner-policy.json`, for example:
-
-```json
-{"profile":"self-hosted","roles":{"default":"example-linux","macos":"example-macos"}}
-```
+For a switchable consumer, declare the approved fleet maps under `profiles`
+in `.github/runner-policy.json`. Use `profile` and `roles` only for a
+deliberately fixed fleet. See [runner selection](README.md#switching-runner-fleets).
 
 The CI guard compares this policy to effective `vars.RUNNER_PROFILE` and
 `vars.RUNNER_PROFILES`, including any repository overrides. Remove repository
 runner overrides so organization variables remain authoritative.
 
-Roll out in this order: merge and release the shared changes; update consumer
-shared refs and sync callers; verify the guard passes; then require the check
-`lint-workflow-runners / lint-workflow-runners` in branch rulesets. Requiring it
-before callers are installed blocks merges. A PR check protects merges but
-cannot prevent another PR job from being scheduled first. The trunk-protect ruleset template requires this check; reconcile that
-ruleset only after consumers install it. An organization that forbids hosted
+Require `commitlint / commitlint` for hygiene. Runner policy runs in that job.
+A PR check protects merges but cannot prevent another PR job from being scheduled first.
+An organization that forbids hosted
 execution also needs platform-level controls. A zero-dollar Actions budget with
 usage stopped at the limit blocks paid usage beyond the included quota; it does
 not block consumption of the included minutes. Agent instructions alone do not
@@ -310,7 +325,7 @@ Rules:
 - Commit both `.release-please.local.json` and the refreshed `release-please-config.json`
 - Release-related CI should run `sync.sh` before linting so the checked-in merged config stays aligned with the committed overlay
 - `sync-shared --check` also enforces group-owned release invariants, including
-  draft and forced-tag creation for `macos-app` consumers
+  draft and forced-tag creation for `release` and `macos-app` consumers
 - The release workflow refuses to invoke Release Please if runtime synchronization
   changes the committed release config; generated drift must be repaired in a PR
 
@@ -320,3 +335,7 @@ contract, simulator selection and interruption recovery together. Add regression
 coverage through the real workflow resolver using fictitious projects. Keep the
 contract consistent for generators consuming released workflows; never add a
 consumer inventory or project-specific executor implementation here.
+
+## Apple runners
+
+Start each native Mac job with `actions/check-apple-runner`. The job requires native arm64, macOS 27+ and selected Xcode 27+. The hosted profile uses `xcode-27`. Scotty stays on `whengas-macos` and needs local OS and Xcode updates. Set `require-ios-runtime` for simulator tests where the caller delegates destination selection. The scheme resolver still checks compatibility. Keep portable work on Linux.

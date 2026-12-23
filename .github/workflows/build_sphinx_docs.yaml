@@ -21,6 +21,7 @@ on:
         type: string
         default: ''
 permissions:
+  actions: read
   contents: write
   pages: write
   id-token: write
@@ -31,7 +32,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GAT_MANAGED_CACHE: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
+  GAT_MANAGED_CACHE: 'true'
 
 jobs:
   # Build job
@@ -54,6 +55,10 @@ jobs:
       #   with:
       #     python-version: ${{ env.PYTHON_VERSION }}
 
+      - name: Resolve approved repository storage
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        with:
+          local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Install Poetry
         uses: snok/install-poetry@v1
         with:
@@ -81,9 +86,10 @@ jobs:
           docs-folder: "docs/"
 
       - name: Upload artifacts
-        if: env.GAT_MANAGED_CACHE == 'false'
-        uses: actions/upload-artifact@v7
+        if: env.GAT_ALLOW_DOCS == 'true'
+        uses: jr200-labs/github-action-templates/actions/upload-artifact@master
         with:
+          category: docs
           retention-days: 5
           name: html-docs
           path: docs/build/html/

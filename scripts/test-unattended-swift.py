@@ -11,6 +11,31 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+class AppleRunnerTest(unittest.TestCase):
+    def test_preflight(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for tool, key in [('uname', 'ARCH'), ('sw_vers', 'OS_VERSION'), ('xcodebuild', 'TOOLCHAIN'), ('xcrun', 'RUNTIMES')]:
+                path = Path(directory, tool)
+                path.write_text('#!/bin/sh\nprintf "%s\\n" "$' + key + '"\n')
+                path.chmod(0o700)
+            env = dict(os.environ, PATH=directory + ':' + os.environ['PATH'], ARCH='arm64',
+                       OS_VERSION='27.0', TOOLCHAIN='Xcode 27.1\nBuild version A',
+                       REQUIRE_IOS_RUNTIME='false', RUNTIMES='invalid')
+            runtime = dict(identifier='com.apple.CoreSimulator.SimRuntime.iOS-27-0', isAvailable=True)
+            for changes, ok in [
+                ({}, True), (dict(ARCH='x86_64'), False), (dict(OS_VERSION='26.5'), False),
+                (dict(OS_VERSION='unknown'), False), (dict(TOOLCHAIN='Xcode 26.5'), False),
+                (dict(TOOLCHAIN='unknown'), False), (dict(OS_VERSION='28', TOOLCHAIN='Xcode 28'), True),
+                (dict(REQUIRE_IOS_RUNTIME='true', RUNTIMES=json.dumps(dict(runtimes=[runtime]))), True),
+                (dict(REQUIRE_IOS_RUNTIME='true', RUNTIMES=json.dumps(dict(runtimes=[
+                    dict(runtime, isAvailable=False), dict(runtime, identifier='com.apple.CoreSimulator.SimRuntime.tvOS-27-0')]))), False),
+            ]:
+                with self.subTest(changes=changes):
+                    result = subprocess.run(['bash', ROOT / 'actions/check-apple-runner/check.sh'],
+                                            env={**env, **changes}, capture_output=True, text=True)
+                    self.assertEqual(result.returncode == 0, ok, result.stderr + result.stdout)
+
+
 class UnattendedResolutionTest(unittest.TestCase):
     def test_protected_lane_does_not_create_a_simulator_before_acceptance(self):
         workflow = json.loads(subprocess.check_output(['yq', '-o=json', str(ROOT / '.github/workflows/ci_swift.yaml')], text=True))

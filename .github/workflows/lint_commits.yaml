@@ -13,23 +13,9 @@ on:
         required: false
         type: string
         default: ''
-      consolidated-hygiene:
-        description: Run the shared hygiene checks in this job.
-        type: boolean
-        default: false
-      fail-on-warnings:
-        description: 'Deprecated; retained for caller compatibility'
-        required: false
-        type: boolean
-        default: false
-      config-file:
-        description: 'Deprecated; retained for caller compatibility'
-        required: false
-        type: string
-        default: ''
 
 env:
-  GAT_MANAGED_CACHE: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
+  GAT_MANAGED_CACHE: 'true'
 
 jobs:
   commitlint:
@@ -51,11 +37,26 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
-          ref: ${{ github.event_name == 'pull_request' && !inputs.consolidated-hygiene && github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Checkout shared lint tools
+        id: lint-tools
+        if: ${{ !cancelled() && steps.source.outcome == 'success' }}
+        uses: actions/checkout@v7
+        with:
+          repository: jr200-labs/github-action-templates
+          ref: ${{ github.repository == 'jr200-labs/github-action-templates' && github.sha || 'master' }}
+          path: _gha_templates
+          sparse-checkout: |
+            actions
+            scripts
+            shared
+            consumers
+          persist-credentials: false
 
       - name: Install Cocogitto
         id: cocogitto
-        uses: jr200-labs/github-action-templates/actions/setup-cocogitto@master
+        uses: ./_gha_templates/actions/setup-cocogitto
 
       - name: Configure Git identity for Cocogitto
         shell: bash
@@ -63,180 +64,85 @@ jobs:
           git config user.name "github-actions"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-      - name: Install message text policy
-        id: message-policy
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl -sfL "https://raw.githubusercontent.com/jr200-labs/github-action-templates/master/shared/.githooks/lint-message-text.sh" \
-            -o /tmp/lint-message-text.sh
-          chmod +x /tmp/lint-message-text.sh
-
       - name: Verify PR title
         id: title
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.cocogitto.outcome == 'success' && steps.message-policy.outcome == 'success' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          title_file="$(mktemp)"
-          printf '%s\n' "${PR_TITLE}" > "${title_file}"
-          if [[ "${PR_BRANCH:-}" == renovate/* && "${PR_AUTHOR:-}" == *'[bot]' && "${PR_BODY:-}" == *'<!--renovate-debug:'* ]]; then
-            echo "PR title attribution check: skipped (Renovate)"
-          else
-            /tmp/lint-message-text.sh "PR title" "${title_file}"
-          fi
-          cog verify --file "${title_file}"
-          rm -f "${title_file}"
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.cocogitto.outcome == 'success' }}
+        uses: ./_gha_templates/actions/lint-pr-title
 
       - name: Check commits
         id: commits
-        if: ${{ !cancelled() && steps.cocogitto.outcome == 'success' && steps.message-policy.outcome == 'success' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
-            # Cog can include the root commit when it is the range base.
-            # Let Git select the exact PR commits and verify each full message.
-            range="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
-            commits="$(git rev-list --reverse "${range}")"
-            message_file="$(mktemp)"
-            trap 'rm -f "${message_file}"' EXIT
-            while IFS= read -r sha; do
-              [[ -n "$sha" ]] || continue
-              git log -1 --format=%B "$sha" > "${message_file}"
-              cog verify --file "${message_file}" || {
-                echo "::error::Invalid commit message in $sha"
-                exit 1
-              }
-            done <<< "$commits"
-            exit 0
-          fi
-
-          range=""
-          before="${{ github.event.before || '' }}"
-          if [ "${{ github.event_name }}" = "push" ] && [ -n "${before}" ] && [[ ! "${before}" =~ ^0+$ ]]; then
-            range="${before}..${{ github.sha }}"
-          fi
-
-          if [ -z "${range}" ]; then
-            default_branch="${{ github.event.repository.default_branch }}"
-            if [ -n "${default_branch}" ] && git rev-parse --verify "origin/${default_branch}" >/dev/null 2>&1; then
-              head_sha="$(git rev-parse HEAD)"
-              default_sha="$(git rev-parse "origin/${default_branch}")"
-              if [ "${head_sha}" != "${default_sha}" ]; then
-                merge_base="$(git merge-base HEAD "origin/${default_branch}")"
-                range="${merge_base}..HEAD"
-              fi
-            fi
-          fi
-
-          if [ -z "${range}" ]; then
-            latest_tag="$(git describe --tags --abbrev=0 2>/dev/null || true)"
-            if [ -n "${latest_tag}" ]; then
-              range="${latest_tag}..HEAD"
-            else
-              range="HEAD"
-            fi
-          fi
-
-          if [[ "${PR_BRANCH:-}" == renovate/* && "${PR_AUTHOR:-}" == *'[bot]' && "${PR_BODY:-}" == *'<!--renovate-debug:'* ]]; then
-            # Renovate derives commit subjects from package names. Keep the
-            # Conventional Commit check below, but do not interpret dependency
-            # identifiers such as @openai/codex as human attribution.
-            echo "Commit attribution checks: skipped (Renovate)"
-          else
-            while IFS= read -r sha; do
-              message_file="$(mktemp)"
-              git log -1 --format=%B "${sha}" > "${message_file}"
-              /tmp/lint-message-text.sh "commit ${sha}" "${message_file}"
-              rm -f "${message_file}"
-            done < <(git rev-list --reverse "${range}")
-          fi
-
-          cog check "${range}"
+        if: ${{ !cancelled() && steps.cocogitto.outcome == 'success' }}
+        uses: ./_gha_templates/actions/lint-commits
 
       - name: Lint PR metadata
         id: metadata
-        if: ${{ !cancelled() && inputs.consolidated-hygiene && github.event_name == 'pull_request' }}
-        uses: jr200-labs/github-action-templates/actions/lint-pr-metadata@master
-
-      - name: Checkout shared lint tools
-        id: lint-tools
-        if: ${{ !cancelled() && inputs.consolidated-hygiene && steps.source.outcome == 'success' }}
-        uses: actions/checkout@v7
-        with:
-          repository: jr200-labs/github-action-templates
-          ref: ${{ github.repository == 'jr200-labs/github-action-templates' && github.sha || 'master' }}
-          path: _gha_templates
-          persist-credentials: false
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        uses: ./_gha_templates/actions/lint-pr-metadata
 
       - name: Resolve optional checks from the PR base
         id: policy
-        if: ${{ !cancelled() && steps.lint-tools.outcome == 'success' && github.event_name == 'pull_request' }}
+        if: ${{ !cancelled() && steps.lint-tools.outcome == 'success' }}
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
         run: bash _gha_templates/scripts/resolve-hygiene-policy.sh
 
       - name: Check Docker version downgrades
         id: versions
-        if: ${{ !cancelled() && steps.policy.outputs.version-downgrades == 'true' }}
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.policy.outputs.version-downgrades == 'true' }}
         env:
-          BASE_REF: ${{ github.event.pull_request.base.ref }}
-        run: _gha_templates/scripts/lint-version-downgrades.sh "$BASE_REF"
-
-      - name: Check workflow auto-merge policy
-        id: auto-merge
-        if: ${{ !cancelled() && steps.lint-tools.outcome == 'success' }}
-        run: _gha_templates/scripts/lint-no-auto-merge.sh .github/workflows
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        uses: ./_gha_templates/actions/lint-version-downgrades
 
       - name: Set up workflow lint dependencies
         id: workflow-lint-setup
         if: ${{ !cancelled() && steps.lint-tools.outcome == 'success' }}
         uses: astral-sh/setup-uv@v10.4.2
         with:
-          enable-cache: ${{ env.GAT_MANAGED_CACHE == 'true' && 'false' || 'auto' }}
+          enable-cache: false
 
-      - name: Check workflow runner policy
-        id: runners
-        if: ${{ !cancelled() && steps.workflow-lint-setup.outcome == 'success' }}
+      - name: Check workflow and release policies
+        id: policies
+        if: ${{ !cancelled() && steps.workflow-lint-setup.outcome == 'success' && steps.policy.outcome == 'success' }}
         env:
           RUNNER_PROFILE: ${{ vars.RUNNER_PROFILE }}
           RUNNER_PROFILES: ${{ vars.RUNNER_PROFILES }}
-        run: |
-          args=(.github/workflows)
-          if [ -f .github/runner-policy.json ]; then
-            args+=(--policy .github/runner-policy.json)
-          fi
-          ./_gha_templates/scripts/lint-workflow-runners.sh "${args[@]}"
+        uses: ./_gha_templates/actions/run-checks
+        with:
+          checks: ${{ steps.policy.outputs.parallel }}
 
-      - name: Check workflow artifact retention
-        id: retention
-        if: ${{ !cancelled() && steps.workflow-lint-setup.outcome == 'success' }}
-        run: uv run --no-project --python python3 --script ./_gha_templates/scripts/lint-artifact-retention.py
+      - name: Lint Dockerfiles
+        id: dockerfile
+        if: ${{ !cancelled() && steps.policy.outputs.dockerfile == 'true' }}
+        uses: ./_gha_templates/actions/lint-dockerfile
+
+      - name: Check Python lint and formatting
+        id: ruff
+        if: ${{ !cancelled() && steps.policy.outputs.ruff == 'true' && steps.workflow-lint-setup.outcome == 'success' }}
+        uses: ./_gha_templates/actions/lint-ruff
 
       - name: Check generated workflow drift
         id: drift
-        if: ${{ !cancelled() && inputs.consolidated-hygiene && steps.source.outcome == 'success' }}
-        run: ./scripts/sync-shared-drift-check
+        if: ${{ !cancelled() && github.repository != 'jr200-labs/github-action-templates' && steps.lint-tools.outcome == 'success' }}
+        uses: ./_gha_templates/actions/lint-shared-drift
 
-      - name: Summarize hygiene checks
-        if: ${{ !cancelled() && inputs.consolidated-hygiene }}
+      # Repository code runs last, after the mandatory policy checks.
+      - name: Run lightweight project checks
+        id: project
+        if: steps.policy.outputs.project == 'true'
+        timeout-minutes: 15
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ -f scripts/ci-check && ! -L scripts/ci-check ]]
+          bash -euo pipefail scripts/ci-check
+
+      - name: Summarize lint checks
+        if: ${{ !cancelled() }}
         env:
-          TITLE: ${{ steps.title.outcome }}
-          COMMITS: ${{ steps.commits.outcome }}
-          METADATA: ${{ steps.metadata.outcome }}
-          VERSIONS: ${{ steps.versions.outcome }}
-          AUTO_MERGE: ${{ steps.auto-merge.outcome }}
-          RUNNERS: ${{ steps.runners.outcome }}
-          RETENTION: ${{ steps.retention.outcome }}
-          DRIFT: ${{ steps.drift.outcome }}
+          RESULTS: ${{ toJSON(steps) }}
         run: |
           {
-            printf '## Hygiene checks\n\n'
+            printf '## Lint checks\n\n'
             printf '| Check | Result |\n| --- | --- |\n'
-            printf '| %s | %s |\n' \
-              'PR title' "$TITLE" 'Commits' "$COMMITS" 'PR metadata' "$METADATA" \
-              'Version downgrades' "$VERSIONS" 'Auto-merge policy' "$AUTO_MERGE" \
-              'Runner policy' "$RUNNERS" 'Artifact retention' "$RETENTION" 'Shared workflow drift' "$DRIFT"
+            jq -r 'to_entries[] | "| \(.key) | \(.value.outcome) |"' <<<"$RESULTS"
           } >> "$GITHUB_STEP_SUMMARY"

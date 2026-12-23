@@ -54,7 +54,8 @@ if "$policy" "commit message" "$bad" >/tmp/message-policy.out 2>/tmp/message-pol
 fi
 
 scan_metadata="$ROOT/actions/lint-pr-metadata/scan.sh"
-commit_workflow="$ROOT/.github/workflows/lint_commits.yaml"
+commit_workflow="$ROOT/actions/lint-commits/action.yml"
+title_action="$ROOT/actions/lint-pr-title/action.yml"
 
 PR_TITLE='ci: run cargo fmt' PR_BODY='Verified with Cargo.' \
     BANNED_COMMIT_WORDS="$configured_terms" bash "$scan_metadata" > "$TMPDIR/metadata-allowed"
@@ -68,16 +69,16 @@ grep -Fq "PR title contains banned word(s): cargos" "$TMPDIR/metadata-blocked"
 # Renovate derives generated metadata and commit subjects from dependency
 # names. Both workflows must recognize the same trusted generated-PR shape and
 # must retain Conventional Commit validation after bypassing attribution scans.
-for workflow in "$scan_metadata" "$commit_workflow"; do
+for workflow in "$scan_metadata" "$commit_workflow" "$title_action"; do
     grep -Fq '"${PR_BRANCH:-}" == renovate/*' "$workflow"
     grep -Fq "\"\${PR_AUTHOR:-}\" == *'[bot]'" "$workflow"
     grep -Fq '"${PR_BODY:-}" == *'"'"'<!--renovate-debug:'"'"'*' "$workflow"
 done
 
 grep -Fq 'PR metadata attribution checks: skipped (Renovate)' "$scan_metadata"
-grep -Fq 'PR title attribution check: skipped (Renovate)' "$commit_workflow"
+grep -Fq 'PR title attribution check: skipped (Renovate)' "$title_action"
 grep -Fq 'Commit attribution checks: skipped (Renovate)' "$commit_workflow"
-grep -Fq 'cog verify --file "${title_file}"' "$commit_workflow"
+grep -Fq 'cog verify --file "${title_file}"' "$title_action"
 grep -Fq 'cog check "${range}"' "$commit_workflow"
 
 # Run the actual PR branch against a repository with a nonconventional root.
@@ -91,8 +92,7 @@ grep -Fq 'cog check "${range}"' "$commit_workflow"
     base=$(git rev-parse HEAD)
     git commit -qm 'feat: add example' --allow-empty
     check_pr() {
-        sed -n '/^      - name: Check commits$/,/^          range=""$/p' "$commit_workflow" |
-            sed -n '/^          set -euo pipefail/,$p' |
+        yq -r '.runs.steps[0].run' "$commit_workflow" |
             sed "s/\${{ github.event_name }}/pull_request/g; s/\${{ github.event.pull_request.base.sha }}/$base/g; s/\${{ github.event.pull_request.head.sha }}/$(git rev-parse HEAD)/g" |
             bash
     }

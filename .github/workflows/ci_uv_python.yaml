@@ -3,6 +3,10 @@ name: template-ci-uv-python
 on:
   workflow_call:
     inputs:
+      shared-pr-lint:
+        description: The shared lint job owns lightweight PR checks
+        type: boolean
+        default: false
       checkout-ref:
         description: "checkout ref (leave empty to use the event's natural ref)"
         required: false
@@ -37,7 +41,7 @@ on:
         description: "GitHub App private key for generating a token to clone private git deps"
 
 env:
-  GAT_MANAGED_CACHE: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
+  GAT_MANAGED_CACHE: 'true'
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
@@ -50,6 +54,10 @@ jobs:
         with:
           ref: ${{ inputs.checkout-ref }}
 
+      - name: Resolve approved repository storage
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        with:
+          local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
@@ -104,6 +112,7 @@ jobs:
           echo "✓ Version matches: v${TAG}"
 
       - name: Sync shared lint config
+        if: github.event_name != 'pull_request' || !inputs.shared-pr-lint
         run: |
           mkdir -p .shared
           curl -sfL "https://raw.githubusercontent.com/jr200-labs/github-action-templates/master/shared/ruff.toml" \
@@ -113,6 +122,7 @@ jobs:
           chmod +x .shared/lint-release-please-config.sh
 
       - name: Lint release-please config
+        if: github.event_name != 'pull_request' || !inputs.shared-pr-lint
         run: |
           if [ -f release-please-config.json ] || [ -f .release-please.local.json ]; then
             .shared/lint-release-please-config.sh release-please-config.json
@@ -121,13 +131,22 @@ jobs:
           fi
 
       - name: Lint
+        if: github.event_name != 'pull_request' || !inputs.shared-pr-lint
         run: |
-          uv run ruff check --config .shared/ruff.toml --output-format=github .
-          uv run ruff format --config .shared/ruff.toml --check .
+          uv run --no-sync ruff check --config .shared/ruff.toml --output-format=github .
+          uv run --no-sync ruff format --config .shared/ruff.toml --check .
+
+      - name: Type-check and test
+        if: inputs.run-tests
+        uses: jr200-labs/github-action-templates/actions/run-checks@master
+        with:
+          workers: ${{ vars.GAT_CHECK_WORKERS || '2' }}
+          checks: |
+            {
+              "type-check": ["uv", "run", "--no-sync", "mypy", "."],
+              "test": ["uv", "run", "--no-sync", "pytest"]
+            }
 
       - name: Type-check
-        run: uv run mypy .
-
-      - name: Test
-        if: inputs.run-tests
-        run: uv run pytest
+        if: ${{ !inputs.run-tests }}
+        run: uv run --no-sync mypy .

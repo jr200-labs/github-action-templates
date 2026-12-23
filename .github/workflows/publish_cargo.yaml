@@ -3,6 +3,10 @@ name: template-publish-cargo
 on:
   workflow_call:
     inputs:
+      inline-release:
+        description: A validated single-publisher release without downstream dispatch
+        type: string
+        default: ''
       checkout-ref:
         description: Source ref to publish
         required: true
@@ -27,6 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          persist-credentials: false
           ref: ${{ inputs.checkout-ref }}
       - uses: dtolnay/rust-toolchain@stable
       - name: Publish crate
@@ -34,3 +39,10 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.crates_io_token }}
         run: cargo publish --locked
+
+      - name: Publish the verified single-publisher draft
+        if: inputs.inline-release != ''
+        uses: jr200-labs/github-action-templates/actions/promote-release@master
+        with:
+          releases: ${{ format('[{0}]', inputs.inline-release) }}
+          token: ${{ github.token }}
