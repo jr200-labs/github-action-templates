@@ -729,6 +729,7 @@ esac
                 self.assertIn("github.job == 'image-cache-writer'", verify['with']['staging-password'])
                 self.assertIn("inputs.rust-format", writer['if'])
                 self.assertEqual(workflow(caller)['permissions']['id-token'], 'write')
+                self.assertEqual(workflow(caller)['permissions']['actions'], 'read')
 
     def test_zot_helper_refreshes_credentials_for_only_the_configured_registry(self):
         action = ROOT / 'actions/zot-release-login'
