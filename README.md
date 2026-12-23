@@ -36,6 +36,40 @@ requirements in the same change. Keep unrelated build and test requirements.
 Template maintainers edit `consumers/` for generated files and
 `.github/workflows/` for reusable jobs. See [AGENTS.md](AGENTS.md) for checks.
 
+### Organization workflow versions
+
+GAT Renovate proposes updates to `shared-org-versions.json`, one approval PR per
+organization. The merged version is published to `org-whengas`,
+`org-jr200-labs` or `org-janeway-labs` by the promotion workflow. Only the
+release App can update the protected refs. Each points directly to the selected
+immutable release commit. Repo workflows pick up a promotion on their next run.
+
+Use this config when migrating a consumer, with `caller-ref` set to a release
+that ships the org-aware sync script:
+
+```yaml
+ref: org-whengas
+caller-ref: shared-vX.Y.Z
+workflows: [hygiene]
+```
+
+`caller-ref` pins the generated caller files and vendored scripts so drift checks
+remain stable when an org promotes its runtime workflows. Change this pin only
+when the generated jobs, permissions, triggers or supporting files need to
+change. Docker CI and image publishing callers also keep this exact release tag
+because the staging registry requires immutable workflow identities. Update
+`caller-ref` explicitly when those Docker workflows need an upgrade.
+Repo overrides use `ref: shared-vX.Y.Z` and omit `caller-ref`. Renovate
+can still bump explicit repo pins unless that repo disables those updates.
+
+Before initial promotion, create an active repository branch ruleset named
+`gat-org-promotion` targeting
+exactly `org-whengas`, `org-jr200-labs` and `org-janeway-labs`. Restrict creation,
+updates and deletion, with only the release App as an always-bypass actor.
+Use the existing release App configuration and run **Promote organization
+workflows** from `master` after setup if the automatic run needs a retry.
+The branch refs must exist before consumer PRs start using them.
+
 ### Renovate scheduling
 
 Daily Renovate runs are spread across 16:01–16:59 UTC (01:01–01:59 JST).

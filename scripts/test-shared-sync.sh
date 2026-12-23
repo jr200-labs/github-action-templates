@@ -576,3 +576,27 @@ yq -o=json '.' "$ROOT/.github/workflows/lint_commits.yaml" | jq -e '
     (map(.id) | sort) == (["title","commits","metadata","versions","policies","dockerfile","ruff","drift"] | sort)
     and all(.[]; (.if | contains("!cancelled()")) and (has("continue-on-error") | not)))
 ' >/dev/null
+
+# Render a moving workflow ref from a fixed caller snapshot. Older release
+# archives already pin their templates to the snapshot tag.
+(
+    cd "$TMPDIR"
+    mkdir -p org-ref/.github org-template
+    cp -R "$ROOT/consumers" org-template/consumers
+    cd org-ref
+    export STRICT=1 GITHUB_REPOSITORY=whengas/fixture
+    export SYNC_BASE_URL="file://$TMPDIR/org-template/consumers"
+    export SYNC_SHARED_BASE_URL="file://$ROOT/shared"
+    sed -i 's|@master|@shared-v0.1.162|g' "$TMPDIR/org-template/consumers/workflows/lint.yaml"
+    printf 'ref: org-whengas\ncaller-ref: shared-v0.1.162\nworkflows: [hygiene, docker-ci, docker]\n' > .github/.shared-config.yaml
+    bash "$ROOT/consumers/scripts/sync-shared" --bootstrap
+    ./scripts/sync-shared --check
+    yq -e '.jobs.commitlint.uses | test("@org-whengas$")' .github/workflows/lint.yaml >/dev/null
+    yq -e '.jobs.ci.uses | test("@shared-v0[.]1[.]162$")' .github/workflows/ci-docker.yaml >/dev/null
+    yq -e '.jobs.main.uses | test("@shared-v0[.]1[.]162$")' .github/workflows/build-docker-image.yaml >/dev/null
+    yq -i 'del(."caller-ref")' .github/.shared-config.yaml
+    if ./scripts/sync-shared --check >/dev/null 2>&1; then
+        echo "accepted an organization ref without an immutable caller snapshot" >&2
+        exit 1
+    fi
+)
