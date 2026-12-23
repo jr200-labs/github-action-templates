@@ -204,6 +204,8 @@ class PackagingTest(unittest.TestCase):
         caller = Path(".github/workflows/macos-app.yaml")
         publisher = Path(".github/workflows/publish-macos-app.yaml")
         self.assertEqual(caller.read_bytes(), (ROOT / "consumers/workflows/macos-app.yaml").read_bytes().replace(b"@master", b"@shared-v0.1.0"))
+        self.assertFalse(publisher.exists(), "Sync must remove the retired generated publisher")
+        self.assertEqual(Path(".shared/package-macos-app.py").read_bytes(), SCRIPT.read_bytes())
         app = Path(".github/macos-app.json")
         app.write_text("{}")
         subprocess.run(sync, check=True, env=env, capture_output=True)
@@ -211,8 +213,6 @@ class PackagingTest(unittest.TestCase):
         app.write_text(json.dumps({"portable": ["python3", "scripts/check.py"]}))
         subprocess.run(sync, check=True, env=env, capture_output=True)
         self.assertNotIn("portable-preflight: false", caller.read_text())
-        self.assertFalse(publisher.exists(), "Sync must remove the retired generated publisher")
-        self.assertEqual(Path(".shared/package-macos-app.py").read_bytes(), SCRIPT.read_bytes())
         self.assertEqual(
             Path(".sparkle-public-key").read_bytes(),
             (ROOT / "consumers/files/.sparkle-public-key").read_bytes(),
