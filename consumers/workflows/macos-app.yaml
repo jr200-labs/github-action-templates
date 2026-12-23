@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
     inputs:
       publish-release:
-        description: Publish the draft from an existing fully verified release artifact
+        description: Verify, build and publish the trusted release tag
         type: boolean
         default: false
       release-tag:
@@ -60,7 +60,8 @@ jobs:
     with:
       publish-release: true
       generate-appcast: true
-      defer-publication: ${{ inputs.release != '' }}
+      release-sha: ${{ fromJSON(inputs.release || '{}').sha || '' }}
+      defer-publication: ${{ inputs.release != '' && !fromJSON(inputs.release).inline }}
       release-tag: ${{ fromJSON(inputs.release || '{}').tag_name || github.event.client_payload['release-tag'] || inputs.release-tag }}
       release-id: ${{ format('{0}', fromJSON(inputs.release || '{}').release_id || github.event.client_payload['release-id'] || inputs.release-id) }}
       runner: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].macos }}

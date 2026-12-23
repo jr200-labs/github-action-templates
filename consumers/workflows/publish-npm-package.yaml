@@ -42,7 +42,20 @@ permissions:
   contents: read
 
 jobs:
+  release-inline:
+    if: inputs.release != '' && fromJSON(inputs.release).inline
+    permissions:
+      contents: write
+    uses: jr200-labs/github-action-templates/.github/workflows/build_publish_npmjs.yaml@master
+    with:
+      inline-release: ${{ inputs.release }}
+      checkout-ref: ${{ fromJSON(inputs.release).sha }}
+      runner: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
+    secrets:
+      npmjs_api_token: ${{ secrets.NPMJS_API_TOKEN }}
+
   main:
+    if: inputs.release == '' || !fromJSON(inputs.release).inline
     uses: jr200-labs/github-action-templates/.github/workflows/build_publish_npmjs.yaml@master
     with:
       checkout-ref: ${{ fromJSON(inputs.release || '{}').sha || github.event.client_payload.checkout-ref || inputs.checkout-ref }}

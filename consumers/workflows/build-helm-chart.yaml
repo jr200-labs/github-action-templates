@@ -34,7 +34,21 @@ permissions:
   contents: read
 
 jobs:
+  release-inline:
+    if: inputs.release != '' && fromJSON(inputs.release).inline
+    permissions:
+      contents: write
+    uses: jr200-labs/github-action-templates/.github/workflows/build_helm_chart.yaml@master
+    with:
+      inline-release: ${{ inputs.release }}
+      checkout-ref: ${{ fromJSON(inputs.release).sha }}
+      chart_repo: ${{ vars.HELM_CHART_REPO }}
+      runner: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
+    secrets:
+      charts_write_token: ${{ secrets.CHARTS_WRITE_TOKEN }}
+
   main:
+    if: inputs.release == '' || !fromJSON(inputs.release).inline
     uses: jr200-labs/github-action-templates/.github/workflows/build_helm_chart.yaml@master
     with:
       checkout-ref: ${{ fromJSON(inputs.release || '{}').sha || github.event.client_payload.checkout-ref || inputs.checkout-ref }}

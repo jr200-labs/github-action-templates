@@ -89,10 +89,8 @@ Current groups:
 ## macOS app release bundles
 
 Before changing macOS verification, packaging, artifact promotion or publication,
-read [the release contract](docs/macos-release-reuse.md). Run native verification
-and packaging in one contents-read job. Full preparation produces an immutable
-archive on the release PR. Publication promotes exact-tree proof and the same
-bytes, and reports missing proof without starting verification.
+read [the release contract](docs/macos-release-reuse.md). Keep PR validation
+read-only. Verify, package and publish only trusted release commits in place.
 
 Consumer `.github/macos-app.json` supplies `app`, `artifact`, and `build` argv.
 Use `verify` argv for apps with separate test and build commands and declare
@@ -101,14 +99,9 @@ signing policy. The provider validates version and codesigning and shares a
 1200-second execution budget, excluding cooperative queue time.
 
 Canonical `macos-app` callers use configured runner profiles and create draft,
-force-tagged releases. Native jobs have contents-read permission. Sparkle signing
-is restricted to publication feed signing; the default generator is installed by shared
-sync. Optional `sparkle-development` supplies a committed public key, with its
-private counterpart kept in the selected-repository organization secret.
-Publication lookup/upload inherits contents-write, Actions-read and PR-read permission;
-native jobs remain contents-read. Validate successful same-repository producer
-metadata, complete Git tree, provider/configuration, app version and file hashes
-before promoting an artifact. A mismatch leaves the draft inspectable.
+force-tagged releases. Only the trusted release caller can write
+release assets. Limit the Sparkle key to feed signing and check archive digests
+before and after generating the feed. A mismatch leaves the draft inspectable.
 
 ## Package access drift
 

@@ -52,7 +52,12 @@ Sync generates `release-artifacts.yaml` with one dependency per installed
 publisher. Each released component runs that graph independently. The release job validates the committed workflow configuration against each
 release SHA before any publisher starts. The completion step checks the tag commit, release ID and uploaded assets after
 every publisher succeeds, then publishes and sends notifications. A single
-notification runs inline. Tag-only releases without an artifact catalog finish
+notification runs inline. A single non-Docker publisher with no downstream
+notifications promotes the draft on its existing runner. The generated release-only
+job uses contents write and disables checkout credential persistence. Docker
+matrices, notifications requiring separate credentials and multiple publishers
+retain a completion job. Repositories that rely on release events from the
+integration app should configure a downstream notification to retain the separate finisher. Tag-only releases without an artifact catalog finish
 inside Release Please. Notifications combine all matching publishers for
 each destination and component.
 
@@ -81,13 +86,11 @@ duplicate versions. Custom publishers that listened for the old
 
 ### macOS releases
 
-The `macos-app` workflow validates ordinary code PRs and prepares releases.
-Release Please version-bump PRs run full verification and retain an immutable
-app archive. The release workflow promotes that archive only when its complete
-Git tree matches the tag, signs the update feed on macOS when configured, and
-uploads from the default fleet. With the release group installed, manual
-publication also stops at verified asset upload. The release graph checks
-the asset names and digests again before publication.
+The `macos-app` workflow runs read-only validation on PRs. A trusted release
+checks the draft ID and the tagged commit on the default branch before running
+project code. Portable checks, native verification, packaging, feed signing
+and verified release uploads share one Mac and one checkout. No Actions
+artifact transfer, identity service or signing secret is needed on PRs.
 Shared sync removes the retired `publish-macos-app` caller on upgrade.
 
 The reusable workflow runs the provider's `macos-package` action so execution
@@ -475,13 +478,9 @@ identities or raw run logs into PRs or comments.
 
 App packaging config accepts an optional `portable` argv, for example
 `["uv", "run", "--locked", "python", "scripts/check-portable.py"]`. The shared
-workflow runs it on the configured default fleet before allocating a macOS job.
-The optional `setup_uv` setting applies to both jobs. Failure prevents native
-allocation; successful preflight passes the checkout SHA as
-`MACOS_PORTABLE_COMMIT`. A consumer may omit repeated portable checks only after
-validating that SHA against its own checkout. Verification receipts and immutable release archives cross jobs as checked
-workflow artifacts; mutable build work stays on the native runner. Consumers without `portable` keep their normal
-build command and receive an empty verification SHA.
+workflow runs it on the Mac before Metal setup. A successful check exports
+`MACOS_PORTABLE_COMMIT` for the rest of the job. The consumer should check
+the SHA before skipping duplicate checks. Receipts stay in the workspace.
 
 Provisioned full Apple verifiers own their execution deadlines after admission.
 Their Actions job/step lifetime allows up to six hours for queueing and execution;

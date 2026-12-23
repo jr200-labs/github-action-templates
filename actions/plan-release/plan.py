@@ -73,6 +73,10 @@ def plan(releases, config):
                 RESOLVER, CATALOG, " ".join(["release", *selected]), release["component"]
             ]))
             release["targets"] = [item for item in matches["include"] if item["configured"]]
+        # Old synced callers must continue to use their barrier until upgraded.
+        release["inline"] = (len(selected) == 1 and selected[0] != "docker"
+                             and not release["targets"]
+                             and "!fromJSON(inputs.release).inline" in jobs["finish"]["if"])
     return releases
 
 

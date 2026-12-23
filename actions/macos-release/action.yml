@@ -13,6 +13,9 @@ inputs:
   token:
     description: Repository-scoped GitHub token
     required: true
+  release-sha:
+    description: Expected tag commit before publication
+    default: ''
   release-tag:
     description: Expected release tag
     required: true
@@ -49,6 +52,7 @@ runs:
         RELEASE_MODE: ${{ inputs.mode }}
         RELEASE_REPOSITORY: ${{ inputs.repository }}
         RELEASE_TOKEN: ${{ inputs.token }}
+        RELEASE_SHA: ${{ inputs.release-sha }}
         RELEASE_TAG: ${{ inputs.release-tag }}
         RELEASE_ID: ${{ inputs.release-id }}
         RELEASE_OUTPUT: ${{ inputs.output }}

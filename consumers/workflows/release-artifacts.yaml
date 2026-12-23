@@ -65,7 +65,7 @@ jobs:
       release: ${{ inputs.release }}
     secrets: inherit
   finish:
-    if: ${{ !cancelled() && !failure() }}
+    if: ${{ !cancelled() && !failure() && !fromJSON(inputs.release).inline }}
     needs: [docker, helm, cargo, npm, oci, pypi, helm-oci, macos]
     permissions:
       contents: write

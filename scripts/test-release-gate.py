@@ -24,6 +24,9 @@ class ReleaseGate(unittest.TestCase):
     def test_generated_plan(self):
         cases = [
             ("release", []),
+            ("release, wheel", ["pypi"]),
+            ("release, macos-app", ["macos"]),
+            ("release, docker", ["docker"]),
             ("release, wheel, docker", ["docker", "pypi"]),
             ("release, docker, helm-chart, rust-crate, npm-package, oci-artifact, wheel, helm-oci, macos-app",
              ["docker", "helm", "cargo", "npm", "oci", "pypi", "helm-oci", "macos"]),
@@ -55,6 +58,10 @@ class ReleaseGate(unittest.TestCase):
                            GITHUB_OUTPUT=str(output))
                 subprocess.run(["python3", planner.__file__], cwd=root, env=env, check=True)
                 self.assertEqual("promoted=true" in output.read_text(), not lanes)
+                planned = json.loads(output.read_text().splitlines()[0].split("=", 1)[1])[0]
+                self.assertEqual(planned["inline"], lanes in (["pypi"], ["macos"]))
+                if "macos" in lanes:
+                    self.assertIn("!fromJSON(inputs.release).inline", (workflows / "macos-app.yaml").read_text())
                 finish = jobs.pop("finish")
                 self.assertEqual(list(jobs), lanes)
                 self.assertEqual(finish.get("needs", []), lanes)

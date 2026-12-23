@@ -124,7 +124,8 @@ fetch_workflow() {
     fi
     if [[ "$workflow" = macos-app ]] && has_resolved_workflow release-artifacts; then
         # Manual asset recovery must respect the same publication barrier.
-        yq -i '.jobs.release.with."defer-publication" = true' "$staged" || return 1
+        DEFER='${{ !inputs.release || !fromJSON(inputs.release).inline }}' \
+            yq -i '.jobs.release.with."defer-publication" = strenv(DEFER)' "$staged" || return 1
     fi
     if [[ "$workflow" = release-artifacts ]]; then
         # Local reusable workflows must exist even when a job has an if guard.

@@ -25,7 +25,21 @@ permissions:
   id-token: write
 
 jobs:
+  release-inline:
+    if: inputs.release != '' && fromJSON(inputs.release).inline
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    uses: jr200-labs/github-action-templates/.github/workflows/publish_oci_artifact.yaml@master
+    with:
+      inline-release: ${{ inputs.release }}
+      checkout-ref: ${{ fromJSON(inputs.release).sha }}
+      tag: ${{ format('v{0}', fromJSON(inputs.release).version) }}
+      runner: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
+
   publish:
+    if: inputs.release == '' || !fromJSON(inputs.release).inline
     uses: jr200-labs/github-action-templates/.github/workflows/publish_oci_artifact.yaml@master
     with:
       checkout-ref: ${{ fromJSON(inputs.release || '{}').sha || github.event.client_payload.checkout-ref || inputs.checkout-ref }}
