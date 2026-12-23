@@ -41,11 +41,12 @@ from the target branch even when release notes are unchanged. Consumers inherit
 this policy when they adopt the corresponding shared ref and regenerate their
 committed configuration; no repository-local override is needed.
 
-The `macos-app` workflow runs read-only validation on PRs. A trusted release
-checks the draft ID and the tagged commit on the default branch before running
-project code. Portable checks, native verification, packaging, feed signing
-and verified release uploads share one Mac and one checkout. No Actions
-artifact transfer, identity service or signing secret is needed on PRs.
+The single `macos-app` workflow validates ordinary code PRs and publishes releases.
+Release Please version-bump PRs run full verification and retain an immutable
+app archive. The release dispatch promotes that archive only when its complete
+Git tree matches the tag, signs the update feed on macOS when configured, and
+publishes from the default fleet. It runs no build or test commands. Manual runs
+publish when `publish-release` is true; validation-only manual runs prepare proof.
 Shared sync removes the retired `publish-macos-app` caller on upgrade.
 
 The reusable workflow runs the provider's `macos-package` action so execution
