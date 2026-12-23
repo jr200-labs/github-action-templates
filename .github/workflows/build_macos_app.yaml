@@ -116,6 +116,11 @@ jobs:
         uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
         with:
           local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
+      - name: Require artifact handoff for macOS publishing
+        if: vars.MACOS_CANDIDATE_URL == '' && env.GAT_ALLOW_RELEASE_CANDIDATES != 'true' && env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
+        run: |
+          echo "::error::Configure private candidate storage or approve release-candidates on the default branch."
+          exit 1
       - name: Ensure Metal toolchain
         shell: bash
         env:
@@ -180,11 +185,6 @@ jobs:
           release-tag: ${{ inputs.release-tag }}
           key: ${{ steps.verification.outputs.key }}
           spent: ${{ steps.checks.outputs.execution-seconds || '0' }}
-      - name: Require artifact handoff for macOS publishing
-        if: vars.MACOS_CANDIDATE_URL == '' && env.GAT_ALLOW_RELEASE_CANDIDATES != 'true' && env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
-        run: |
-          echo "::error::Configure private candidate storage or approve release-candidates on the default branch."
-          exit 1
       - name: Seal fully verified release candidate
         if: env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
         id: candidate

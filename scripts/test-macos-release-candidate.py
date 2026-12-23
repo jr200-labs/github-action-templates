@@ -139,14 +139,17 @@ class CandidateTest(unittest.TestCase):
         authorize = runpy.run_path(str(ROOT / 'scripts/private_candidates.py'))['authorize']
         base = 'jr200-labs/github-action-templates/.github/workflows/'
         claims = dict(repository='example/app', repository_id='1', run_id='123', run_attempt='1',
-                      job_workflow_sha='c' * 40, event_name='pull_request',
+                      job_workflow_sha='c' * 40, event_name='pull_request', actor_id='12',
+                      base_ref='main', ref='refs/pull/1/merge', head_ref='release-please--branches--main',
                       workflow_ref='example/app/.github/workflows/macos-app.yaml@main',
                       job_workflow_ref=base + 'build_macos_app.yaml@main')
         with patch.dict(os.environ, CANDIDATE_REPOSITORY='example/app', CANDIDATE_REPOSITORY_ID='1',
+                        CANDIDATE_RELEASE_BOT_IDS='12', CANDIDATE_OPERATOR_IDS='13',
                         CANDIDATE_WORKFLOW_SHAS='c' * 40, CANDIDATE_BRANCH='main'):
             name = self.artifact['name']
             authorize(claims, 'PUT', name)
-            for change in [dict(repository_id='2'), dict(run_id='42'), dict(run_attempt='2'),
+            for change in [dict(actor_id='66'), dict(head_ref='ordinary'), dict(base_ref='other'),
+                           dict(event_name='workflow_dispatch', ref='refs/heads/main'), dict(repository_id='2'), dict(run_id='42'), dict(run_attempt='2'),
                            dict(job_workflow_sha='a' * 40), dict(workflow_ref='other')]:
                 with self.assertRaises(PermissionError):
                     authorize(dict(claims, **change), 'PUT', name)
@@ -155,11 +158,19 @@ class CandidateTest(unittest.TestCase):
             claims.update(event_name='push', ref='refs/heads/main',
                           job_workflow_ref=base + 'publish_macos_app.yaml@main')
             authorize(claims, 'GET', 'data/1')
-            authorize(claims, 'PUT', 'macos-appcast-123-1')
+            authorize(claims, 'PUT', 'macos-appcast-44-123-1')
             with self.assertRaises(PermissionError):
                 authorize(claims, 'PUT', name)
             with self.assertRaises(PermissionError):
-                authorize(claims, 'GET', 'macos-appcast-999-1')
+                authorize(claims, 'GET', 'macos-appcast-44-999-1')
+            claims.update(event_name='workflow_dispatch', actor_id='13', ref='refs/tags/v1', sha='a' * 40)
+            with self.assertRaises(PermissionError):
+                authorize(claims, 'GET', 'data/1')
+            with patch.dict(os.environ, CANDIDATE_REPLAY_TAGS=json.dumps({'v1': 'a' * 40})):
+                authorize(claims, 'GET', 'data/1')
+                for change in (dict(sha='b' * 40), dict(actor_id='14'), dict(ref='refs/tags/v2')):
+                    with self.assertRaises(PermissionError):
+                        authorize(dict(claims, **change), 'GET', 'data/1')
 
     def test_release_uses_prepared_bytes_across_runs_and_equivalent_merge_commit(self):
         self.command('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-qm', 'chore: merge release')
@@ -480,6 +491,7 @@ class WorkflowTest(unittest.TestCase):
             self.assertNotIn('SPARKLE_EDDSA_PRIVATE_KEY', payload)
         steps = build['jobs']['package']['steps']
         names = [step.get('name') for step in steps]
+        self.assertLess(names.index('Require artifact handoff for macOS publishing'), names.index('Ensure Metal toolchain'))
         self.assertLess(names.index('Build package'), names.index('Seal fully verified release candidate'))
         uploaded = next(step for step in steps if step.get('name') == 'Retain fully verified release candidate')
         self.assertEqual(uploaded['with']['retention-days'], 5)

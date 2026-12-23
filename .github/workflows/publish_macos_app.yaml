@@ -44,7 +44,7 @@ jobs:
       artifact: ${{ steps.config.outputs.artifact }}
       appcast: ${{ inputs.generate-appcast && steps.config.outputs.appcast || '' }}
       setup-uv: ${{ steps.config.outputs.setup_uv }}
-      bundle-name: ${{ format('macos-promoted-{0}-{1}', github.run_id, github.run_attempt) }}
+      bundle-name: ${{ format('macos-promoted-{0}-{1}-{2}', steps.release.outputs.release-id, github.run_id, github.run_attempt) }}
       archive-sha256: ${{ steps.promoted.outputs.archive-sha256 }}
       checksum-sha256: ${{ steps.promoted.outputs.checksum-sha256 }}
     steps:
@@ -112,7 +112,7 @@ jobs:
         uses: jr200-labs/github-action-templates/actions/upload-artifact@master
         with:
           category: release-candidates
-          name: ${{ format('macos-promoted-{0}-{1}', github.run_id, github.run_attempt) }}
+          name: ${{ format('macos-promoted-{0}-{1}-{2}', steps.release.outputs.release-id, github.run_id, github.run_attempt) }}
           path: ${{ runner.temp }}/macos-release
           if-no-files-found: error
           retention-days: 5
@@ -120,7 +120,7 @@ jobs:
         if: vars.MACOS_CANDIDATE_URL != '' && inputs.generate-appcast && steps.config.outputs.appcast != ''
         uses: jr200-labs/github-action-templates/actions/private-macos-bundle@master
         with:
-          name: ${{ format('macos-promoted-{0}-{1}', github.run_id, github.run_attempt) }}
+          name: ${{ format('macos-promoted-{0}-{1}-{2}', steps.release.outputs.release-id, github.run_id, github.run_attempt) }}
           paths: ${{ runner.temp }}/macos-release
   sign:
     needs: resolve
@@ -173,7 +173,7 @@ jobs:
         uses: jr200-labs/github-action-templates/actions/upload-artifact@master
         with:
           category: release-candidates
-          name: ${{ format('macos-appcast-{0}-{1}', github.run_id, github.run_attempt) }}
+          name: ${{ format('macos-appcast-{0}-{1}-{2}', needs.resolve.outputs.release-id, github.run_id, github.run_attempt) }}
           path: |
             ${{ runner.temp }}/macos-release/${{ needs.resolve.outputs.appcast }}
             ${{ runner.temp }}/macos-release/publication.json
@@ -183,7 +183,7 @@ jobs:
         if: vars.MACOS_CANDIDATE_URL != ''
         uses: jr200-labs/github-action-templates/actions/private-macos-bundle@master
         with:
-          name: ${{ format('macos-appcast-{0}-{1}', github.run_id, github.run_attempt) }}
+          name: ${{ format('macos-appcast-{0}-{1}-{2}', needs.resolve.outputs.release-id, github.run_id, github.run_attempt) }}
           paths: |
             ${{ runner.temp }}/macos-release/${{ needs.resolve.outputs.appcast }}
             ${{ runner.temp }}/macos-release/publication.json
@@ -191,7 +191,7 @@ jobs:
       contents: read
       id-token: write
     outputs:
-      appcast-artifact: ${{ format('macos-appcast-{0}-{1}', github.run_id, github.run_attempt) }}
+      appcast-artifact: ${{ format('macos-appcast-{0}-{1}-{2}', needs.resolve.outputs.release-id, github.run_id, github.run_attempt) }}
   publish:
     needs:
       - resolve

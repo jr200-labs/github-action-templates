@@ -42,7 +42,27 @@ def authorize(claims, method, name):
     caller = claims["workflow_ref"].partition("@")[0]
     workflow = claims["job_workflow_ref"].partition("@")[0]
     base = "jr200-labs/github-action-templates/.github/workflows/"
+    branch = os.environ["CANDIDATE_BRANCH"]
+    event = claims["event_name"]
+    ref = claims.get("ref", "")
+    actor = str(claims.get("actor_id", ""))
+    def trusted(key):
+        return actor.isdecimal() and actor in os.environ.get(key, "").split(",")
+
+    # Replays require a reviewed tag-to-commit binding, even for an authorized operator.
+    replay = (event == "workflow_dispatch" and ref.startswith("refs/tags/")
+              and trusted("CANDIDATE_OPERATOR_IDS")
+              and re.fullmatch("[0-9a-f]{40}", claims.get("sha", ""))
+              and json.loads(os.getenv("CANDIDATE_REPLAY_TAGS", "{}")).get(ref[10:]) == claims["sha"])
+    if event == "workflow_dispatch" and not (replay or
+            (ref == "refs/heads/" + branch and trusted("CANDIDATE_OPERATOR_IDS"))):
+        raise PermissionError
     if workflow == base + "build_macos_app.yaml":
+        if event == "pull_request" and not (
+                trusted("CANDIDATE_RELEASE_BOT_IDS") and claims.get("base_ref") == branch
+                and re.fullmatch(r"refs/pull/[1-9][0-9]*/merge", ref)
+                and claims.get("head_ref", "").startswith("release-please--branches--")):
+            raise PermissionError
         if (caller != repo + "/.github/workflows/macos-app.yaml"
                 or claims["event_name"] not in ("pull_request", "workflow_dispatch")
                 or method != "PUT"
@@ -53,12 +73,12 @@ def authorize(claims, method, name):
             or caller not in (repo + "/.github/workflows/macos-app.yaml",
                               repo + "/.github/workflows/release-please.yaml")
             or claims["event_name"] not in ("push", "repository_dispatch", "workflow_dispatch")
-            or claims["ref"] != "refs/heads/" + os.environ["CANDIDATE_BRANCH"]):
+            or (ref != "refs/heads/" + branch and not replay)):
         raise PermissionError
     if method == "GET" and re.fullmatch(r"(?:index/[a-f0-9]{40}|metadata/[1-9][0-9]*|data/[1-9][0-9]*)", name):
         return
     suffix = attempt if method == "PUT" else "[1-9][0-9]*"
-    if not re.fullmatch(f"macos-(?:promoted|appcast)-{run}-{suffix}", name):
+    if not re.fullmatch(f"macos-(?:promoted|appcast)-[1-9][0-9]*-{run}-{suffix}", name):
         raise PermissionError
 
 
