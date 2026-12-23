@@ -122,6 +122,12 @@ jobs:
           path: ${{ runner.temp }}/actionlint/bin
           key: ${{ steps.actionlint-cache.outputs.cache-primary-key }}
 
+      - name: Report actionlint source
+        if: ${{ !cancelled() && steps.get_actionlint.outcome == 'success' }}
+        env:
+          SOURCE: ${{ steps.actionlint-preinstalled.outputs.binary != '' && 'preinstalled' || steps.actionlint-cache.outputs.cache-hit == 'true' && 'cache' || 'built' }}
+        run: echo "actionlint loaded from $SOURCE" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Run actionlint
         if: ${{ !cancelled() && steps.get_actionlint.outcome == 'success' }}
         # actionlint does not yet recognize GitHub's concurrency.queue key.

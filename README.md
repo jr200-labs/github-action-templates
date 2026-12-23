@@ -113,6 +113,21 @@ Conventional commits, PR metadata, workflow policies, and shared drift are
 always checked on pull requests. Scheduled hygiene workflows and
 language-specific lint in language CI continue to use their existing triggers.
 
+### Same-runner checks
+
+Node runs lint and unit tests together before building. Python shares one
+synced environment between mypy and pytest. Go overlaps lint and tests on
+managed caches and keeps the lint action for runners using its remote cache.
+Set the Actions variable GAT_CHECK_WORKERS to 1 for projects whose commands
+modify the same files. The default is 2, with a maximum of 4 and a further
+limit from CPU affinity. Each batch reports individual outcomes, durations
+and elapsed time. Compare those summaries alongside job queue times when
+tuning a pool.
+
+Use actions/run-checks for independent commands with trusted argument arrays.
+Keep builds, publishing, shared environment changes and actions that need
+other steps' outputs in ordinary ordered steps.
+
 ### Managed cache policy
 
 Set the Actions variable `GAT_MANAGED_CACHE=true` once for all
