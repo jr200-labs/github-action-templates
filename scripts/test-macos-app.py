@@ -403,7 +403,7 @@ class PackagingTest(unittest.TestCase):
                 if uses.startswith(prefix):
                     visit(uses[len(prefix):].split('@')[0], granted, f'{trail}/{name}')
 
-        visit('consumers/workflows/macos-app.yaml', {'contents': 'write', 'actions': 'read', 'pull-requests': 'read'}, 'consumer')
+        visit('consumers/workflows/macos-app.yaml', {'contents': 'write', 'actions': 'read', 'pull-requests': 'read', 'id-token': 'write'}, 'consumer')
         visit('.github/workflows/publish_macos_app.yaml', {'contents': 'write', 'actions': 'read', 'pull-requests': 'read'}, 'release-wrapper')
 
     def test_draft_release_resolution_uses_the_publication_permission_boundary(self):
@@ -453,7 +453,8 @@ class PackagingTest(unittest.TestCase):
         self.assertIs(workflow["on"]["workflow_dispatch"]["inputs"]["publish-release"]["default"], False)
         self.assertEqual(set(workflow["jobs"]), {"app", "release"})
         ci, release = workflow["jobs"]["app"], workflow["jobs"]["release"]
-        self.assertEqual(ci["permissions"], {"contents": "read"})
+        self.assertEqual(ci["permissions"], {"contents": "read", "id-token": "write"})
+        self.assertEqual(release["permissions"]["id-token"], "write")
         self.assertNotIn("secrets", ci)
         self.assertIs(ci["with"]["publish-release"], False)
         self.assertIs(release["with"]["publish-release"], True)
