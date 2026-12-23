@@ -120,6 +120,7 @@ jobs:
       MACOS_PORTABLE_COMMIT: ${{ needs.portable.outputs.commit }}
       UV_MANAGED_PYTHON: "true"
     steps:
+      - uses: jr200-labs/github-action-templates/actions/check-apple-runner@master
       - uses: actions/checkout@v7
         with:
           ref: *validation-ref

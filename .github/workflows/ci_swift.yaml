@@ -65,6 +65,9 @@ jobs:
     # its own execution deadline after admission; waiting is reported separately.
     timeout-minutes: ${{ inputs.runner-verifier && 360 || 20 }}
     steps:
+      - uses: jr200-labs/github-action-templates/actions/check-apple-runner@master
+        with:
+          require-ios-runtime: ${{ inputs.run-tests && ((inputs.runner-verifier && inputs.platform == 'ios') || contains(inputs.destination, 'iOS Simulator')) }}
       - name: Checkout code
         uses: actions/checkout@v7
         with:
@@ -77,9 +80,6 @@ jobs:
           set -euo pipefail
           xcodegen --version | grep -Fx 'Version: 2.46.0'
           xcodegen generate
-
-      - name: Show Xcode version
-        run: xcodebuild -version
 
       - name: Ensure Metal toolchain
         if: ${{ !inputs.runner-verifier }}
@@ -206,7 +206,7 @@ jobs:
                   if device.get("isAvailable") and device.get("udid") in compatible and device_type:
                       candidates.append((version, "iPhone" in device_type, device_type, identifier))
           if not candidates:
-              raise SystemExit("No available project-compatible iOS simulator")
+              raise SystemExit("No available project-compatible iOS simulator. Check the scheme deployment target and Xcode Settings > Components.")
           _, _, device_type, runtime = max(candidates)
           print(device_type, runtime)
           PYTHON

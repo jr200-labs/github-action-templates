@@ -684,3 +684,7 @@ release dispatch packages that tag as X.Y.Z and publishes to
 `oci://ghcr.io/<owner>/charts/<name>` using the workflow token. The manual
 trigger accepts the same stable release tag. For public consumers, enable
 public visibility on the package and verify an anonymous pull.
+
+## Apple runners
+
+Start each native Mac job with `actions/check-apple-runner`. The job requires native arm64, macOS 27+ and selected Xcode 27+. The hosted profile uses `xcode-27`. Scotty stays on `whengas-macos` and needs local OS and Xcode updates. Set `require-ios-runtime` for simulator tests where the caller delegates destination selection. The scheme resolver still checks compatibility. Keep portable work on Linux.

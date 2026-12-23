@@ -84,6 +84,7 @@ jobs:
           git merge-base --is-ancestor HEAD "refs/remotes/origin/$DEFAULT_BRANCH"
           [[ -z "$EXPECTED" || "$EXPECTED" == "$(git rev-parse HEAD)" ]]
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: jr200-labs/github-action-templates/actions/check-apple-runner@master
       - id: prepare
         uses: jr200-labs/github-action-templates/actions/macos-prepare@master
         with:
