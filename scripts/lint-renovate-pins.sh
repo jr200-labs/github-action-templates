@@ -15,7 +15,8 @@
 #
 # Structural disables without package names and update-type policies (e.g.
 # ignoring noisy patch releases) are NOT pins and are exempt — they are
-# permanent config choices, not version decisions.
+# permanent config choices, not version decisions. The generated GAT caller
+# rule is also structural because sync-shared owns those refs.
 #
 # Usage:
 #   lint-renovate-pins.sh [<path-to-default.json>]
@@ -59,6 +60,12 @@ mapfile -t rows < <(jq -r '
   | select(.value.enabled == false)
   | select((.value.matchPackageNames // []) | length > 0)
   | select(((.value.matchUpdateTypes // []) | length) == 0)
+  | select((.value | del(.description)) != {
+      enabled: false,
+      matchManagers: ["github-actions"],
+      matchPackageNames: ["jr200-labs/github-action-templates"],
+      matchFileNames: [".github/workflows/**", "!.github/workflows/bespoke_*"]
+    })
   | [
       .key,
       ((.value.matchPackageNames // []) | join(",")),
