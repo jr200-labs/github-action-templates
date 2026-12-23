@@ -65,7 +65,7 @@ jobs:
     # its own execution deadline after admission; waiting is reported separately.
     timeout-minutes: ${{ inputs.runner-verifier && 360 || 20 }}
     steps:
-      - uses: jr200-labs/github-action-templates/actions/check-apple-runner@master
+      - uses: jr200-labs/github-action-templates/actions/check-apple-runner@shared-v0.1.163
         with:
           require-ios-runtime: ${{ inputs.run-tests && ((inputs.runner-verifier && inputs.platform == 'ios') || contains(inputs.destination, 'iOS Simulator')) }}
       - name: Checkout code
