@@ -117,8 +117,10 @@ language-specific lint in language CI continue to use their existing triggers.
 
 Bootstrap preserves existing required check names. To opt in,
 add `lint: {}` to `.github/.shared-config.yaml`, run `scripts/sync-shared` and
-commit the generated callers. Coordinate required checks with the migration
-so branch rules require `lint / lint` in place of retired names. Existing
+review the generated callers before merging. The unified job keeps the
+`commitlint / commitlint` status. Keep it required and retire the separate
+runner requirement before merging the caller change. Restore standalone
+callers before requiring their checks again. Existing
 repositories without a `lint` mapping keep their current workflow selection.
 
 The job checks out the consumer once. Independent policy scripts run two at a time

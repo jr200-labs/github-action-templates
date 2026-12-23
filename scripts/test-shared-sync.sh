@@ -511,7 +511,8 @@ MOCK
         FIXTURE="$TMPDIR" PATH="$TMPDIR/mock-bin:$PATH" ./scripts/sync-shared --check
         test "$(wc -l < "$TMPDIR/calls")" -eq 1
     )
-    yq -e '.jobs.lint.with."unified-lint" == true' .github/workflows/lint.yaml >/dev/null
+    yq -e '.jobs.commitlint.with."unified-lint" == true and .jobs.commitlint.with."consolidated-hygiene" == true' .github/workflows/lint.yaml >/dev/null
+    yq -e '(.jobs.commitlint | has("name")) == false' "$ROOT/.github/workflows/lint_commits.yaml" >/dev/null
     for old in commitlint drift-check lint-pr-metadata lint-no-auto-merge lint-version-downgrades lint-workflow-runners; do
         test ! -f ".github/workflows/$old.yaml"
     done

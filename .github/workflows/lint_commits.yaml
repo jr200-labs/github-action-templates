@@ -37,7 +37,6 @@ env:
 
 jobs:
   commitlint:
-    name: ${{ inputs.unified-lint && 'lint' || 'commitlint' }}
     runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
     permissions:
       contents: read

@@ -189,11 +189,11 @@ workflow.
 
 ## Shared lint
 
-The `hygiene` group with a `lint` mapping installs the `lint / lint` caller.
+The `hygiene` group with a `lint` mapping installs lint.yaml and retains the `commitlint / commitlint` status.
 Keep adoption explicit on bootstrap. Register checks in consumers/lint-policy.jq.
 Batch independent scripts and keep setup actions in the existing lint job. Use the base revision when resolving optional
 checks and test both sync and drift detection. See README for migration and
-the legacy `commitlint / commitlint` status.
+the required `commitlint / commitlint` status.
 
 ## Trigger model
 
