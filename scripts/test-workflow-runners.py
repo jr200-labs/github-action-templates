@@ -116,6 +116,7 @@ class LinterRuntimeIsolationTests(unittest.TestCase):
             step = "run: true" if valid else "uses: actions/upload-artifact@v7\n        with:\n          retention-days: 90"
             (workflows / "ci.yaml").write_text(f"on: push\njobs:\n  ci:\n    runs-on: {runner}\n    steps:\n      - {step}\n")
             environment = os.environ.copy()
+            environment["GITHUB_REPOSITORY"] = "example/consumer"
             environment["UV_PYTHON_DOWNLOADS"] = "never"
             environment.pop("RUNNER_PROFILE", None)
             environment.pop("RUNNER_PROFILES", None)
