@@ -3,6 +3,10 @@ name: template-build-helm-chart
 on:
   workflow_call:
     inputs:
+      inline-release:
+        description: A validated single-publisher release without downstream dispatch
+        type: string
+        default: ''
       checkout-ref:
         description: "checkout ref"
         required: false
@@ -40,13 +44,12 @@ jobs:
   release:
     # Source checkout is read-only. Publishing to the chart repository uses
     # charts_write_token, so the caller's GITHUB_TOKEN needs no write scope.
-    permissions:
-      contents: read
     runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          persist-credentials: false
           ref: ${{ inputs.checkout-ref }}
 
       - name: Checkout Helm chart repo
@@ -140,3 +143,10 @@ jobs:
           git add ./index.yaml ./charts
           git commit -m "$CHART_PACKAGE_NAME"
           git push origin ${{ inputs.chart_repo_branch }}
+
+      - name: Publish the verified single-publisher draft
+        if: inputs.inline-release != ''
+        uses: jr200-labs/github-action-templates/actions/promote-release@master
+        with:
+          releases: ${{ format('[{0}]', inputs.inline-release) }}
+          token: ${{ github.token }}

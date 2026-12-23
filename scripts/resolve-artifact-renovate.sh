@@ -46,7 +46,7 @@ matches=$(jq -c \
     # A component publisher completes before this resolver runs, so all of its
     # matching artifacts are available. Batch each target repository into one
     # Renovate invocation to avoid concurrent writers and redundant scans.
-    [.artifacts[] | select(.publisher == $publisher and .component == $component)]
+    [.artifacts[] | select(.component == $component and (.publisher as $lane | $publisher | split(" ") | index($lane)))]
     | sort_by(.renovate.repository)
     | group_by(.renovate.repository)
     | map(
@@ -54,6 +54,7 @@ matches=$(jq -c \
       | ($artifacts[0].renovate.repository | split("/")) as $repository
       | {
           configured: true,
+          publisher: ($artifacts | map(.publisher) | unique | join(",")),
           artifact_type: ($artifacts | map(.type) | unique | if length == 1 then .[0] else "multiple" end),
           artifact_name: ($artifacts | map(.name) | sort | join(", ")),
           target_repository: $artifacts[0].renovate.repository,

@@ -16,7 +16,10 @@ def workflow(name):
 class ProjectCI(unittest.TestCase):
     def test_node_ci_options_preserve_defaults_and_allow_runner_reuse(self):
         jobs = workflow('ci_npmjs.yaml')['jobs']
+        self.assertEqual(set(jobs), {'unit', 'integration'})
         unit = jobs['unit']
+        steps = {s.get('name'): s for s in unit['steps']}
+        self.assertEqual(steps['Check size limit']['if'], "steps.filter.outputs.bundle == 'true'")
         separate = jobs['integration']
         options = next(step for step in unit['steps'] if step.get('id') == 'ci-options')
         cache = next(step for step in unit['steps'] if step.get('name') == 'Cache Next.js build')
@@ -32,7 +35,9 @@ class ProjectCI(unittest.TestCase):
         )
         self.assertEqual(inline['run'], separate['steps'][-1]['run'])
         for manifest, expected in (
-            ({}, 'external-integration=false\ninline-integration=false\ncache-nextjs=true\n'),
+            ({}, 'external-integration=false\ninline-integration=true\ncache-nextjs=true\n'),
+            ({'config': {'ci_inline_integration': False}},
+             'external-integration=false\ninline-integration=false\ncache-nextjs=true\n'),
             ({'config': {'ci_inline_integration': True, 'ci_cache_nextjs': False}},
              'external-integration=false\ninline-integration=true\ncache-nextjs=false\n'),
             ({'config': {'ci_external_integration': True, 'ci_inline_integration': True}},

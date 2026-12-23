@@ -224,7 +224,7 @@ jobs:
 
       - name: Resolve verified release digest
         id: verified
-        if: github.event_name == 'repository_dispatch' && inputs.source-sha != '' && inputs.build-args == '' && inputs.verified-digest != ''
+        if: inputs.source-sha != '' && inputs.build-args == '' && inputs.verified-digest != ''
         env:
           ARCHITECTURE: ${{ inputs.verified-architecture }}
           DIGEST: ${{ inputs.verified-digest }}

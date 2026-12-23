@@ -1,0 +1,80 @@
+# GENERATED/SHARED WORKFLOW: copied into consuming repos by sync-shared.
+# Sync retains installed publishers and sets the notification job's dependencies.
+name: release-artifacts
+on:
+  workflow_call:
+    inputs:
+      release:
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+  actions: read
+  pull-requests: read
+  id-token: write
+
+jobs:
+  docker:
+    if: contains(fromJSON(inputs.release).publishers, 'docker')
+    uses: ./.github/workflows/build-docker-image.yaml
+    with:
+      release: ${{ inputs.release }}
+    secrets: inherit
+  helm:
+    if: contains(fromJSON(inputs.release).publishers, 'helm')
+    uses: ./.github/workflows/build-helm-chart.yaml
+    with:
+      release: ${{ inputs.release }}
+    secrets: inherit
+  cargo:
+    if: contains(fromJSON(inputs.release).publishers, 'cargo')
+    uses: ./.github/workflows/publish-crate.yaml
+    with:
+      release: ${{ inputs.release }}
+    secrets: inherit
+  npm:
+    if: contains(fromJSON(inputs.release).publishers, 'npm')
+    uses: ./.github/workflows/publish-npm-package.yaml
+    with:
+      release: ${{ inputs.release }}
+    secrets: inherit
+  oci:
+    if: contains(fromJSON(inputs.release).publishers, 'oci')
+    uses: ./.github/workflows/publish-oci-artifact.yaml
+    with:
+      release: ${{ inputs.release }}
+    secrets: inherit
+  pypi:
+    if: contains(fromJSON(inputs.release).publishers, 'pypi')
+    uses: ./.github/workflows/publish-wheel.yaml
+    with:
+      release: ${{ inputs.release }}
+    secrets: inherit
+  helm-oci:
+    if: contains(fromJSON(inputs.release).publishers, 'helm-oci')
+    uses: ./.github/workflows/publish-helm-oci.yaml
+    with:
+      release: ${{ inputs.release }}
+    secrets: inherit
+  macos:
+    if: contains(fromJSON(inputs.release).publishers, 'macos')
+    uses: ./.github/workflows/macos-app.yaml
+    with:
+      release: ${{ inputs.release }}
+    secrets: inherit
+  finish:
+    if: ${{ !cancelled() && !failure() && !fromJSON(inputs.release).inline }}
+    needs: [docker, helm, cargo, npm, oci, pypi, helm-oci, macos]
+    permissions:
+      contents: write
+    uses: jr200-labs/github-action-templates/.github/workflows/finish_release.yaml@master
+    with:
+      results: ${{ toJSON(needs) }}
+      assets: ${{ needs.macos.outputs.assets }}
+      release: ${{ inputs.release }}
+      runner: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
+    secrets:
+      dispatch_app_private_key: ${{ secrets.RENOVATE_DISPATCH_APP_PRIVATE_KEY }}
+      integration_app_private_key: ${{ secrets.INTEGRATION_APP_PRIVATE_KEY }}

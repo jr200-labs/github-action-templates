@@ -2,16 +2,16 @@ name: template-publish-helm-oci
 on:
   workflow_call:
     inputs:
+      inline-release:
+        description: A validated single-publisher release without downstream dispatch
+        type: string
+        default: ''
       release-tag:
         type: string
         required: true
       runner:
         type: string
         required: true
-
-permissions:
-  contents: read
-  packages: write
 
 jobs:
   publish:
@@ -81,3 +81,10 @@ jobs:
           )
           helm pull "oci://$repository" --version "$VERSION" --destination "$work"
           cmp "$PACKAGE" "$work/$(basename "$PACKAGE")"
+
+      - name: Publish the verified single-publisher draft
+        if: inputs.inline-release != ''
+        uses: jr200-labs/github-action-templates/actions/promote-release@master
+        with:
+          releases: ${{ format('[{0}]', inputs.inline-release) }}
+          token: ${{ github.token }}

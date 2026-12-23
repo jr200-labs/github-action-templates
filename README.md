@@ -5,7 +5,7 @@ Reusable GitHub Actions workflows _and_ canonical caller workflows shared across
 ## Two halves
 
 - **`.github/workflows/`** — *reusable* workflows (`workflow_call`). Each implements one piece of CI/release machinery. Consumer repos call these via `uses:`.
-- **`consumers/`** — *caller* workflows. Each consuming repo declares groups in `.github/.shared-config.yaml`; `scripts/sync-shared` installs the matching caller files into `.github/workflows/`. Files are copied verbatim except for the repository-derived Renovate cron described below. A `drift-check` job in the `hygiene` group fails CI on any divergence. **Don't hand-author caller workflows.** See [AGENTS.md](AGENTS.md) for the full pattern.
+- **`consumers/`** — *caller* workflows. Each consuming repo declares groups in `.github/.shared-config.yaml`; `scripts/sync-shared` installs the matching caller files into `.github/workflows/`. Sync renders the release publishers, CI options and repository-derived Renovate cron. A `drift-check` job in the `hygiene` group fails CI on any divergence. **Don't hand-author caller workflows.** See [AGENTS.md](AGENTS.md) for the full pattern.
 
 Consumer repos should pin `.github/.shared-config.yaml` to a `shared-vX.Y.Z`
 tag via `ref:`. Renovate tracks that pin and opens dedicated update PRs, so
@@ -41,12 +41,56 @@ from the target branch even when release notes are unchanged. Consumers inherit
 this policy when they adopt the corresponding shared ref and regenerate their
 committed configuration; no repository-local override is needed.
 
-The single `macos-app` workflow validates ordinary code PRs and publishes releases.
-Release Please version-bump PRs run full verification and retain an immutable
-app archive. The release dispatch promotes that archive only when its complete
-Git tree matches the tag, signs the update feed on macOS when configured, and
-publishes from the default fleet. It runs no build or test commands. Manual runs
-publish when `publish-release` is true; validation-only manual runs prepare proof.
+### Draft releases and recovery
+
+Adopt the shared ref and run `scripts/sync-shared`. Commit the generated
+workflows and release configuration together. The `release` group sets
+`draft` and `force-tag-creation` so tags remain available to builds and Go
+consumers while GitHub keeps the previous published release visible.
+
+Sync generates `release-artifacts.yaml` with one dependency per installed
+publisher. Each released component runs that graph independently. The release job validates the committed workflow configuration against each
+release SHA before any publisher starts. The completion step checks the tag commit, release ID and uploaded assets after
+every publisher succeeds, then publishes and sends notifications. A single
+notification runs inline. A single non-Docker publisher with no downstream
+notifications promotes the draft on its existing runner. The generated release-only
+job uses contents write and disables checkout credential persistence. Docker
+matrices, notifications requiring separate credentials and multiple publishers
+retain a completion job. Repositories that rely on release events from the
+integration app should configure a downstream notification to retain the separate finisher. Tag-only releases without an artifact catalog finish
+inside Release Please. Notifications combine all matching publishers for
+each destination and component.
+
+In multi-package repositories, repository-wide publishers such as npm and
+PyPI default to the root package. For a different owner or a repository
+without a root package, map each publisher to its Release Please path in
+.github/.shared-config.yaml. Cargo and Docker can select multiple packages.
+
+```yaml
+release-publishers:
+  npm: [web]
+  pypi: [client]
+  cargo: [crates/server, crates/worker]
+  docker: [crates/server]
+```
+
+Registry writes and Git tags can be visible before
+GitHub publication.
+
+Use **Re-run failed jobs** on the release-please run to preserve successful
+publishers. A failed or cancelled publisher leaves its release in draft.
+Dispatching release-please at a tag replays all publishers for that tag.
+Check registry state before a full replay because some registries reject
+duplicate versions. Custom publishers that listened for the old
+`release-published` dispatch need a workflow call in the release graph.
+
+### macOS releases
+
+The `macos-app` workflow runs read-only validation on PRs. A trusted release
+checks the draft ID and the tagged commit on the default branch before running
+project code. Portable checks, native verification, packaging, feed signing
+and verified release uploads share one Mac and one checkout. No Actions
+artifact transfer, identity service or signing secret is needed on PRs.
 Shared sync removes the retired `publish-macos-app` caller on upgrade.
 
 The reusable workflow runs the provider's `macos-package` action so execution
@@ -85,6 +129,16 @@ and other issues that are poorly documented upstream.
 - [GOTCHAS.md](GOTCHAS.md) — Cross-org reusable workflow & GitHub App gotchas
 - [GitHub: Reusing Workflows](https://docs.github.com/en/actions/sharing-automations/reusing-workflows)
 - [GitHub: Accessing Workflows](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#allowing-access-to-components-in-a-private-repository)
+
+### Runner reuse
+
+Node CI runs integration scripts in the unit job by default. Set
+`config.ci_inline_integration` to `false` in package.json for a clean runner.
+External integration still takes precedence. Bundle checks reuse the build,
+and selecting both Node groups produces one `ci-node` caller. Docker CI
+checks Rust formatting in the existing image verification step. Repositories
+requiring the old size-limit, integration or rust-format checks should move
+those requirements to the corresponding unit or image check during adoption.
 
 ### Consolidated PR hygiene
 
@@ -468,13 +522,11 @@ identities or raw run logs into PRs or comments.
 
 App packaging config accepts an optional `portable` argv, for example
 `["uv", "run", "--locked", "python", "scripts/check-portable.py"]`. The shared
-workflow runs it on the configured default fleet before allocating a macOS job.
-The optional `setup_uv` setting applies to both jobs. Failure prevents native
-allocation; successful preflight passes the checkout SHA as
-`MACOS_PORTABLE_COMMIT`. A consumer may omit repeated portable checks only after
-validating that SHA against its own checkout. Verification receipts and immutable release archives cross jobs as checked
-workflow artifacts; mutable build work stays on the native runner. Consumers without `portable` keep their normal
-build command and receive an empty verification SHA.
+workflow runs it on the default Linux runner before requesting a Mac for PR
+or manual validation. Only the verified commit ID crosses runners. A Mac
+checks that ID against HEAD before reusing the result. Sync skips the Linux
+job for apps without portable checks. Trusted publication verifies the actual
+tag in one Mac workspace and uploads only final release assets.
 
 Provisioned full Apple verifiers own their execution deadlines after admission.
 Their Actions job/step lifetime allows up to six hours for queueing and execution;

@@ -3,6 +3,10 @@ name: template-publish-uv-pypi
 on:
   workflow_call:
     inputs:
+      inline-release:
+        description: A validated single-publisher release without downstream dispatch
+        type: string
+        default: ''
       checkout-ref:
         description: "checkout ref"
         required: false
@@ -37,6 +41,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          persist-credentials: false
           ref: ${{ inputs.checkout-ref }}
 
       - name: Install uv
@@ -51,3 +56,10 @@ jobs:
         env:
           UV_PUBLISH_TOKEN: ${{ secrets.pypi_api_token }}
         run: uv publish ${{ inputs.publish-args }}
+
+      - name: Publish the verified single-publisher draft
+        if: inputs.inline-release != ''
+        uses: jr200-labs/github-action-templates/actions/promote-release@master
+        with:
+          releases: ${{ format('[{0}]', inputs.inline-release) }}
+          token: ${{ github.token }}

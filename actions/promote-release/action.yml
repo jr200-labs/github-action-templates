@@ -1,0 +1,21 @@
+name: Promote verified releases
+description: Publish the exact drafts whose required publishers succeeded
+inputs:
+  releases:
+    description: JSON array from release reconciliation
+    required: true
+  token:
+    description: Repository release token
+    required: true
+  assets:
+    description: JSON map of verified macOS asset names to digests
+    default: '{}'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        RELEASE_TOKEN: ${{ inputs.token }}
+        RELEASES: ${{ inputs.releases }}
+        EXPECTED_ASSETS: ${{ inputs.assets }}
+      run: python3 "$GITHUB_ACTION_PATH/promote.py"

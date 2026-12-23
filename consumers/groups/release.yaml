@@ -1,9 +1,6 @@
-# Release group — opt in if the repo cuts versioned releases. Pulls
-# in the release-please caller, which raises Release PRs from
-# Conventional Commits and fires `release: types: [published]` on
-# merge so the artifact-publishing workflows (docker, helm-chart, etc.)
-# run automatically.
+# Release Please creates drafts. Sync selects the installed publishers for each release.
 includes:
+  - release-artifacts
   - release-please
   - release-assets-retention
 files:

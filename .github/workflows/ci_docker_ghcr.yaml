@@ -25,19 +25,6 @@ env:
   GAT_MANAGED_CACHE: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
 
 jobs:
-  rust-format:
-    if: inputs.rust-format && github.event_name == 'pull_request'
-    permissions:
-      contents: read
-    runs-on: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
-      - uses: jr200-labs/github-action-templates/actions/ci-rust-format@master
-
   image:
     permissions:
       contents: read
@@ -76,7 +63,6 @@ jobs:
         with:
           managed-builder: ${{ steps.managed.outputs.builder }}
           rust-format: ${{ inputs.rust-format }}
-          check-rust-format: ${{ github.event_name != 'pull_request' }}
           bazel-cache-authorization: ${{ github.job == 'image-cache-writer' && secrets.BAZEL_CACHE_AUTHORIZATION || '' }}
           staging-password: ${{ github.job == 'image-cache-writer' && secrets.DOCKER_STAGING_WRITE_PASSWORD || '' }}
 

@@ -10,9 +10,9 @@ trap 'rm -rf "$TMPDIR"' EXIT
 # The generic consumer interface and synchronous notifier stay unchanged.
 grep -q "DOCKER_IMAGE_PLATFORMS" "$caller"
 grep -q 'build-args: \${{ github.event.inputs.build-args' "$caller"
-grep -Fq 'source-sha: ${{ fromJson(needs.configure.outputs.context).sha' "$caller"
+grep -Fq "fromJSON(inputs.release || '{}').sha" "$caller"
 grep -Fq 'context: ${{ matrix.context || '\''.'\'' }}' "$caller"
-grep -Fq 'needs: [configure, main]' "$caller"
+grep -Fq 'needs: [main]' "$caller"
 grep -Fq 'uses: jr200-labs/github-action-templates/.github/workflows/notify_artifact_published.yaml@master' "$caller"
 
 # Every selected platform and the final manifest are published in one job.

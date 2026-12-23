@@ -80,7 +80,7 @@ Current groups:
 | `helm-chart` | build-helm-chart | repo publishes a Helm chart (needs `vars.HELM_CHART_REPO` + `secrets.CHARTS_WRITE_TOKEN`) |
 | `wheel` | publish-wheel | repo publishes a wheel to PyPI (needs `secrets.PYPI_API_TOKEN`) |
 | `rust-crate` | publish-crate | repo publishes a Rust crate to crates.io (needs `secrets.CRATES_IO_TOKEN`) |
-| `release` | release-please | repo cuts versioned releases |
+| `release` | release-please, release-artifacts, release-assets-retention | repo cuts versioned releases |
 | `oci-artifact` | publish-oci-artifact | repo publishes a generic OCI artifact bundle to GHCR on release |
 | `artifact-renovate` | renovate-artifact-published | repo runs targeted Renovate when a configured package or artifact is published |
 | `package-access` | package-access-drift | repo consumes private GitHub packages with granular Actions access |
@@ -89,10 +89,8 @@ Current groups:
 ## macOS app release bundles
 
 Before changing macOS verification, packaging, artifact promotion or publication,
-read [the release contract](docs/macos-release-reuse.md). Run native verification
-and packaging in one contents-read job. Full preparation produces an immutable
-archive on the release PR. Publication promotes exact-tree proof and the same
-bytes, and reports missing proof without starting verification.
+read [the release contract](docs/macos-release-reuse.md). Keep PR validation
+read-only. Verify, package and publish only trusted release commits in place.
 
 Consumer `.github/macos-app.json` supplies `app`, `artifact`, and `build` argv.
 Use `verify` argv for apps with separate test and build commands and declare
@@ -101,14 +99,9 @@ signing policy. The provider validates version and codesigning and shares a
 1200-second execution budget, excluding cooperative queue time.
 
 Canonical `macos-app` callers use configured runner profiles and create draft,
-force-tagged releases. Native jobs have contents-read permission. Sparkle signing
-is restricted to publication feed signing; the default generator is installed by shared
-sync. Optional `sparkle-development` supplies a committed public key, with its
-private counterpart kept in the selected-repository organization secret.
-Publication lookup/upload inherits contents-write, Actions-read and PR-read permission;
-native jobs remain contents-read. Validate successful same-repository producer
-metadata, complete Git tree, provider/configuration, app version and file hashes
-before promoting an artifact. A mismatch leaves the draft inspectable.
+force-tagged releases. Only the trusted release caller can write
+release assets. Limit the Sparkle key to feed signing and check archive digests
+before and after generating the feed. A mismatch leaves the draft inspectable.
 
 ## Package access drift
 
@@ -197,7 +190,10 @@ the required `commitlint / commitlint` status.
 
 ## Trigger model
 
-`release-please.yaml` is the sole release fan-out. On a Release PR merge it cuts a tag + GitHub Release, then fires a single `repository_dispatch: release-published` event. Every artifact-publishing workflow (`build-docker-image.yaml`, etc.) listens on the same event type, so their callers can be verbatim across repos. Repos that don't publish docker simply omit `docker` from their groups; the dispatch fires anyway and goes nowhere.
+Release Please creates a draft and tag per component. Add each canonical publisher
+to `consumers/workflows/release-artifacts.yaml` as a local workflow call accepting
+the release JSON. Sync retains installed publishers and derives the completion job dependencies from that list. The completion workflow promotes only after all selected publishers succeed.
+Legacy dispatches remain supported by individual publishers.
 
 ## Adding a new group
 
@@ -318,7 +314,7 @@ Rules:
 - Commit both `.release-please.local.json` and the refreshed `release-please-config.json`
 - Release-related CI should run `sync.sh` before linting so the checked-in merged config stays aligned with the committed overlay
 - `sync-shared --check` also enforces group-owned release invariants, including
-  draft and forced-tag creation for `macos-app` consumers
+  draft and forced-tag creation for `release` and `macos-app` consumers
 - The release workflow refuses to invoke Release Please if runtime synchronization
   changes the committed release config; generated drift must be repaired in a PR
 
