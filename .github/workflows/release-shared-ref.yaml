@@ -7,18 +7,12 @@ on:
       - consumers/**
       - builders/rust/**
       - shared/**
-      - actions/ci-docker-*/**
-      - actions/ci-rust-format/**
-      - actions/resolve-rust-builder/**
-      - actions/docker-bazel-cache/**
-      - actions/promote-docker-candidate/**
-      - actions/zot-release-login/**
-      - .github/workflows/ci_docker*.yaml
-      - .github/workflows/build_docker_image_multiplatform.yaml
+      - actions/**
+      - .github/actions/**
+      - .github/workflows/**
       - scripts/pin-image-actions.sh
       - scripts/publish-gat-rust-builder.sh
       - scripts/check-gat-release-policy.sh
-      - .github/workflows/release-shared-ref.yaml
   workflow_dispatch:
 
 permissions:
