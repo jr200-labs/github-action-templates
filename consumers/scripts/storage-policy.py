@@ -29,8 +29,12 @@ def parse(raw):
     if not isinstance(config, dict):
         raise ValueError("expected one shared configuration mapping")
     policy = config.get("storage", {})
-    if not isinstance(policy, dict) or policy.keys() - KINDS:
+    if not isinstance(policy, dict) or policy.keys() - KINDS - {"max-total-mib"}:
         raise ValueError("invalid storage capability")
+    policy = dict(policy)
+    total = policy.pop("max-total-mib", 50)
+    if type(total) is not int or not 1 <= total <= 5120:
+        raise ValueError("storage.max-total-mib must be between 1 and 5120")
     for kind, options in policy.items():
         keys = {"enabled"}
         if kind != "cache":
@@ -46,6 +50,9 @@ def parse(raw):
             value = options.setdefault(key, default)
             if type(value) is not int or not 1 <= value <= high:
                 raise ValueError(f"{kind}.{key} must be an integer between 1 and {high}")
+        options["max-total-mib"] = total
+        if kind == "artifacts" and options["enabled"] and "allow" not in options:
+            raise ValueError("enabled artifacts require an explicit allow list")
         if "allow" in options:
             allowed = options["allow"]
             if (not isinstance(allowed, list) or not allowed
@@ -100,9 +107,35 @@ def approved(repo, branch, token):
     return parse(base64.b64decode(item["content"]))
 
 
+def remaining_bytes(repo, token, ceiling):
+    # A concurrent writer can still race this snapshot. Never guess on a partial listing.
+    remaining = ceiling * 1048576
+    seen = set()
+    for page in range(1, 101):
+        request = urllib.request.Request(
+            f"https://api.github.com/repos/{repo}/actions/artifacts?per_page=100&page={page}",
+            headers={"Authorization": "Bearer " + token})
+        with urllib.request.urlopen(request, timeout=15) as response:
+            result = json.load(response)
+        items = result["artifacts"]
+        for item in items:
+            size = item["size_in_bytes"]
+            if type(size) is not int or size < 0 or item["id"] in seen:
+                raise ValueError("inconsistent artifact inventory")
+            seen.add(item["id"])
+            if item["expired"] is not True:
+                remaining -= size
+        if len(seen) == result["total_count"]:
+            return max(0, remaining)
+        if len(items) < 100:
+            break
+    raise ValueError("incomplete artifact inventory")
+
+
 def resolve():
     env = os.environ
-    policy = approved(env["GITHUB_REPOSITORY"], env["DEFAULT_BRANCH"], env.pop("POLICY_TOKEN"))
+    token = env.pop("POLICY_TOKEN")
+    policy = approved(env["GITHUB_REPOSITORY"], env["DEFAULT_BRANCH"], token)
     category = env.get("CATEGORY", "")
     required = env.get("REQUIRED", "false")
     if required not in {"true", "false"} or (required == "true" and not category):
@@ -113,9 +146,15 @@ def resolve():
         options = permission(policy, category)
         if not options and required == "true":
             raise ValueError("required storage denied by default branch policy for " + category)
+        limit = options.get("max-size-mib", 0) * 1048576
+        if options and env.get("UPLOAD") == "true":
+            limit = min(limit, remaining_bytes(env["GITHUB_REPOSITORY"], token, options["max-total-mib"]))
+            if not limit:
+                raise ValueError("repository storage allowance exhausted")
         with open(env["GITHUB_OUTPUT"], "a") as output:
             print("name=" + artifact_name(category, env.get("ARTIFACT_NAME", "")), file=output)
             print("allowed=" + str(bool(options)).lower(), file=output)
+            print("bytes=" + str(limit), file=output)
             print("days=" + str(options.get("retention-days", 1)), file=output)
             print("mib=" + str(options.get("max-size-mib", 0)), file=output)
         return

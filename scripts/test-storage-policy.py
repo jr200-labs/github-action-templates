@@ -28,7 +28,7 @@ class Storage(unittest.TestCase):
         self.assertFalse(permission(parse(b"storage: {docker-images: {enabled: true}}"), "cache"))
 
     def test_invalid_and_duplicate_settings(self):
-        for field in ["false", "{unlimited: {enabled: true}}", "{cache: {enabled: 'true'}}",
+        for field in ["{artifacts: {enabled: true}}", "{max-total-mib: false}", "false", "{unlimited: {enabled: true}}", "{cache: {enabled: 'true'}}",
                       "{cache: {enabled: false, enabled: true}}", "{artifacts: {enabled: true, allow: []}}",
                       "{artifacts: {enabled: true, max-size-mib: true}}",
                       "{artifacts: {enabled: true, retention-days: 6}}",
@@ -52,6 +52,16 @@ class Storage(unittest.TestCase):
                     self.assertIn("GAT_MANAGED_CACHE=" + denied, output.read_text())
                     self.assertIn("GAT_ALLOW_DOCKER_IMAGES=false", output.read_text())
 
+    def test_repository_allowance(self):
+        grant = parse(b"storage: {max-total-mib: 1, docker-images: {enabled: true}}")["docker-images"]
+        items = [dict(id=i, size_in_bytes=1000, expired=i == 0) for i in range(101)]
+        def reply(page):
+            return io.BytesIO(json.dumps(dict(total_count=101, artifacts=page)).encode())
+        with patch("urllib.request.urlopen", side_effect=[reply(items[:100]), reply(items[100:])]):
+            self.assertEqual(policy["remaining_bytes"]("o/r", "fixture", grant["max-total-mib"]), 948576)
+        with patch("urllib.request.urlopen", return_value=reply([])), self.assertRaises(ValueError):
+            policy["remaining_bytes"]("o/r", "fixture", 1)
+
     def test_required_denied(self):
         with patch.dict(os.environ, dict(GITHUB_REPOSITORY="o/r", DEFAULT_BRANCH="main",
                         POLICY_TOKEN="fixture", CATEGORY="docker-images", REQUIRED="true")), \
@@ -74,7 +84,7 @@ class Storage(unittest.TestCase):
             with self.assertRaises(ValueError):
                 stage["stage"]([link], dest, 1048576)
             output = Path(tmp, "output")
-            stage["main"](dict(NAME="report", CATEGORY="test-reports", MIB="2", DAYS="5",
+            stage["main"](dict(NAME="report", CATEGORY="test-reports", BYTES="2097152", DAYS="5",
                                CEILING="1", RUNNER_TEMP=tmp, MISSING="error", PATHS=str(src),
                                GITHUB_OUTPUT=str(output), GITHUB_STEP_SUMMARY=str(Path(tmp, "summary"))))
             self.assertIn("days=1", output.read_text())

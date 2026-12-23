@@ -51,7 +51,7 @@ def main(env):
                 raise ValueError("artifact must be inside the workspace or runner temp")
         if env["MISSING"] == "ignore":
             paths = [p for p in paths if p.exists()]
-        count, size = stage(paths, dest, int(env["MIB"]) * 1048576)
+        count, size = stage(paths, dest, int(env["BYTES"]))
         if not count:
             if env["MISSING"] == "ignore":
                 shutil.rmtree(dest)

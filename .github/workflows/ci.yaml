@@ -236,7 +236,6 @@ jobs:
               "ruleset-drift": ["uv", "run", "--script", "scripts/test-ruleset-drift.py"],
               "ruleset-canonicalization": ["bash", "./scripts/test-ruleset-canonicalization.sh"],
               "apply-rulesets-actions-policy": ["bash", "./scripts/test-apply-rulesets-actions-policy.sh"],
-              "storage-audit": ["python3", "scripts/test-storage-audit.py"],
               "storage-policy": ["python3", "scripts/test-storage-policy.py"],
               "run-checks": ["python3", "scripts/test-run-checks.py"]
             }

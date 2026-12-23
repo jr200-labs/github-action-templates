@@ -1,0 +1,93 @@
+name: Verify and package a macOS checkout
+description: Run portable checks and native preparation in the same workspace
+inputs:
+  config-path:
+    description: App configuration
+    required: true
+  release-tag:
+    description: Expected tag for release builds
+    default: ''
+outputs:
+  artifact:
+    description: Archive basename
+    value: ${{ steps.config.outputs.artifact }}
+  appcast:
+    description: Optional feed name
+    value: ${{ steps.config.outputs.appcast }}
+runs:
+  using: composite
+  steps:
+    - name: Read app configuration
+      id: config
+      env:
+        APP_CONFIG: ${{ inputs.config-path }}
+      shell: bash
+      run: python3 .shared/package-macos-app.py metadata --config "$APP_CONFIG" >> "$GITHUB_OUTPUT"
+    - uses: astral-sh/setup-uv@v10.4.2
+      with:
+        enable-cache: false
+      if: steps.config.outputs.setup_uv == 'true'
+    - name: Verify portable inputs
+      if: steps.config.outputs.portable == 'true'
+      shell: bash
+      env:
+        APP_CONFIG: ${{ inputs.config-path }}
+      run: |
+        python3 .shared/package-macos-app.py portable --config "$APP_CONFIG"
+        git diff --exit-code HEAD
+        echo "MACOS_PORTABLE_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+    - name: Ensure Metal toolchain
+      shell: bash
+      env:
+        SCOTTY_TOOLCHAIN_REQUEST_KEY: github-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+      run: |
+        set -euo pipefail
+        if xcrun metal --version >/dev/null 2>&1; then
+          exit 0
+        fi
+        scotty_cli="/Applications/Scotty.app/Contents/MacOS/scotty"
+        if [ ! -x "$scotty_cli" ]; then
+          scotty_cli="$HOME/Applications/Scotty.app/Contents/MacOS/scotty"
+        fi
+        if [ -x "$scotty_cli" ] && "$scotty_cli" status | python3 -c \
+          'import json,sys; raise SystemExit("toolchain-catalog" not in json.load(sys.stdin).get("capabilities", []))'; then
+          "$scotty_cli" ensure-toolchain \
+            --toolchain metal-toolchain \
+            --request-key "$SCOTTY_TOOLCHAIN_REQUEST_KEY" \
+            --wait
+        else
+          xcodebuild -downloadComponent MetalToolchain
+        fi
+        xcrun metal --version
+    - name: Resolve verification inputs
+      id: verification
+      uses: jr200-labs/github-action-templates/actions/macos-verified-build@master
+      with:
+        mode: stage-identity
+        config: ${{ inputs.config-path }}
+        release-tag: ${{ inputs.release-tag }}
+    - name: Run configured verification
+      id: checks
+      if: steps.config.outputs.verify == 'true'
+      uses: jr200-labs/github-action-templates/actions/macos-verify@master
+      with:
+        config: ${{ inputs.config-path }}
+    - name: Build package
+      uses: jr200-labs/github-action-templates/actions/macos-package@master
+      with:
+        config: ${{ inputs.config-path }}
+        release-tag: ${{ inputs.release-tag }}
+        output: ${{ runner.temp }}/macos-release
+      env:
+        MACOS_VERIFICATION_EXECUTION_SECONDS: ${{ steps.checks.outputs.execution-seconds || '0' }}
+        MACOS_VERIFIED_SOURCE: ${{ steps.verification.outputs.source }}
+        MACOS_VERIFICATION_INPUT_KEY: ${{ steps.verification.outputs.key }}
+    - name: Confirm verification inputs and record release proof
+      if: steps.config.outputs.verify == 'true' || env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
+      uses: jr200-labs/github-action-templates/actions/macos-verified-build@master
+      with:
+        mode: verify-save
+        config: ${{ inputs.config-path }}
+        release-tag: ${{ inputs.release-tag }}
+        key: ${{ steps.verification.outputs.key }}
+        spent: ${{ steps.checks.outputs.execution-seconds || '0' }}
