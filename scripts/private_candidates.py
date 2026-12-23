@@ -3,6 +3,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 from datetime import datetime, timezone
 from functools import lru_cache
 
@@ -88,10 +89,14 @@ def metadata(row):
                 expired=False, workflow_run=dict(id=int(name.split("-")[-2])))
 
 
-def transfer(db, method, name, stream, size, now):
+def prune(db, now):
     db.execute("CREATE TABLE IF NOT EXISTS objects(id INTEGER PRIMARY KEY AUTOINCREMENT, "
                "name TEXT UNIQUE, created INTEGER, data BLOB)")
     db.execute("DELETE FROM objects WHERE created <= ?", (now - TTL,))
+
+
+def transfer(db, method, name, stream, size, now):
+    prune(db, now)
     if method == "PUT":
         if not 0 < size <= LIMIT:
             raise ValueError
@@ -142,3 +147,10 @@ def application(env, start_response):
         status = "400 Bad Request"
     start_response(status, [("Cache-Control", "no-store"), ("Content-Type", "application/octet-stream")])
     return [response]
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["--prune"]:
+        sys.exit("expected --prune")
+    with sqlite3.connect(os.environ["CANDIDATE_DATABASE"], timeout=15) as db:
+        prune(db, int(datetime.now(timezone.utc).timestamp()))

@@ -22,8 +22,9 @@ def database():
     try:
         with db:
             db.execute("CREATE TABLE IF NOT EXISTS reports(observed TEXT PRIMARY KEY, body BLOB)")
-            db.execute("CREATE TABLE IF NOT EXISTS queue(kind TEXT, key TEXT, body BLOB, due INTEGER, "
+            db.execute("CREATE TABLE IF NOT EXISTS queue(kind TEXT, key TEXT, body BLOB, due INTEGER, created INTEGER, "
                        "PRIMARY KEY(kind,key))")
+            db.execute("CREATE TABLE IF NOT EXISTS health(name TEXT PRIMARY KEY, updated INTEGER)")
             db.execute("BEGIN IMMEDIATE")
             yield db
     finally:
@@ -45,10 +46,13 @@ def record(db, report):
     fresh = report["notify"]
     for offset in range(0, max(int(report["daily"]), len(fresh)), 12):
         notice = dict(report, daily=report["daily"] and offset == 0, notify=fresh[offset:offset+12])
+        notice["delivery_id"] = f"{report['organization']}/{key}/{offset}"
         notice.pop("state")
         notice["rows"] = [{} for _ in report["rows"]]
-        db.execute("INSERT INTO queue VALUES ('notify',?,?,0)",
-                   (f"{key}/{offset:08}", json.dumps(notice).encode()))
+        db.execute("INSERT INTO queue VALUES ('notify',?,?,0,?)",
+                   (f"{key}/{offset:08}", json.dumps(notice).encode(), int(time.time())))
+    if not report.get("partial"):
+        db.execute("INSERT OR REPLACE INTO health VALUES ('inventory', ?)", (int(time.time()),))
     db.execute("DELETE FROM reports WHERE julianday(observed) < julianday(?) - 62", (key,))
 
 
@@ -91,9 +95,9 @@ def webhook(env, body):
         raise PermissionError
     # Coalesce bursts of completed jobs. Never execute workflow code or follow payload URLs.
     with database() as db:
-        db.execute("INSERT INTO queue VALUES ('scan',?,?,0) ON CONFLICT(kind,key) "
+        db.execute("INSERT INTO queue VALUES ('scan',?,?,0,?) ON CONFLICT(kind,key) "
                    "DO UPDATE SET body=excluded.body,due=0",
-                   (name, json.dumps({k: repo[k] for k in ("full_name", "private", "default_branch")})))
+                   (name, json.dumps({k: repo[k] for k in ("full_name", "private", "default_branch")}), int(time.time())))
 
 
 def scan(repo):
@@ -133,6 +137,20 @@ def work(kind):
     return True
 
 
+def heartbeat():
+    with database() as db:
+        db.execute("INSERT OR REPLACE INTO health VALUES ('worker', ?)", (int(time.time()),))
+
+
+def healthy():
+    with database() as db:
+        stamps = dict(db.execute("SELECT name, updated FROM health"))
+        now = int(time.time())
+        pending = db.execute("SELECT count(*) FROM queue WHERE created < ?", (now - 300,)).fetchone()[0]
+        return (now - stamps.get("worker", 0) < 120 and
+                now - stamps.get("inventory", 0) < 7 * 3600 and not pending)
+
+
 def application(env, start_response):
     def respond(status, body=b"{}"):
         start_response(status, [("Content-Type", "application/json"), ("Cache-Control", "no-store")])
@@ -167,9 +185,12 @@ def application(env, start_response):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--health"]:
+        sys.exit(0 if healthy() else 1)
     if sys.argv[1:] != ["--worker"]:
-        sys.exit("expected --worker")
+        sys.exit("expected --worker or --health")
     while True:
+        heartbeat()
         busy = False
         for kind in ("notify", "scan"):
             try:

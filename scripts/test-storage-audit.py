@@ -85,6 +85,9 @@ class Audit(unittest.TestCase):
             delivery.side_effect = subprocess.CalledProcessError(1, "adapter")
             self.assertEqual(send(first)[0], 200)
             self.assertEqual(send(), (200, first["state"]))
+            self.assertFalse(collector["healthy"]())
+            collector["heartbeat"]()
+            self.assertTrue(collector["healthy"]())
             with patch("time.time", return_value=100), self.assertRaises(subprocess.CalledProcessError):
                 collector["work"]("notify")
             self.assertEqual(send(), (200, first["state"]))

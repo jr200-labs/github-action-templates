@@ -142,7 +142,8 @@ def report(owner, rows, previous, now, quota_mib, gaps, *, expected=(), retired=
         # Keep other repositories' notifications and coverage status intact.
         violations = [line for line in previous.get("violations", [])
                       if not any(line.startswith((repo + " ", repo + "/")) for repo in visible)]
-        gaps.extend(previous.get("gaps", []))
+        gaps.extend(line for line in previous.get("gaps", [])
+                    if not any(line.startswith(repo + " ") for repo in visible))
     for row in rows:
         name = row["repository"]
         if row["errors"]:
@@ -270,6 +271,8 @@ def main():
             gaps.append("private collector unavailable")
     else:
         gaps.append("private history and notification delivery not configured")
+    if not os.getenv("EXPECTED_REPOSITORIES", "").strip():
+        gaps.append("independent repository inventory missing")
     for attempt in range(3):
         result = report(owner, rows, previous, datetime.now(timezone.utc),
                         int(os.environ.get("QUOTA_MIB") or 0), list(gaps),
