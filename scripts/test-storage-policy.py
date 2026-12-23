@@ -17,6 +17,14 @@ CONFIG = b"storage: {artifacts: {enabled: true, allow: [test-reports]}, cache: {
 
 
 class Storage(unittest.TestCase):
+    def test_release_names_and_benchmark_permissions(self):
+        for prefix in ("macos-release-candidate-", "macos-appcast-", "macos-promoted-"):
+            self.assertEqual(policy["artifact_name"]("release-candidates", prefix + "1"), prefix + "1")
+        self.assertFalse(permission(parse(CONFIG), "benchmarks"))
+        grant = parse(b"storage: {artifacts: {enabled: true, allow: [benchmarks]}}")
+        self.assertTrue(permission(grant, "benchmarks"))
+        self.assertFalse(permission(grant, "cache"))
+
     def test_default_and_independent_grants(self):
         self.assertEqual(parse(b"workflows: [hygiene]"), {})
         parsed = parse(CONFIG)

@@ -115,8 +115,10 @@ def scan(path, managed=True, template=False):
                 effective_env = {**env, **step.get("env", {})}
                 if template and "runs" not in data and effective_env.get("GAT_MANAGED_CACHE", MANAGED) != MANAGED:
                     errors.append(f"{path}: {name} step {index + 1}: managed cache policy override")
-                if template and path.parent.name in {"upload-artifact", "download-artifact"} and action in {
-                        "actions/upload-artifact", "actions/download-artifact"}:
+                if template and action in {"actions/upload-artifact", "actions/download-artifact", "actions/upload-pages-artifact"}:
+                    if action == "actions/upload-pages-artifact" or path.resolve() != Path(action, "action.yml").resolve():
+                        errors.append(f"{path}: direct artifact transfer outside storage wrapper")
+                        continue
                     expected = ("steps.stage.outputs.path != ''" if action == "actions/upload-artifact"
                                 else "steps.policy.outputs.allowed == 'true'")
                     if step.get("if") != expected or (

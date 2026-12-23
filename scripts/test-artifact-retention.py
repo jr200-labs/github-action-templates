@@ -52,6 +52,14 @@ class RetentionTests(unittest.TestCase):
             self.assertTrue(policy.scan(file))
 
 class StorageTests(unittest.TestCase):
+    def test_cache_grant_cannot_authorize_transfers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "action.yml"
+            for op in ("upload-artifact", "download-artifact", "upload-pages-artifact"):
+                path.write_text(f"runs:\n  using: composite\n  steps:\n    - uses: actions/{op}@v7\n"
+                                "      if: env.GAT_MANAGED_CACHE == 'false'\n      with:\n        retention-days: 5\n")
+                self.assertTrue(policy.scan(path, template=True))
+
     def test_consumer_storage(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "action.yml"
