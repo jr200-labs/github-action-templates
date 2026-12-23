@@ -104,11 +104,12 @@ jobs:
             actions
             scripts
             shared
+            consumers
           persist-credentials: false
 
       - name: Resolve optional checks from the PR base
         id: policy
-        if: ${{ !cancelled() && steps.lint-tools.outcome == 'success' && (github.event_name == 'pull_request' || inputs.unified-lint) }}
+        if: ${{ !cancelled() && steps.lint-tools.outcome == 'success' }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
           UNIFIED_LINT: ${{ inputs.unified-lint }}
@@ -121,11 +122,6 @@ jobs:
           BASE_REF: ${{ github.event.pull_request.base.ref }}
         uses: ./_gha_templates/actions/lint-version-downgrades
 
-      - name: Check workflow auto-merge policy
-        id: auto-merge
-        if: ${{ !cancelled() && steps.lint-tools.outcome == 'success' }}
-        uses: ./_gha_templates/actions/lint-auto-merge
-
       - name: Set up workflow lint dependencies
         id: workflow-lint-setup
         if: ${{ !cancelled() && steps.lint-tools.outcome == 'success' }}
@@ -133,23 +129,15 @@ jobs:
         with:
           enable-cache: ${{ env.GAT_MANAGED_CACHE == 'true' && 'false' || 'auto' }}
 
-      - name: Check workflow runner policy
-        id: runners
-        if: ${{ !cancelled() && steps.workflow-lint-setup.outcome == 'success' }}
+      - name: Check workflow and release policies
+        id: policies
+        if: ${{ !cancelled() && steps.workflow-lint-setup.outcome == 'success' && steps.policy.outcome == 'success' }}
         env:
           RUNNER_PROFILE: ${{ vars.RUNNER_PROFILE }}
           RUNNER_PROFILES: ${{ vars.RUNNER_PROFILES }}
-        uses: ./_gha_templates/actions/lint-workflow-runners
-
-      - name: Check workflow artifact retention
-        id: retention
-        if: ${{ !cancelled() && steps.workflow-lint-setup.outcome == 'success' }}
-        uses: ./_gha_templates/actions/lint-artifact-retention
-
-      - name: Validate Release Please configuration
-        id: release
-        if: ${{ !cancelled() && inputs.unified-lint && steps.policy.outputs.release-please == 'true' }}
-        uses: ./_gha_templates/actions/lint-release-please
+        uses: ./_gha_templates/actions/run-checks
+        with:
+          checks: ${{ steps.policy.outputs.parallel }}
 
       - name: Lint Dockerfiles
         id: dockerfile

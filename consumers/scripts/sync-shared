@@ -72,11 +72,29 @@ else
     SHARED_BASE_URL="${ROOT_URL}/shared"
 fi
 
+# One immutable snapshot per sync. Keep custom mirrors and diagnostic refs usable.
+scratch=$(mktemp -d) || die "cannot create sync workspace"
+trap 'rm -rf "$scratch"' EXIT
+if [[ -z "${SYNC_BASE_URL:-}" && -z "${SYNC_SHARED_BASE_URL:-}" && "$REF" =~ ^shared-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    if ! curl -fsSL --max-time 60 "https://codeload.github.com/$REPO/tar.gz/refs/tags/$REF" -o "$scratch/shared.tar.gz" ||
+       ! tar -xzf "$scratch/shared.tar.gz" --strip-components=1 -C "$scratch"; then
+        warn "cannot read shared archive $REF; preserving installed files"
+        [ "$STRICT" = 1 ] && exit 1
+        exit 0
+    fi
+    BASE_URL="file://$scratch/consumers"
+    SHARED_BASE_URL="file://$scratch/shared"
+fi
+
 # Fetch a remote file; return non-zero on network failure.
 fetch_from() {
     local base="$1" remote="$2" out="$3"
     mkdir -p "$(dirname "$out")"
-    curl -sfL --max-time 10 "${base}/${remote}" -o "${out}.tmp" || return 1
+    if [[ "$base" == file://* ]]; then
+        cp "${base#file://}/$remote" "$out.tmp" || return 1
+    else
+        curl -sfL --max-time 10 "${base}/${remote}" -o "${out}.tmp" || return 1
+    fi
     mv "${out}.tmp" "$out"
 }
 
@@ -232,7 +250,8 @@ refresh_entrypoints() {
     rm -rf "$temp_dir"
     if [ "$changed_self" = 1 ] && [ "${SYNC_SHARED_REEXECUTED:-0}" != 1 ]; then
         export SYNC_SHARED_REEXECUTED=1
-        exec "./scripts/sync-shared" "$@"
+        SYNC_BASE_URL="$BASE_URL" SYNC_SHARED_BASE_URL="$SHARED_BASE_URL" ./scripts/sync-shared "$@"
+        exit $?
     fi
 }
 
@@ -378,32 +397,18 @@ cleanup_duplicate_workflow_hygiene_jobs() {
     fi
 }
 
-# Resolve groups to a deduped, sorted list of workflow names.
+# Resolve workflows and supporting files from the same group definitions.
 resolve_workflows() {
-    local groups
-    groups=$(yq -r '.workflows[]' "$CONFIG")
-    [ -z "$groups" ] && die "$CONFIG declares no workflows: list"
-
-    local resolved=""
+    local group
+    local -a definitions=()
     while IFS= read -r group; do
-        [ -z "$group" ] && continue
-        local group_file
-        group_file=$(mktemp)
-        if ! fetch "groups/${group}.yaml" "$group_file"; then
-            warn "fetch failed: groups/${group}.yaml"
-            rm -f "$group_file"
-            return 1
-        fi
-        local includes
-        if ! includes=$(yq -r '.includes[]' "$group_file"); then
-            rm -f "$group_file"
-            return 1
-        fi
-        rm -f "$group_file"
-        resolved="${resolved}${includes}"$'\n'
-    done <<<"$groups"
-
-    echo "$resolved" | sort -u | grep -v '^$'
+        [[ "$group" =~ ^[a-zA-Z0-9_-]+$ ]] || return 1
+        fetch "groups/$group.yaml" "$scratch/$group.yaml" || return 1
+        definitions+=("$scratch/$group.yaml")
+    done < <(yq -r '.workflows[]' "$CONFIG")
+    (( ${#definitions[@]} )) || return 1
+    yq ea -N -r '.files[]?' "${definitions[@]}" | sort -u > "$scratch/files" || return 1
+    yq ea -N -r '.includes[]' "${definitions[@]}" | sort -u | grep -v '^$'
 }
 
 if ! WORKFLOWS=$(resolve_workflows); then
@@ -413,24 +418,14 @@ if ! WORKFLOWS=$(resolve_workflows); then
 fi
 [ -z "$WORKFLOWS" ] && die "no workflows resolved"
 
-# Persist the bootstrap default so check mode resolves the same set on a clean checkout.
-if [[ "$MODE" == bootstrap && ! -f "$WORKFLOWS_DIR/commitlint.yaml" ]] &&
-        has_resolved_workflow commitlint &&
-        yq -e 'has("lint") == false and has("consolidate-hygiene") == false' "$CONFIG" >/dev/null; then
-    yq -i '.lint = {}' "$CONFIG" || die "cannot enable unified lint"
-fi
-
+# Changing required status names requires explicit adoption, including on bootstrap.
 unified_lint=false
 consolidate_hygiene=false
 if yq -e 'has("lint")' "$CONFIG" >/dev/null 2>&1; then
     has_resolved_workflow commitlint || die "lint requires the hygiene group"
-    yq -o=json '.lint' "$CONFIG" | jq -e '
-        type == "object" and all(to_entries[];
-          (.value | type) == "boolean" and
-          (.key as $check |
-            (["ruff", "dockerfile", "version-downgrades", "release-please"] | index($check) != null) or
-            (.value and (["commits", "pr-metadata", "auto-merge", "workflow-runners", "artifact-retention", "shared-drift"] | index($check) != null))))
-    ' >/dev/null || die "invalid lint option, non-boolean flag or disabled mandatory check"
+    fetch lint-policy.jq "$scratch/lint-policy.jq" || die "missing lint catalogue"
+    yq -o=json '.' "$CONFIG" | jq -e -f "$scratch/lint-policy.jq" >/dev/null ||
+        die "invalid lint configuration"
     unified_lint=true
 fi
 if [[ "$unified_lint" == true ]] || yq -e '."consolidate-hygiene" == true' "$CONFIG" >/dev/null 2>&1; then
@@ -458,32 +453,7 @@ if has_resolved_workflow ci-rust && [[ -f .github/images.yaml ]] &&
     WORKFLOWS=$(sed '/^ci-rust$/d' <<<"$WORKFLOWS")
 fi
 
-# Resolve optional repository-relative supporting files declared by groups.
-resolve_files() {
-    local groups
-    groups=$(yq -r '.workflows[]' "$CONFIG")
-
-    local resolved=""
-    while IFS= read -r group; do
-        [ -z "$group" ] && continue
-        local group_file
-        group_file=$(mktemp)
-        if ! fetch "groups/${group}.yaml" "$group_file"; then
-            warn "fetch failed: groups/${group}.yaml"
-            rm -f "$group_file"
-            [ "$STRICT" = 1 ] && exit 1
-            continue
-        fi
-        local files
-        files=$(yq -r '.files[]?' "$group_file")
-        rm -f "$group_file"
-        resolved="${resolved}${files}"$'\n'
-    done <<<"$groups"
-
-    echo "$resolved" | sort -u | grep -v '^$'
-}
-
-FILES=$(resolve_files)
+FILES=$(cat "$scratch/files")
 
 validate_file_path() {
     case "$1" in
@@ -564,8 +534,8 @@ case "$MODE" in
     check)
         rc=0
         check_entrypoints || rc=1
-        tmpdir=$(mktemp -d)
-        trap "rm -rf $tmpdir" EXIT
+        tmpdir="$scratch/render"
+        mkdir -p "$tmpdir" || exit 1
         while IFS= read -r wf; do
             local_file="${WORKFLOWS_DIR}/${wf}.yaml"
             remote_file="${tmpdir}/${wf}.yaml"

@@ -190,8 +190,8 @@ workflow.
 ## Shared lint
 
 The `hygiene` group with a `lint` mapping installs the `lint / lint` caller.
-New bootstraps persist that selection. Keep shared checks in separate composite
-actions in the existing lint job. Use the base revision when resolving optional
+Keep adoption explicit on bootstrap. Register checks in consumers/lint-policy.jq.
+Batch independent scripts and keep setup actions in the existing lint job. Use the base revision when resolving optional
 checks and test both sync and drift detection. See README for migration and
 the legacy `commitlint / commitlint` status.
 

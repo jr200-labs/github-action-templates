@@ -487,10 +487,30 @@ mkdir -p "$unified_repo/.github"
     git config user.name Fixture
     git config user.email fixture@example.invalid
     config=.github/.shared-config.yaml
-    printf 'ref: fixture\nworkflows: [hygiene, python, docker, node, go]\n' > "$config"
+    printf 'ref: shared-v0.1.0\nworkflows: [hygiene, python, docker, node, go]\n' > "$config"
     bash "$ROOT/consumers/scripts/sync-shared" --bootstrap
     ./scripts/sync-shared --check
-    yq -e 'has("lint")' "$config" >/dev/null
+    test -f .github/workflows/commitlint.yaml
+    test -f .github/workflows/lint-workflow-runners.yaml
+    echo 'lint: {}' >> "$config"
+    ./scripts/sync-shared
+    ./scripts/sync-shared --check
+    (
+        mkdir -p "$TMPDIR/snapshot/ref" "$TMPDIR/mock-bin"
+        cp -R "$ROOT/consumers" "$ROOT/shared" "$TMPDIR/snapshot/ref/"
+        tar -czf "$TMPDIR/snapshot.tar.gz" -C "$TMPDIR/snapshot" ref
+        cat > "$TMPDIR/mock-bin/curl" <<'MOCK'
+#!/bin/bash
+set -eu
+echo "$*" >> "$FIXTURE/calls"
+while [[ "$1" != -o ]]; do shift; done
+cp "$FIXTURE/snapshot.tar.gz" "$2"
+MOCK
+        chmod +x "$TMPDIR/mock-bin/curl"
+        unset SYNC_BASE_URL SYNC_SHARED_BASE_URL
+        FIXTURE="$TMPDIR" PATH="$TMPDIR/mock-bin:$PATH" ./scripts/sync-shared --check
+        test "$(wc -l < "$TMPDIR/calls")" -eq 1
+    )
     yq -e '.jobs.lint.with."unified-lint" == true' .github/workflows/lint.yaml >/dev/null
     for old in commitlint drift-check lint-pr-metadata lint-no-auto-merge lint-version-downgrades lint-workflow-runners; do
         test ! -f ".github/workflows/$old.yaml"
@@ -504,6 +524,9 @@ mkdir -p "$unified_repo/.github"
     yq -i '.lint = {"dockerfile":false,"ruff":false,"release-please":true,"version-downgrades":false}' "$config"
     ./scripts/sync-shared --check
     bash "$ROOT/scripts/resolve-hygiene-policy.sh"
+    sed -n 's/^parallel=//p' "$GITHUB_OUTPUT" | jq -e '
+      keys == ["artifact-retention","auto-merge","release-please","workflow-runners"]
+    ' >/dev/null
     for check in dockerfile ruff release-please version-downgrades; do
         grep -qx "$check=true" "$GITHUB_OUTPUT"
     done
@@ -529,8 +552,7 @@ mkdir -p "$unified_repo/.github"
 # Composite checks must remain independently visible after an earlier failure.
 yq -o=json '.' "$ROOT/.github/workflows/lint_commits.yaml" | jq -e '
   (.jobs | length == 1) and
-  (.jobs.commitlint.steps | map(select((.uses // "") | contains("/actions/lint-"))) |
-    (map(.id) | sort) == (["title","commits","metadata","versions","auto-merge",
-                          "runners","retention","release","dockerfile","ruff","drift"] | sort)
+  (.jobs.commitlint.steps | map(select((.uses // "") | test("/actions/(lint-|run-checks)"))) |
+    (map(.id) | sort) == (["title","commits","metadata","versions","policies","dockerfile","ruff","drift"] | sort)
     and all(.[]; (.if | contains("!cancelled()")) and (has("continue-on-error") | not)))
 ' >/dev/null

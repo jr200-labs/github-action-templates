@@ -1,9 +1,0 @@
-name: Validate Release Please configuration
-description: Validate Release Please configuration
-runs:
-  using: composite
-  steps:
-    - shell: bash
-      run: |
-        test -f release-please-config.json
-        bash _gha_templates/shared/lint-release-please-config.sh release-please-config.json
