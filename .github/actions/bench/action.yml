@@ -87,7 +87,7 @@ runs:
         fi
 
     - name: bootstrap (no baseline)
-      if: env.GAT_MANAGED_CACHE == 'false' && steps.baseline.outputs.exists == 'false' && inputs.bootstrap-if-missing == 'true'
+      if: env.GAT_ALLOW_BENCHMARKS == 'true' && steps.baseline.outputs.exists == 'false' && inputs.bootstrap-if-missing == 'true'
       shell: bash
       run: |
         mkdir -p "$(dirname ${{ inputs.baseline-path }})"
@@ -95,9 +95,11 @@ runs:
         echo "::notice title=No baseline committed::Download the '${{ inputs.bootstrap-artifact-name }}' artifact and commit it as ${{ inputs.baseline-path }} to enable regression checks."
 
     - name: upload bootstrap baseline
-      if: env.GAT_MANAGED_CACHE == 'false' && steps.baseline.outputs.exists == 'false' && inputs.bootstrap-if-missing == 'true'
-      uses: actions/upload-artifact@v7
+      if: env.GAT_ALLOW_BENCHMARKS == 'true' && steps.baseline.outputs.exists == 'false' && inputs.bootstrap-if-missing == 'true'
+      uses: jr200-labs/github-action-templates/actions/upload-artifact@master
       with:
+        category: benchmarks
+        required: 'false'
         retention-days: 5
         name: ${{ inputs.bootstrap-artifact-name }}
         path: ${{ inputs.baseline-path }}.new
@@ -112,10 +114,13 @@ runs:
       run: node ${{ github.action_path }}/compareBench.mjs "${{ inputs.current-path }}" "${{ inputs.baseline-path }}"
 
     - name: upload current run
-      if: env.GAT_MANAGED_CACHE == 'false' && always()
-      uses: actions/upload-artifact@v7
+      if: env.GAT_ALLOW_BENCHMARKS == 'true' && !cancelled()
+      uses: jr200-labs/github-action-templates/actions/upload-artifact@master
       with:
+        category: benchmarks
+        required: 'false'
         retention-days: 5
+        if-no-files-found: ignore
         name: bench-current
         path: ${{ inputs.current-path }}
 
@@ -125,7 +130,7 @@ runs:
       shell: bash
       run: |
         if [ "${{ steps.baseline.outputs.exists }}" = "false" ]; then
-          echo "status=bootstrapped" >> "$GITHUB_OUTPUT"
+          echo "status=${{ env.GAT_ALLOW_BENCHMARKS == 'true' && 'bootstrapped' || 'missing-baseline' }}" >> "$GITHUB_OUTPUT"
         else
           echo "status=ok" >> "$GITHUB_OUTPUT"
         fi

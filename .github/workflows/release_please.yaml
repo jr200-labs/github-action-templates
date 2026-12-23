@@ -80,7 +80,7 @@ on:
         value: ${{ jobs.release-please.outputs.patch }}
 
 env:
-  GAT_MANAGED_CACHE: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
+  GAT_MANAGED_CACHE: 'true'
 
 jobs:
   release-please:

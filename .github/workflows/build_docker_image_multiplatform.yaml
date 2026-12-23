@@ -112,7 +112,7 @@ on:
           BuildKit secrets to forward to docker/build-push-action's `secrets:` field. Multiline string of `id=value` (or `id=...,env=VAR` / `id=...,src=path`) lines. Use for cross-private-repo fetches at build time (e.g. `oras pull` from GHCR with the caller's GITHUB_TOKEN). Consumed in Dockerfile via `RUN --mount=type=secret,id=<id> ...`. Must be passed via the call's `secrets:` block — secret-typed values are stripped to empty when interpolated into `with:` inputs across the reusable-workflow boundary.
 
 env:
-  GAT_MANAGED_CACHE: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
+  GAT_MANAGED_CACHE: 'true'
   IMAGE_NAME: ${{ inputs.image_name }}
   DOCKER_BUILD_RECORD_UPLOAD: "false"
   # Honor inputs.image_name when set (monorepo image-variant layouts need
@@ -135,6 +135,10 @@ jobs:
     runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].heavy || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
 
     steps:
+      - name: Resolve approved repository storage
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        with:
+          local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Resolve platforms
         id: platforms
         env:
@@ -670,7 +674,7 @@ jobs:
 
       - name: Collect Docker build timing reports
         id: build-timings
-        if: ${{ !cancelled() && env.GAT_MANAGED_CACHE == 'false' && (steps.build-amd64.outcome == 'success' || steps.build-arm64.outcome == 'success') }}
+        if: ${{ !cancelled() && env.GAT_ALLOW_DOCKER_BUILD_RECORDS == 'true' && (steps.build-amd64.outcome == 'success' || steps.build-arm64.outcome == 'success') }}
         continue-on-error: true
         env:
           AMD64_METADATA: ${{ steps.build-amd64.outputs.metadata }}
@@ -699,15 +703,16 @@ jobs:
           done
           rm -f "$reports/build.log" "$reports/report.b64"
           if compgen -G "$reports/*.html" > /dev/null; then
-            echo "path=$reports/*.html" >> "$GITHUB_OUTPUT"
+            echo "path=$reports" >> "$GITHUB_OUTPUT"
             echo "name=${reports##*/}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Upload Docker build timing reports
-        if: ${{ !cancelled() && env.GAT_MANAGED_CACHE == 'false' && steps.build-timings.outputs.path != '' }}
+        if: ${{ !cancelled() && env.GAT_ALLOW_DOCKER_BUILD_RECORDS == 'true' && steps.build-timings.outputs.path != '' }}
         continue-on-error: true
-        uses: actions/upload-artifact@v7
+        uses: jr200-labs/github-action-templates/actions/upload-artifact@master
         with:
+          category: docker-build-records
           name: ${{ steps.build-timings.outputs.name }}
           path: ${{ steps.build-timings.outputs.path }}
           retention-days: 5

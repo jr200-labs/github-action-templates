@@ -29,7 +29,7 @@ on:
         default: ''
 
 env:
-  GAT_MANAGED_CACHE: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
+  GAT_MANAGED_CACHE: 'true'
 
 jobs:
   test:
@@ -40,6 +40,10 @@ jobs:
         with:
           ref: ${{ inputs.checkout-ref }}
 
+      - name: Resolve approved repository storage
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        with:
+          local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Setup Go
         id: go
         uses: actions/setup-go@v7
@@ -129,7 +133,22 @@ jobs:
           path: ${{ runner.temp }}/golangci-lint/bin
           key: ${{ steps.golangci-cache.outputs.cache-primary-key }}
 
+      # Hosted runners still use the action to restore and save its lint cache.
+      - name: Lint and test with managed caches
+        if: env.GAT_MANAGED_CACHE == 'true' && inputs.run-tests
+        env:
+          GOMAXPROCS: '2'
+        uses: jr200-labs/github-action-templates/actions/run-checks@master
+        with:
+          workers: ${{ vars.GAT_CHECK_WORKERS || '2' }}
+          checks: |
+            {
+              "lint": ["golangci-lint", "run", "--config", ".shared/.golangci.yml"],
+              "test": ["go", "test", "./..."]
+            }
+
       - name: Lint
+        if: env.GAT_MANAGED_CACHE == 'false' || !inputs.run-tests
         uses: golangci/golangci-lint-action@v10.0.0
         with:
           skip-cache: ${{ env.GAT_MANAGED_CACHE }}
@@ -137,5 +156,5 @@ jobs:
           args: --config .shared/.golangci.yml
 
       - name: Test
-        if: inputs.run-tests
+        if: inputs.run-tests && env.GAT_MANAGED_CACHE == 'false'
         run: go test ./...

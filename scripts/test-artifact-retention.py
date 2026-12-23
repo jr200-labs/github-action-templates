@@ -21,7 +21,7 @@ class RetentionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             file = Path(root) / "ci.yaml"
             file.write_text("name: ci\non: push\n" + env + "jobs:\n  build:\n    runs-on: example\n    steps:\n" + steps)
-            return policy.scan(file)
+            return policy.scan(file, managed=False)
 
     def test_old_app_bundle_policy_is_rejected(self):
         self.assertTrue(self.check("      - uses: actions/upload-artifact@v7\n        with:\n          retention-days: 14\n"))
@@ -52,6 +52,14 @@ class RetentionTests(unittest.TestCase):
             self.assertTrue(policy.scan(file))
 
 class StorageTests(unittest.TestCase):
+    def test_cache_grant_cannot_authorize_transfers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "action.yml"
+            for op in ("upload-artifact", "download-artifact", "upload-pages-artifact"):
+                path.write_text(f"runs:\n  using: composite\n  steps:\n    - uses: actions/{op}@v7\n"
+                                "      if: env.GAT_MANAGED_CACHE == 'false'\n      with:\n        retention-days: 5\n")
+                self.assertTrue(policy.scan(path, template=True))
+
     def test_consumer_storage(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "action.yml"
@@ -75,19 +83,34 @@ class StorageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "workflow.yml"
             path.write_text("jobs:\n  ci:\n    steps:\n      - uses: actions/cache@v6\n")
-            for registry, flag, status in (("registry.example", "false", 1), ("", "true", 1), ("", "", 0)):
+            for profile, registry, flag, status in (
+                ("", "registry.example", "false", 1), ("custom", "", "true", 1),
+                ("", "", "", 1), ("self-hosted", "registry.example", "true", 1),
+                ("github-hosted", "registry.example", "true", 1),
+                ("self-hosted", "registry.example", "true", 1),
+            ):
                 result = subprocess.run([sys.executable, policy.__file__, str(path)], capture_output=True,
-                                        env=dict(os.environ, DOCKER_STAGING_OIDC_REGISTRY=registry, GAT_MANAGED_CACHE=flag))
+                                        env=dict(os.environ, RUNNER_PROFILE=profile,
+                                                 DOCKER_STAGING_OIDC_REGISTRY=registry, GAT_MANAGED_CACHE=flag))
                 self.assertEqual(result.returncode, status, result.stderr)
                 if status:
                     self.assertIn(b"managed cache policy", result.stderr)
+
+    def test_bespoke_scripts_are_checked(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, ".github/scripts/report.js")
+            path.parent.mkdir(parents=True)
+            path.write_text("require('@actions/artifact')")
+            result = subprocess.run([sys.executable, policy.__file__], cwd=directory,
+                                    env=dict(os.environ, GITHUB_REPOSITORY="example/project"),
+                                    capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"report.js", result.stderr)
 
     def test_real_shared_workflows(self):
         root = Path(__file__).resolve().parents[1]
         for directory in (".github/workflows", "consumers/workflows", ".github/actions", "actions"):
             for path in (root / directory).rglob("*.y*ml"):
-                if path == root / ".github/workflows/ci.yaml":  # GAT self-CI only
-                    continue
                 with self.subTest(path=path):
                     self.assertEqual([], policy.scan(path, managed=True, template=True))
 

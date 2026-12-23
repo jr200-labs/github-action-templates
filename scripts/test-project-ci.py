@@ -51,6 +51,25 @@ class ProjectCI(unittest.TestCase):
                                env=dict(os.environ, GITHUB_OUTPUT=str(output)), check=True)
                 self.assertEqual(output.read_text(), expected)
 
+    def test_same_runner_batches(self):
+        for filename, names in (
+            ('ci_npmjs.yaml', {'lint', 'test'}),
+            ('ci_go.yaml', {'lint', 'test'}),
+            ('ci_uv_python.yaml', {'type-check', 'test'}),
+            ('ci.yaml', {'shared-sync', 'run-checks', 'component-releases'}),
+        ):
+            steps = [step for job in workflow(filename)['jobs'].values()
+                     for step in job.get('steps', []) if '/run-checks' in step.get('uses', '')]
+            self.assertEqual(len(steps), 1, filename)
+            batch = steps[0]
+            checks = json.loads(batch['with']['checks'])
+            self.assertTrue(names <= checks.keys())
+            self.assertIn('GAT_CHECK_WORKERS', batch['with']['workers'])
+            if filename in ('ci_go.yaml', 'ci_uv_python.yaml'):
+                self.assertIn('inputs.run-tests', batch['if'])
+            if filename == 'ci_uv_python.yaml':
+                self.assertTrue(all('--no-sync' in argv for argv in checks.values()))
+
     def test_linter_binary_caches_skip_install_on_hits_and_save_before_lint(self):
         for file, job, tool, cache_id, version, lint in (
             ('ci.yaml', 'validate-renovate-preset', 'actionlint', 'actionlint-cache', 'v1.7.12', 'Run actionlint'),
@@ -73,7 +92,7 @@ class ProjectCI(unittest.TestCase):
                 cache_miss = f"steps.{preinstalled_id}.outputs.binary == '' && steps.{cache_id}.outputs.cache-hit != 'true'"
                 if tool == 'actionlint':
                     self.assertEqual(install['if'], '${{ !cancelled() && ' + cache_miss + ' }}')
-                    self.assertEqual(save['if'], '${{ !cancelled() && steps.get_actionlint.outcome == \'success\' && ' + cache_miss + ' }}')
+                    self.assertEqual(save['if'], '${{ !cancelled() && env.GAT_MANAGED_CACHE == \'false\' && steps.get_actionlint.outcome == \'success\' && ' + cache_miss + ' }}')
                 else:
                     self.assertEqual(install['if'], cache_miss)
                     self.assertEqual(save['if'], "env.GAT_MANAGED_CACHE == 'false' && " + install['if'])

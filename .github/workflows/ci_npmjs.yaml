@@ -44,7 +44,7 @@ on:
         default: ''
 
 env:
-  GAT_MANAGED_CACHE: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
+  GAT_MANAGED_CACHE: 'true'
   # Disable Next.js anonymous telemetry on CI. No-op for non-Next consumers.
   NEXT_TELEMETRY_DISABLED: "1"
 
@@ -82,6 +82,10 @@ jobs:
         with:
           ref: ${{ inputs.checkout-ref }}
 
+      - name: Resolve approved repository storage
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        with:
+          local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Resolve toolchain
         id: toolchain
         env:
@@ -177,25 +181,17 @@ jobs:
         env:
           PNPM_CONFIG_MINIMUM_RELEASE_AGE: ${{ inputs.minimum-release-age }}
 
-      - name: Lint
-        run: |
-          if node -e "const p=require('./package.json'); process.exit(p.scripts?.lint ? 0 : 1)" 2>/dev/null; then
-            pnpm lint
-          else
-            echo "No lint script found, skipping"
-          fi
+      - name: Lint and unit tests
         env:
           PNPM_CONFIG_MINIMUM_RELEASE_AGE: ${{ inputs.minimum-release-age }}
-
-      - name: Test
-        run: |
-          if node -e "const p=require('./package.json'); process.exit(p.scripts?.test ? 0 : 1)" 2>/dev/null; then
-            pnpm test
-          else
-            echo "No test script found, skipping"
-          fi
-        env:
-          PNPM_CONFIG_MINIMUM_RELEASE_AGE: ${{ inputs.minimum-release-age }}
+        uses: jr200-labs/github-action-templates/actions/run-checks@master
+        with:
+          workers: ${{ vars.GAT_CHECK_WORKERS || '2' }}
+          checks: |
+            {
+              "lint": ["pnpm", "run", "--if-present", "lint"],
+              "test": ["pnpm", "run", "--if-present", "test"]
+            }
 
       - name: Build
         run: |
@@ -249,6 +245,10 @@ jobs:
         with:
           ref: ${{ inputs.checkout-ref }}
 
+      - name: Resolve approved repository storage
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        with:
+          local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Resolve toolchain
         id: toolchain
         env:

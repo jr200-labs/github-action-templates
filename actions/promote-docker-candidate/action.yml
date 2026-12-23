@@ -19,18 +19,18 @@ runs:
       run: |
         if [[ "$GAT_RUNNER_ENVIRONMENT" == github-hosted && -f .github/images.yaml ]] &&
            yq -e 'has("rust")' .github/images.yaml >/dev/null; then
-          if [[ "${GAT_MANAGED_CACHE:-}" != false ]]; then
-            echo "::error::GitHub-hosted Rust jobs require managed caching and Zot staging to be disabled."
+          if [[ "${GAT_ALLOW_DOCKER_IMAGES:-}" != true ]]; then
+            echo "::error::Hosted publication requires approved storage.docker-images or a verified local release."
             exit 1
           fi
           python3 "$GITHUB_ACTION_PATH/promote.py" artifact
         else
           python3 "$GITHUB_ACTION_PATH/promote.py" eligible
         fi
-    - uses: actions/download-artifact@v8
-      if: env.GAT_MANAGED_CACHE == 'false' && steps.eligible.outputs.run-id != ''
+    - uses: jr200-labs/github-action-templates/actions/download-artifact@master
+      if: env.GAT_ALLOW_DOCKER_IMAGES == 'true' && steps.eligible.outputs.run-id != ''
       with:
-        github-token: ${{ github.token }}
+        category: docker-images
         run-id: ${{ steps.eligible.outputs.run-id }}
         name: docker-verified-${{ env.RELEASE_SHA }}-${{ steps.eligible.outputs.attempt }}
         path: ${{ runner.temp }}/verified-images

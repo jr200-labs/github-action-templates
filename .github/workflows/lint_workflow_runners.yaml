@@ -18,7 +18,8 @@ permissions:
   contents: read
 
 env:
-  GAT_MANAGED_CACHE: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
+  SCRIPT_ROOT: ${{ github.repository == 'jr200-labs/github-action-templates' && '.' || './_gha_templates' }}
+  GAT_MANAGED_CACHE: 'true'
 
 jobs:
   lint-workflow-runners:
@@ -28,10 +29,15 @@ jobs:
       - name: Checkout caller repo
         uses: actions/checkout@v7
       - name: Checkout template scripts
+        if: github.repository != 'jr200-labs/github-action-templates'
         uses: actions/checkout@v7
         with:
           repository: jr200-labs/github-action-templates
-          ref: ${{ github.repository == 'jr200-labs/github-action-templates' && github.sha || 'master' }}
+          ref: master
+          sparse-checkout: |
+            scripts
+            consumers/scripts
+          persist-credentials: false
           path: _gha_templates
       - uses: astral-sh/setup-uv@v10.4.2
         with:
@@ -46,6 +52,6 @@ jobs:
           if [ -f .github/runner-policy.json ]; then
             args+=(--policy .github/runner-policy.json)
           fi
-          ./_gha_templates/scripts/lint-workflow-runners.sh "${args[@]}"
+          "${SCRIPT_ROOT:-./_gha_templates}"/scripts/lint-workflow-runners.sh "${args[@]}"
       - name: Validate artifact retention, including bespoke workflows and local actions
-        run: uv run --no-project --python python3 --script ./_gha_templates/scripts/lint-artifact-retention.py
+        run: uv run --no-project --python python3 --script "${SCRIPT_ROOT:-./_gha_templates}"/scripts/lint-artifact-retention.py
