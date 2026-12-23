@@ -115,6 +115,13 @@
       "enabled": true
     },
     {
+      "description": "Use shared config to update generated GAT callers. Keep explicit refs in bespoke workflows eligible for updates.",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["jr200-labs/github-action-templates"],
+      "matchFileNames": [".github/workflows/**", "!.github/workflows/bespoke_*"],
+      "enabled": false
+    },
+    {
       "description": "Group shared workflow ref bumps. The reusable Renovate workflow repairs generated consumer files after Renovate creates or updates the branch.",
       "matchManagers": ["custom.regex"],
       "matchPackageNames": ["jr200-labs/github-action-templates"],
@@ -175,7 +182,7 @@
         "/(^|/)\\.github/\\.shared-config\\.ya?ml$/"
       ],
       "matchStrings": [
-        "ref:\\s*(?<currentValue>shared-v[0-9]+\\.[0-9]+\\.[0-9]+)"
+        "(?:^|\\n)[ \\t]*ref:[ \\t]*(?<currentValue>shared-v[0-9]+\\.[0-9]+\\.[0-9]+)"
       ],
       "depNameTemplate": "jr200-labs/github-action-templates",
       "datasourceTemplate": "github-releases",

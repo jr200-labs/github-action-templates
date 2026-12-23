@@ -9,6 +9,11 @@ if [[ "$RUNNER_ARCH" != X64 ]]; then
   exit 1
 fi
 tag=$(yq -er .ref .github/.shared-config.yaml)
+case "$tag" in
+  org-whengas|org-jr200-labs|org-janeway-labs)
+    tag=$(yq -er '."caller-ref"' .github/.shared-config.yaml)
+    ;;
+esac
 if [[ ! "$tag" =~ ^shared-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "::error::The shared Rust builder requires an annotated GAT release pin."
   exit 1

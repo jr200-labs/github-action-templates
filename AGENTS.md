@@ -336,6 +336,13 @@ coverage through the real workflow resolver using fictitious projects. Keep the
 contract consistent for generators consuming released workflows; never add a
 consumer inventory or project-specific executor implementation here.
 
+## Organization workflow versions
+
+Review promotions in `shared-org-versions.json`. Keep org runtime refs separate
+from the immutable caller snapshot used by `sync-shared`. Apply settings and
+branch rules through the approved tooling before the first promotion. Reuse
+exact release pins for repos that need a different version.
+
 ## Apple runners
 
 Start each native Mac job with `actions/check-apple-runner`. The job requires native arm64, macOS 27+ and selected Xcode 27+. The hosted profile uses `xcode-27`. Scotty stays on `whengas-macos` and needs local OS and Xcode updates. Set `require-ios-runtime` for simulator tests where the caller delegates destination selection. The scheme resolver still checks compatibility. Keep portable work on Linux.

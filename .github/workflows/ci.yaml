@@ -209,6 +209,7 @@ jobs:
           checks: |
             {
               "shared-sync": ["./scripts/test-shared-sync.sh"],
+              "org-workflow-promotion": ["python3", "scripts/test-promote-org-workflows.py"],
               "message-text-policy": ["./scripts/test-message-text-policy.sh"],
               "cocogitto-install": ["python3", "scripts/test-cocogitto-install.py"],
               "component-releases": ["./scripts/test-component-releases.sh"],
