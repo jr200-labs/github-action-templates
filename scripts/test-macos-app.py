@@ -52,13 +52,30 @@ class PackagingTest(unittest.TestCase):
             Path(command[-1]).write_bytes(b"fixture archive")
         return subprocess.CompletedProcess(command, 0)
 
-    def test_portable_checks_gate_native_work_on_the_same_runner(self):
+    def test_portable_checks_gate_native_work_on_the_same_commit(self):
         action = json.loads(subprocess.check_output(['yq', '-o=json', str(ROOT / 'actions/macos-prepare/action.yml')]))
         steps = action['runs']['steps']
         names = [step.get('name') for step in steps]
         self.assertLess(names.index('Verify portable inputs'), names.index('Ensure Metal toolchain'))
         self.assertLess(names.index('Run configured verification'), names.index('Build package'))
-        self.assertIn('MACOS_PORTABLE_COMMIT', json.dumps(steps))
+        guard = steps[names.index("Verify portable inputs")]["run"]
+        sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+        for commit in [sha, "", "0" * 40]:
+            result = subprocess.run(["bash", "-c", guard], cwd=ROOT, capture_output=True,
+                                    env=dict(os.environ, MACOS_PACKAGE_RELEASE_ASSETS="false",
+                                             MACOS_PORTABLE_COMMIT=commit))
+            self.assertEqual(result.returncode == 0, commit == sha)
+        workflow = json.loads(subprocess.check_output(["yq", "-o=json", str(ROOT / ".github/workflows/build_macos_app.yaml")]))
+        preflight, native = (workflow["jobs"][key] for key in ("portable", "package"))
+        self.assertEqual(preflight["runs-on"], "${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}")
+        self.assertEqual(preflight["permissions"], {"contents": "read"})
+        self.assertEqual(preflight["steps"][0]["with"], native["steps"][0]["with"])
+        self.assertEqual(native["needs"], "portable")
+        self.assertIn("needs.portable.result == 'success'", native["if"])
+        self.assertIn("!inputs.portable-preflight && needs.portable.result == 'skipped'", native["if"])
+        self.assertEqual(native["env"]["MACOS_PORTABLE_COMMIT"], "${{ needs.portable.outputs.commit }}")
+        self.assertNotIn("upload-artifact", json.dumps(workflow))
+        self.assertNotIn("download-artifact", json.dumps(workflow))
         self.assertIn('MACOS_VERIFICATION_EXECUTION_SECONDS', json.dumps(steps))
         self.config['portable'] = ['python3', 'scripts/check.py']
         Path('config.json').write_text(json.dumps(self.config))
@@ -187,6 +204,13 @@ class PackagingTest(unittest.TestCase):
         caller = Path(".github/workflows/macos-app.yaml")
         publisher = Path(".github/workflows/publish-macos-app.yaml")
         self.assertEqual(caller.read_bytes(), (ROOT / "consumers/workflows/macos-app.yaml").read_bytes())
+        app = Path(".github/macos-app.json")
+        app.write_text("{}")
+        subprocess.run(sync, check=True, env=env, capture_output=True)
+        self.assertIn("portable-preflight: false", caller.read_text())
+        app.write_text(json.dumps({"portable": ["python3", "scripts/check.py"]}))
+        subprocess.run(sync, check=True, env=env, capture_output=True)
+        self.assertNotIn("portable-preflight: false", caller.read_text())
         self.assertFalse(publisher.exists(), "Sync must remove the retired generated publisher")
         self.assertEqual(Path(".shared/package-macos-app.py").read_bytes(), SCRIPT.read_bytes())
         self.assertEqual(
@@ -453,7 +477,7 @@ class PackagingTest(unittest.TestCase):
             self.assertEqual(job["uses"], "jr200-labs/github-action-templates/.github/workflows/build_macos_app.yaml@master")
         build = ROOT / ".github/workflows/build_macos_app.yaml"
         shared = json.loads(subprocess.check_output(["yq", "-o=json", str(build)], text=True))
-        self.assertEqual(shared['jobs']['package']['if'], '${{ !inputs.publish-release }}')
+        self.assertIn('!inputs.publish-release', shared['jobs']['package']['if'])
         release_assets = json.dumps(shared['jobs']['package'])
         self.assertIn('release-please--branches--', release_assets)
         self.assertIn("github.event.pull_request.user.type == 'Bot'", release_assets)

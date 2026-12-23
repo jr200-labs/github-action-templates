@@ -16,6 +16,10 @@ on:
         description: Repository-owned app packaging JSON
         type: string
         default: .github/macos-app.json
+      portable-preflight:
+        description: Reserve the default runner for portable validation before requesting a Mac
+        type: boolean
+        default: true
       checkout-ref:
         description: Optional ref for non-release builds (empty uses the triggering ref)
         type: string
@@ -65,8 +69,46 @@ jobs:
       runner: ${{ inputs.runner }}
     secrets:
       SPARKLE_EDDSA_PRIVATE_KEY: ${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY }}
+  portable:
+    if: ${{ !inputs.publish-release && inputs.portable-preflight }}
+    runs-on: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.checked.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: &validation-ref ${{ inputs.release-tag != '' && format('refs/tags/{0}', inputs.release-tag) || (github.event_name == 'pull_request' && (github.event.pull_request.user.type == 'Bot' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--branches--')) && github.event.pull_request.head.sha) || inputs.checkout-ref }}
+          persist-credentials: false
+      - id: config
+        env:
+          APP_CONFIG: ${{ inputs.config-path }}
+        run: python3 .shared/package-macos-app.py metadata --config "$APP_CONFIG" >> "$GITHUB_OUTPUT"
+      - uses: astral-sh/setup-uv@v10.4.2
+        if: steps.config.outputs.portable == 'true' && steps.config.outputs.setup_uv == 'true'
+        with:
+          enable-cache: false
+      - name: Verify portable inputs
+        id: checked
+        if: steps.config.outputs.portable == 'true'
+        shell: bash
+        env:
+          APP_CONFIG: ${{ inputs.config-path }}
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          python3 .shared/package-macos-app.py portable --config "$APP_CONFIG"
+          test "$sha" = "$(git rev-parse HEAD)"
+          git diff --exit-code HEAD
+          echo "commit=$sha" >> "$GITHUB_OUTPUT"
   package:
-    if: ${{ !inputs.publish-release }}
+    needs: portable
+    if: >-
+      !cancelled() && !inputs.publish-release &&
+      (needs.portable.result == 'success' ||
+       (!inputs.portable-preflight && needs.portable.result == 'skipped'))
     runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].macos }}
     timeout-minutes: 360
     permissions:
@@ -75,11 +117,12 @@ jobs:
       artifact: ${{ steps.prepare.outputs.artifact }}
     env:
       MACOS_PACKAGE_RELEASE_ASSETS: 'false'
+      MACOS_PORTABLE_COMMIT: ${{ needs.portable.outputs.commit }}
       UV_MANAGED_PYTHON: "true"
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.release-tag != '' && format('refs/tags/{0}', inputs.release-tag) || (github.event_name == 'pull_request' && (github.event.pull_request.user.type == 'Bot' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--branches--')) && github.event.pull_request.head.sha) || inputs.checkout-ref }}
+          ref: *validation-ref
           persist-credentials: false
       - id: prepare
         uses: jr200-labs/github-action-templates/actions/macos-prepare@master

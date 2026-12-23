@@ -1,5 +1,5 @@
 name: Verify and package a macOS checkout
-description: Run portable checks and native preparation in the same workspace
+description: Verify the portable result before native preparation
 inputs:
   config-path:
     description: App configuration
@@ -33,6 +33,14 @@ runs:
       env:
         APP_CONFIG: ${{ inputs.config-path }}
       run: |
+        set -euo pipefail
+        if [[ "$MACOS_PACKAGE_RELEASE_ASSETS" == false ]]; then
+          [[ "$MACOS_PORTABLE_COMMIT" == "$(git rev-parse HEAD)" ]] || {
+            echo "::error::Missing or mismatched portable verification. Sync the caller and rerun validation."
+            exit 1
+          }
+          exit 0
+        fi
         python3 .shared/package-macos-app.py portable --config "$APP_CONFIG"
         git diff --exit-code HEAD
         echo "MACOS_PORTABLE_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"

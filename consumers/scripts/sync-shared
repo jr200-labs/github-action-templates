@@ -230,6 +230,11 @@ fetch_workflow() {
     if [[ "$rust_bazel_image_ci" == true && ( "$workflow" == ci-docker || "$workflow" == build-docker-image ) && "$REF" =~ ^shared-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
         GAT_PIN="$REF" yq -i '(.. | select(tag == "!!map" and has("uses")) | .uses | select(test("^jr200-labs/github-action-templates/"))) |= sub("@master$", "@" + strenv(GAT_PIN))' "$staged" || return 1
     fi
+    # Older callers preflight by default. Omit the allocation on apps without portable checks.
+    if [[ "$workflow" = macos-app && -f .github/macos-app.json ]] &&
+            jq -e 'has("portable") | not' .github/macos-app.json >/dev/null; then
+        yq -i '.jobs.app.with."portable-preflight" = false' "$staged" || return 1
+    fi
     mv "$staged" "$out"
 }
 
