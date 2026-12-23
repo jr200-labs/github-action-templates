@@ -28,8 +28,6 @@ on:
 jobs:
   finish:
     runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-    outputs:
-      matrix: ${{ steps.verify.outputs.matrix }}
     steps:
       - name: Verify every selected publisher succeeded
         id: verify
@@ -42,11 +40,10 @@ jobs:
             (.publishers | type == "array") and
             all(.publishers[]; $jobs[.].result == "success")
           ' <<<"$RELEASE" >/dev/null
-          case "$(jq '.targets | length' <<<"$RELEASE")" in
-            0) ;;
-            1) echo "target=$(jq -c '.targets[0]' <<<"$RELEASE")" >> "$GITHUB_OUTPUT" ;;
-            *) echo "matrix=$(jq -c '{include:.targets}' <<<"$RELEASE")" >> "$GITHUB_OUTPUT" ;;
-          esac
+          targets=$(jq -c '.targets // []' <<<"$RELEASE")
+          if [[ "$targets" != '[]' ]]; then
+            echo "target=$targets" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Mint release token
         id: release-token
@@ -62,29 +59,11 @@ jobs:
           releases: ${{ format('[{0}]', inputs.release) }}
           assets: ${{ contains(fromJSON(inputs.release).publishers, 'macos') && (inputs.assets || 'null') || '{}' }}
 
-      - name: Notify a single target inline
+      - name: Notify downstream repositories
         if: steps.verify.outputs.target != ''
         uses: jr200-labs/github-action-templates/actions/notify-artifact@master
         with:
           target: ${{ steps.verify.outputs.target }}
-          client-id: ${{ vars.RENOVATE_DISPATCH_CLIENT_ID || vars.INTEGRATION_CLIENT_ID }}
-          private-key: ${{ secrets.dispatch_app_private_key || secrets.integration_app_private_key }}
-          component: ${{ fromJSON(inputs.release).component }}
-          version: v${{ fromJSON(inputs.release).version }}
-          source-sha: ${{ fromJSON(inputs.release).sha }}
-
-  notify:
-    needs: finish
-    if: needs.finish.outputs.matrix != ''
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.finish.outputs.matrix) }}
-    runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-    steps:
-      - name: Notify Renovate
-        uses: jr200-labs/github-action-templates/actions/notify-artifact@master
-        with:
-          target: ${{ toJSON(matrix) }}
           client-id: ${{ vars.RENOVATE_DISPATCH_CLIENT_ID || vars.INTEGRATION_CLIENT_ID }}
           private-key: ${{ secrets.dispatch_app_private_key || secrets.integration_app_private_key }}
           component: ${{ fromJSON(inputs.release).component }}

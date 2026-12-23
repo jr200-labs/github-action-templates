@@ -43,8 +43,6 @@ on:
 jobs:
   resolve:
     runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-    outputs:
-      matrix: ${{ steps.resolve.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -66,35 +64,16 @@ jobs:
           set -euo pipefail
           matrix=$(_gha_templates/scripts/resolve-artifact-renovate.sh .github/artifacts.yaml "$PUBLISHER" "$COMPONENT" |
             jq -c '.include |= map(select(.configured))')
-          case "$(jq '.include | length' <<<"$matrix")" in
-            0) ;;
-            1) echo "target=$(jq -c '.include[0]' <<<"$matrix")" >> "$GITHUB_OUTPUT" ;;
-            *) echo "matrix=$matrix" >> "$GITHUB_OUTPUT" ;;
-          esac
+          targets=$(jq -c '.include' <<<"$matrix")
+          if [[ "$targets" != '[]' ]]; then
+            echo "target=$targets" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Notify a single target inline
+      - name: Notify downstream repositories
         if: steps.resolve.outputs.target != ''
         uses: jr200-labs/github-action-templates/actions/notify-artifact@master
         with:
           target: ${{ steps.resolve.outputs.target }}
-          client-id: ${{ inputs.dispatch-client-id || vars.RENOVATE_DISPATCH_CLIENT_ID || vars.INTEGRATION_CLIENT_ID }}
-          private-key: ${{ secrets.dispatch_app_private_key || secrets.integration_app_private_key }}
-          component: ${{ inputs.component }}
-          version: ${{ inputs.version }}
-          source-sha: ${{ inputs.source-sha }}
-
-  notify:
-    needs: resolve
-    if: needs.resolve.outputs.matrix != ''
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
-    runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-    steps:
-      - name: Notify Renovate
-        uses: jr200-labs/github-action-templates/actions/notify-artifact@master
-        with:
-          target: ${{ toJSON(matrix) }}
           client-id: ${{ inputs.dispatch-client-id || vars.RENOVATE_DISPATCH_CLIENT_ID || vars.INTEGRATION_CLIENT_ID }}
           private-key: ${{ secrets.dispatch_app_private_key || secrets.integration_app_private_key }}
           component: ${{ inputs.component }}

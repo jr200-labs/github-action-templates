@@ -1,5 +1,5 @@
 name: Notify artifact consumer
-description: Dispatch a publication to one repository using a target-scoped token
+description: Dispatch a publication to each repository using separate target-scoped tokens
 inputs:
   client-id:
     description: GitHub App client ID
@@ -8,7 +8,7 @@ inputs:
     description: GitHub App key
     required: true
   target:
-    description: Resolved destination and dependency metadata as JSON
+    description: One resolved destination or a JSON array of destinations
     required: true
   component:
     description: Release component
@@ -20,29 +20,5 @@ inputs:
     description: Source commit
     required: false
 runs:
-  using: composite
-  steps:
-    - name: Mint target repository token
-      id: target-token
-      uses: actions/create-github-app-token@v3.5.0
-      with:
-        client-id: ${{ inputs.client-id }}
-        private-key: ${{ inputs.private-key }}
-        owner: ${{ fromJSON(inputs.target).target_owner }}
-        repositories: ${{ fromJSON(inputs.target).target_name }}
-        permission-contents: write
-    - name: Dispatch artifact-published
-      uses: peter-evans/repository-dispatch@v4
-      with:
-        token: ${{ steps.target-token.outputs.token }}
-        repository: ${{ fromJSON(inputs.target).target_repository }}
-        event-type: artifact-published
-        client-payload: >-
-          {"source_repository":${{ toJSON(github.repository) }},
-           "source_sha":${{ toJSON(inputs.source-sha) }},
-           "component":${{ toJSON(inputs.component) }},
-           "publisher":${{ toJSON(fromJSON(inputs.target).publisher) }},
-           "artifact":{"type":${{ toJSON(fromJSON(inputs.target).artifact_type) }},
-                       "name":${{ toJSON(fromJSON(inputs.target).artifact_name) }},
-                       "version":${{ toJSON(inputs.version) }}},
-           "dependencies":${{ toJSON(fromJSON(inputs.target).dependencies }}}
+  using: node24
+  main: index.cjs

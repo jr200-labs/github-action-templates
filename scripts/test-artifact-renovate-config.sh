@@ -89,9 +89,12 @@ yq -r '.jobs.resolve.steps[] | select(.id == "resolve").run' \
   PUBLISHER=release bash resolve.sh
   test ! -s output
   PUBLISHER="release npm" bash resolve.sh
-  jq -e '.publisher == "npm"' <<<"$(sed -n 's/^target=//p' output)" >/dev/null
+  jq -e 'length == 1 and .[0].publisher == "npm"' <<<"$(sed -n 's/^target=//p' output)" >/dev/null
+  : > output
   PUBLISHER="release npm docker" bash resolve.sh
-  jq -e '[.include[].publisher] == ["docker","docker,npm"] and (.include[1].dependencies | length == 3)' <<<"$(sed -n 's/^matrix=//p' output)" >/dev/null
+  jq -e '[.[].publisher] == ["docker","docker,npm"] and (.[1].dependencies | length == 3)' <<<"$(sed -n 's/^target=//p' output)" >/dev/null
 )
+
+node --test "$root/scripts/test-notify-artifact.cjs"
 
 echo "test-artifact-renovate-config: ok"
