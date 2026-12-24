@@ -9,9 +9,14 @@ if [[ "$RUNNER_ARCH" != X64 ]]; then
   exit 1
 fi
 tag=$(yq -er .ref .github/.shared-config.yaml)
+workflow_ref="$tag"
 case "$tag" in
   org-channel-[123])
     tag=$(yq -er '."caller-ref"' .github/.shared-config.yaml)
+    # The builder follows the generated toolchain snapshot even when Docker follows a channel.
+    if ! yq -e '."docker-use-channel" == true' .github/.shared-config.yaml >/dev/null 2>&1; then
+      workflow_ref="$tag"
+    fi
     ;;
 esac
 if [[ ! "$tag" =~ ^shared-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -19,15 +24,15 @@ if [[ ! "$tag" =~ ^shared-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   exit 1
 fi
 ci=$(yq -er '.jobs.ci.uses' .github/workflows/ci-docker.yaml)
-if [[ "${ci##*@}" != "$tag" ]]; then
-  echo "::error::The Docker CI workflow differs from the configured GAT release. Run scripts/sync-shared."
+if [[ "${ci##*@}" != "$workflow_ref" ]]; then
+  echo "::error::The Docker CI workflow must use $workflow_ref. Run scripts/sync-shared."
   exit 1
 fi
 publisher=.github/workflows/build-docker-image.yaml
 if [[ -f "$publisher" ]]; then
   release=$(yq -er '.jobs.main.uses' "$publisher")
-  if [[ "${release##*@}" != "$tag" ]]; then
-    echo "::error::The Docker release workflow differs from the configured GAT release. Run scripts/sync-shared."
+  if [[ "${release##*@}" != "$workflow_ref" ]]; then
+    echo "::error::The Docker release workflow must use $workflow_ref. Run scripts/sync-shared."
     exit 1
   fi
 fi
