@@ -58,7 +58,7 @@ def build(env):
     name, revision = image['name'], env['PR_REVISION']
     arch = {'X64': 'amd64', 'ARM64': 'arm64'}[env['RUNNER_ARCH']]
     dest = Path(env['PR_DIRECTORY']) / hashlib.sha256(name.encode()).hexdigest()
-    dest.mkdir()
+    dest.mkdir(parents=True)
     # Build tracked inputs only. Neither the synthetic merge SHA nor the later
     # squash SHA is part of the build context.
     with tempfile.TemporaryFile() as context:
