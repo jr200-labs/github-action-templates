@@ -1,0 +1,24 @@
+name: Notify artifact consumer
+description: Dispatch a publication to each repository using separate target-scoped tokens
+inputs:
+  client-id:
+    description: GitHub App client ID
+    required: true
+  private-key:
+    description: GitHub App key
+    required: true
+  target:
+    description: One resolved destination or a JSON array of destinations
+    required: true
+  component:
+    description: Release component
+    required: true
+  version:
+    description: Artifact version
+    required: true
+  source-sha:
+    description: Source commit
+    required: false
+runs:
+  using: node24
+  main: index.cjs

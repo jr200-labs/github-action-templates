@@ -3,6 +3,10 @@ name: template-build-publish-npmjs
 on:
   workflow_call:
     inputs:
+      inline-release:
+        description: A validated single-publisher release without downstream dispatch
+        type: string
+        default: ''
       checkout-ref:
         description: "checkout ref"
         required: false
@@ -43,7 +47,7 @@ on:
         required: true
 
 env:
-  GAT_MANAGED_CACHE: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
+  GAT_MANAGED_CACHE: 'true'
 
 jobs:
   main:
@@ -52,8 +56,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          persist-credentials: false
           ref: ${{ inputs.checkout-ref }}
 
+      - name: Resolve approved repository storage
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        with:
+          local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Resolve Node.js version
         id: node-version
         env:
@@ -211,3 +220,10 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.npmjs_api_token }}
           NPM_CONFIG_USERCONFIG: ${{ github.workspace }}/.npmrc
           PNPM_CONFIG_MINIMUM_RELEASE_AGE: "0"
+
+      - name: Publish the verified single-publisher draft
+        if: inputs.inline-release != ''
+        uses: jr200-labs/github-action-templates/actions/promote-release@master
+        with:
+          releases: ${{ format('[{0}]', inputs.inline-release) }}
+          token: ${{ github.token }}

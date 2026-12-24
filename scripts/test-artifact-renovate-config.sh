@@ -77,4 +77,24 @@ if $root/scripts/resolve-artifact-renovate.sh "$tmpdir/invalid.yaml" docker api 
   exit 1
 fi
 
+# Exercise the actual notification step for no targets, a single target and fan-out.
+mkdir -p "$tmpdir/.github"
+cp "$tmpdir/artifacts.yaml" "$tmpdir/.github/artifacts.yaml"
+ln -s "$root" "$tmpdir/_gha_templates"
+yq -r '.jobs.resolve.steps[] | select(.id == "resolve").run' \
+  "$root/.github/workflows/notify_artifact_published.yaml" > "$tmpdir/resolve.sh"
+(
+  cd "$tmpdir"
+  export COMPONENT=api GITHUB_OUTPUT="$tmpdir/output"
+  PUBLISHER=release bash resolve.sh
+  test ! -s output
+  PUBLISHER="release npm" bash resolve.sh
+  jq -e 'length == 1 and .[0].publisher == "npm"' <<<"$(sed -n 's/^target=//p' output)" >/dev/null
+  : > output
+  PUBLISHER="release npm docker" bash resolve.sh
+  jq -e '[.[].publisher] == ["docker","docker,npm"] and (.[1].dependencies | length == 3)' <<<"$(sed -n 's/^target=//p' output)" >/dev/null
+)
+
+node --test "$root/scripts/test-notify-artifact.cjs"
+
 echo "test-artifact-renovate-config: ok"

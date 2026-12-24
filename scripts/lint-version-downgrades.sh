@@ -14,23 +14,17 @@
 #       or [allow-version-downgrade]
 #
 # Usage:
-#   lint-version-downgrades.sh <base-ref>
+#   lint-version-downgrades.sh <base-sha>
 
 set -euo pipefail
 
-base_ref="${1:-}"
-
-if [[ -z "$base_ref" ]]; then
-  echo "lint-version-downgrades: no base ref provided; skipping" >&2
-  exit 0
-fi
+base_sha="${1:?Expected PR base SHA}"
+git cat-file -e "$base_sha^{commit}"
 
 if ! command -v python3 >/dev/null 2>&1; then
   echo "ERROR: python3 is required" >&2
   exit 2
 fi
-
-git fetch --quiet --no-tags origin "$base_ref"
 
 if [[ -n "${GITHUB_EVENT_PATH:-}" ]] && [[ -f "${GITHUB_EVENT_PATH}" ]] && command -v jq >/dev/null 2>&1; then
   if jq -e '
@@ -42,7 +36,7 @@ if [[ -n "${GITHUB_EVENT_PATH:-}" ]] && [[ -f "${GITHUB_EVENT_PATH}" ]] && comma
   fi
 fi
 
-python3 - "$base_ref" <<'PY'
+python3 - "$base_sha" <<'PY'
 from __future__ import annotations
 
 import pathlib
@@ -50,7 +44,7 @@ import re
 import subprocess
 import sys
 
-BASE_REF = sys.argv[1]
+BASE_SHA = sys.argv[1]
 
 ANNOTATION_RE = re.compile(r"^\s*#\s*renovate:\s+(?P<meta>.+?)\s*$")
 DEP_RE = re.compile(r"(?:^|\s)depName=(?P<dep>\S+)")
@@ -63,7 +57,7 @@ def git(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
 
 
 def changed_dockerfiles() -> list[str]:
-    diff = git("diff", "--name-only", f"origin/{BASE_REF}...HEAD").stdout.splitlines()
+    diff = git("diff", "--name-only", f"{BASE_SHA}...HEAD").stdout.splitlines()
     return [
         path
         for path in diff
@@ -92,7 +86,7 @@ def parse_entries(text: str) -> dict[tuple[str, str], tuple[str, str]]:
 
 
 def load_base_file(path: str) -> str | None:
-    result = git("show", f"origin/{BASE_REF}:{path}", check=False)
+    result = git("show", f"{BASE_SHA}:{path}", check=False)
     if result.returncode != 0:
         return None
     return result.stdout

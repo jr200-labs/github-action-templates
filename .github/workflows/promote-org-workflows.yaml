@@ -1,0 +1,44 @@
+name: Promote workflow channels
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - shared-channel-versions.json
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: promote-org-workflows
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: github.repository == 'jr200-labs/github-action-templates' && github.ref == 'refs/heads/master'
+    runs-on: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+          persist-credentials: false
+
+      - name: Check committed channel pins
+        run: python3 scripts/promote-org-workflows.py --check
+
+      - name: Mint release App token
+        id: app-token
+        uses: actions/create-github-app-token@v3.5.0
+        with:
+          client-id: ${{ vars.INTEGRATION_CLIENT_ID }}
+          private-key: ${{ secrets.INTEGRATION_APP_PRIVATE_KEY }}
+          permission-administration: read
+          permission-contents: write
+          permission-workflows: write
+
+      - name: Promote approved versions
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          RELEASE_APP_ID: ${{ vars.GAT_RELEASE_APP_ID }}
+        run: python3 scripts/promote-org-workflows.py

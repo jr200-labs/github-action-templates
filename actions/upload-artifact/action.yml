@@ -1,0 +1,62 @@
+name: Guarded artifact upload
+description: Authorize against reviewed config and bound a snapshot before transfer
+inputs:
+  name:
+    description: Artifact name
+    required: true
+  path:
+    description: Literal paths, one per line
+    required: true
+  category:
+    description: Storage category
+    required: true
+  required:
+    description: Fail closed for required handoffs
+    default: 'true'
+  retention-days:
+    description: Requested days, capped by repository policy
+    default: '5'
+  if-no-files-found:
+    description: Missing file handling
+    default: error
+outputs:
+  artifact-id:
+    description: Uploaded artifact ID
+    value: ${{ steps.upload.outputs.artifact-id }}
+runs:
+  using: composite
+  steps:
+    - id: policy
+      uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+      with:
+        category: ${{ inputs.category }}
+        upload: 'true'
+        artifact-name: ${{ inputs.name }}
+        required: ${{ inputs.required }}
+    - id: stage
+      if: steps.policy.outputs.allowed == 'true'
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+        CATEGORY: ${{ inputs.category }}
+        PATHS: ${{ inputs.path }}
+        BYTES: ${{ steps.policy.outputs.bytes }}
+        CEILING: ${{ steps.policy.outputs.days }}
+        DAYS: ${{ inputs.retention-days }}
+        MISSING: ${{ inputs.if-no-files-found }}
+      run: python3 -I "$GITHUB_ACTION_PATH/stage.py"
+    - id: upload
+      if: steps.stage.outputs.path != ''
+      uses: actions/upload-artifact@v7
+      with:
+        name: ${{ steps.policy.outputs.artifact-name }}
+        path: ${{ steps.stage.outputs.path }}
+        retention-days: ${{ steps.stage.outputs.days }}
+        overwrite: false
+        if-no-files-found: error
+    - if: always() && steps.stage.outputs.path != ''
+      shell: bash
+      env:
+        STAGED: ${{ steps.stage.outputs.path }}
+      run: |
+        [[ "$STAGED" == "$RUNNER_TEMP"/gat-artifact-* ]] && rm -rf -- "$STAGED"

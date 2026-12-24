@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       publisher:
-        description: Stable publication lane identifier used by artifacts.yaml
+        description: Space-separated publication lanes used by artifacts.yaml
         required: true
         type: string
       component:
@@ -43,8 +43,6 @@ on:
 jobs:
   resolve:
     runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-    outputs:
-      matrix: ${{ steps.resolve.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -64,49 +62,20 @@ jobs:
           COMPONENT: ${{ inputs.component }}
         run: |
           set -euo pipefail
-          matrix=$(_gha_templates/scripts/resolve-artifact-renovate.sh \
-            .github/artifacts.yaml "$PUBLISHER" "$COMPONENT")
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-          echo "Resolved notifications: $matrix"
+          matrix=$(_gha_templates/scripts/resolve-artifact-renovate.sh .github/artifacts.yaml "$PUBLISHER" "$COMPONENT" |
+            jq -c '.include |= map(select(.configured))')
+          targets=$(jq -c '.include' <<<"$matrix")
+          if [[ "$targets" != '[]' ]]; then
+            echo "target=$targets" >> "$GITHUB_OUTPUT"
+          fi
 
-  notify:
-    needs: resolve
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
-    runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-    steps:
-      - name: No Renovate target configured
-        if: matrix.configured == false
-        run: echo "No artifact entry matches publisher=${{ inputs.publisher }} component=${{ inputs.component }}"
-
-      - name: Require dispatch credentials
-        if: matrix.configured == true
-        env:
-          CLIENT_ID: ${{ inputs.dispatch-client-id || vars.RENOVATE_DISPATCH_CLIENT_ID || vars.INTEGRATION_CLIENT_ID }}
-          PRIVATE_KEY: ${{ secrets.dispatch_app_private_key || secrets.integration_app_private_key }}
-        run: |
-          set -euo pipefail
-          [ -n "$CLIENT_ID" ] || { echo "::error::RENOVATE_DISPATCH_CLIENT_ID or INTEGRATION_CLIENT_ID is required"; exit 1; }
-          [ -n "$PRIVATE_KEY" ] || { echo "::error::RENOVATE_DISPATCH_APP_PRIVATE_KEY or INTEGRATION_APP_PRIVATE_KEY is required"; exit 1; }
-
-      - name: Mint target repository token
-        if: matrix.configured == true
-        id: target-token
-        uses: actions/create-github-app-token@v3.5.0
+      - name: Notify downstream repositories
+        if: steps.resolve.outputs.target != ''
+        uses: jr200-labs/github-action-templates/actions/notify-artifact@master
         with:
+          target: ${{ steps.resolve.outputs.target }}
           client-id: ${{ inputs.dispatch-client-id || vars.RENOVATE_DISPATCH_CLIENT_ID || vars.INTEGRATION_CLIENT_ID }}
           private-key: ${{ secrets.dispatch_app_private_key || secrets.integration_app_private_key }}
-          owner: ${{ matrix.target_owner }}
-          repositories: ${{ matrix.target_name }}
-          permission-contents: write
-
-      - name: Dispatch artifact-published
-        if: matrix.configured == true
-        uses: peter-evans/repository-dispatch@v4
-        with:
-          token: ${{ steps.target-token.outputs.token }}
-          repository: ${{ matrix.target_repository }}
-          event-type: artifact-published
-          client-payload: >-
-            {"source_repository":${{ toJSON(github.repository) }},"source_sha":${{ toJSON(inputs.source-sha) }},"component":${{ toJSON(inputs.component) }},"publisher":${{ toJSON(inputs.publisher) }},"artifact":{"type":${{ toJSON(matrix.artifact_type) }},"name":${{ toJSON(matrix.artifact_name) }},"version":${{ toJSON(inputs.version) }}},"dependencies":${{ toJSON(matrix.dependencies) }}}
+          component: ${{ inputs.component }}
+          version: ${{ inputs.version }}
+          source-sha: ${{ inputs.source-sha }}

@@ -2,17 +2,70 @@
 
 Reusable GitHub Actions workflows _and_ canonical caller workflows shared across consumer orgs, including native Swift/Xcode macOS app CI.
 
-## Two halves
+## Configure a repository
 
-- **`.github/workflows/`** — *reusable* workflows (`workflow_call`). Each implements one piece of CI/release machinery. Consumer repos call these via `uses:`.
-- **`consumers/`** — *caller* workflows. Each consuming repo declares groups in `.github/.shared-config.yaml`; `scripts/sync-shared` installs the matching caller files into `.github/workflows/`. Files are copied verbatim except for the repository-derived Renovate cron described below. A `drift-check` job in the `hygiene` group fails CI on any divergence. **Don't hand-author caller workflows.** See [AGENTS.md](AGENTS.md) for the full pattern.
+Edit `.github/.shared-config.yaml` in the consumer. Choose a published
+`shared-vX.Y.Z` tag for `ref`. Replace the example version below with that tag.
 
-Consumer repos should pin `.github/.shared-config.yaml` to a `shared-vX.Y.Z`
-tag via `ref:`. Renovate tracks that pin and opens dedicated update PRs, so
-shared workflow drift does not ride along with unrelated feature changes.
-GAT releases the next `shared-vX.Y.Z` tag automatically when canonical
-consumer workflows or shared files change on `master`, including a GitHub
-Release with generated notes.
+```yaml
+ref: shared-v1.2.3
+workflows: [hygiene, python, release]
+```
+
+Run `./scripts/sync-shared` and `./scripts/sync-shared --check`. Commit the
+configuration, generated callers and any updated release configuration together.
+The tag pins generated callers, nested shared actions and helper scripts.
+Renovate proposes later tag updates. Editing `master` alone leaves pinned consumers unchanged.
+
+| Task | Where to change it |
+|---|---|
+| Run checks on a PR | [One lint job](#one-lint-job-per-pull-request) runs by default with `hygiene`. Use `lint` only for overrides. |
+| Choose a runner | [Runner profiles](#switching-runner-fleets) select the fleet for new runs. |
+| Allow an upload | [Storage settings](docs/storage.md) grant individual categories on the default branch. The default is off. |
+| Publish a version | [Draft releases](#draft-releases-and-recovery) wait for required publishers and asset verification. |
+
+### Migrate existing consumers
+
+Use one shared tag across the migration. Remove `consolidate-hygiene` and move
+any `hygiene-checks.version-downgrades` value to `lint.version-downgrades`.
+Run sync and check as above. Sync removes retired generated callers. Review
+`bespoke_*.yaml` for duplicate checks because sync preserves these files.
+Require `commitlint / commitlint` for hygiene and remove separate hygiene
+requirements in the same change. Keep unrelated build and test requirements.
+
+Template maintainers edit `consumers/` for generated files and
+`.github/workflows/` for reusable jobs. See [AGENTS.md](AGENTS.md) for checks.
+
+### Shared workflow channels
+
+[Channel version pins](shared-channel-versions.json) record the published
+release each numbered channel follows. Renovate opens a separate PR for each
+channel. **Promote workflow channels** runs after a change to that file merges
+and moves the protected branches. Consumer workflows pick up the new version
+on their next run. Organization assignments belong in private configuration.
+
+Use a channel for the shared runtime version and an exact release for the
+generated files. Choose a `caller-ref` that supports channel refs.
+
+```yaml
+ref: org-channel-2
+caller-ref: shared-vX.Y.Z
+workflows: [hygiene]
+```
+
+`caller-ref` keeps generated callers and vendored scripts stable when a channel
+moves. Update it when generated files need to change. Docker CI and image
+publishing also use this exact release for staging registry authentication.
+A repository that needs its own version can set `ref: shared-vX.Y.Z` and omit
+`caller-ref`. Renovate can still bump that exact pin.
+
+Before the first promotion, apply the `gat-org-promotion` branch ruleset to
+`org-channel-1`, `org-channel-2` and `org-channel-3`. Require the release App
+for branch creation, updates and deletion. Run **Promote workflow channels**
+on `master` to retry the versions in the merged file. The refs must exist
+before consumer workflows start using them.
+
+### Renovate scheduling
 
 Daily Renovate runs are spread across 16:01–16:59 UTC (01:01–01:59 JST).
 `sync-shared` hashes the lowercase `owner/repo` identity with POSIX `cksum`
@@ -41,12 +94,54 @@ from the target branch even when release notes are unchanged. Consumers inherit
 this policy when they adopt the corresponding shared ref and regenerate their
 committed configuration; no repository-local override is needed.
 
-The single `macos-app` workflow validates ordinary code PRs and publishes releases.
-Release Please version-bump PRs run full verification and retain an immutable
-app archive. The release dispatch promotes that archive only when its complete
-Git tree matches the tag, signs the update feed on macOS when configured, and
-publishes from the default fleet. It runs no build or test commands. Manual runs
-publish when `publish-release` is true; validation-only manual runs prepare proof.
+### Draft releases and recovery
+
+Adopt the shared ref and run `scripts/sync-shared`. Commit the generated
+workflows and release configuration together. The `release` group sets
+`draft` and `force-tag-creation` so tags remain available to builds and Go
+consumers while GitHub keeps the previous published release visible.
+
+Sync generates `release-artifacts.yaml` from the installed publishers.
+Each component has its own draft. Before publishing, the workflow checks the
+release SHA, tag, draft ID, selected publisher results and required assets.
+
+Tag-only releases without a catalog finish inside Release Please. An eligible
+single publisher can finish on its own runner. Multiple publishers, Docker
+matrices and downstream notifications use a completion job. After publication,
+that job sends up to two notifications at a time on the same runner, grouping
+dependencies by destination. If notification delivery fails, the release stays
+published. Check which destinations received the event before retrying.
+
+In multi-package repositories, repository-wide publishers such as npm and
+PyPI default to the root package. For a different owner or a repository
+without a root package, map each publisher to its Release Please path in
+.github/.shared-config.yaml. Cargo and Docker can select multiple packages.
+
+```yaml
+release-publishers:
+  npm: [web]
+  pypi: [client]
+  cargo: [crates/server, crates/worker]
+  docker: [crates/server]
+```
+
+Registry writes and Git tags can be visible before
+GitHub publication.
+
+Use **Re-run failed jobs** on the release-please run to preserve successful
+publishers. A failed or cancelled publisher leaves its release in draft.
+Dispatching release-please at a tag replays all publishers for that tag.
+Check registry state before a full replay because some registries reject
+duplicate versions. Custom publishers that listened for the old
+`release-published` dispatch need a workflow call in the release graph.
+
+### macOS releases
+
+The `macos-app` workflow runs read-only validation on PRs. A trusted release
+checks the draft ID and the tagged commit on the default branch before running
+project code. Portable checks, native verification, packaging, feed signing
+and verified release uploads share one Mac and one checkout. No Actions
+artifact transfer, identity service or signing secret is needed on PRs.
 Shared sync removes the retired `publish-macos-app` caller on upgrade.
 
 The reusable workflow runs the provider's `macos-package` action so execution
@@ -65,13 +160,13 @@ queue time. A queue request belongs to its running Actions process, and does
 not resume after that process ends. Existing test and cleanup budgets remain
 unchanged.
 
-See [release preparation and artifact promotion](docs/macos-release-reuse.md).
-Publication and its retries reuse five-day artifacts; missing proof fails clearly
-instead of implicitly rebuilding or repeating verification.
+A release retry rebuilds the tagged source on the trusted Mac. If an existing draft
+asset differs from the new build, publication stops. Inspect the draft before
+retrying. See [the macOS release contract](docs/macos-release-reuse.md).
 
 ## Merge Policy
 
-Consumer organizations can enforce default-branch protection centrally: rulesets require PRs, repo settings disable auto-merge by default + enable branch auto-delete, and the `lint-no-auto-merge` workflow in `hygiene` fails CI if any caller workflow invokes `gh pr merge`, `--auto-merge`, or `gh pr review --approve`. Shared-ref auto-merge guardrails live in config for a future opt-in, but the feature is currently disabled.
+Consumer organizations can enforce default-branch protection centrally: rulesets require PRs, repo settings disable auto-merge by default + enable branch auto-delete, and the auto-merge check in `hygiene` fails CI if any caller workflow invokes `gh pr merge`, `--auto-merge`, or `gh pr review --approve`. Shared-ref auto-merge guardrails live in config for a future opt-in, but the feature is currently disabled.
 
 ## Important
 
@@ -86,57 +181,83 @@ and other issues that are poorly documented upstream.
 - [GitHub: Reusing Workflows](https://docs.github.com/en/actions/sharing-automations/reusing-workflows)
 - [GitHub: Accessing Workflows](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#allowing-access-to-components-in-a-private-repository)
 
-### Consolidated PR hygiene
+### Runner reuse
 
-After syncing to a shared ref that supports consolidation, set
-`consolidate-hygiene: true` in `.github/.shared-config.yaml` and run
-`scripts/sync-shared`. The `hygiene` group runs commit validation, PR metadata,
-Docker pin downgrades, auto-merge policy, runner and artifact policy, and
-shared workflow drift in the same job and reports each result.
+Node CI runs integration scripts in the unit job by default. Set
+`config.ci_inline_integration` to `false` in package.json for a clean runner.
+External integration still takes precedence. Bundle checks reuse the build,
+and selecting both Node groups produces one `ci-node` caller. Docker CI
+checks Rust formatting in the existing image verification step. Repositories
+requiring the old size-limit, integration or rust-format checks should move
+those requirements to the corresponding unit or image check during adoption.
 
-The job keeps the `commitlint / commitlint` check name. Before enabling
-consolidation, confirm branch protection only requires that check for hygiene,
-or move the other hygiene requirements to it. Repositories using the separate
-check names can continue using the existing callers during rollout.
+### One lint job per pull request
 
-The consolidated job runs applicable checks by default. To skip the Docker
-pin downgrade check, set the following in the shared configuration on the base
-branch.
+Select the hygiene group in the repository's shared configuration and run
+`scripts/sync-shared`. It installs `lint.yaml` and removes retired generated callers.
+Require `commitlint / commitlint` for hygiene. The optional `lint` mapping
+selects individual checks. Omit it to use the group defaults.
+
+For a small repository, select the hygiene group and set
+`lint: {project: true}` to run `bash -euo pipefail scripts/ci-check` on the
+same runner after mandatory checks. Use this for quick, unprivileged tests
+on trusted runners. No publish credentials are passed. Keep installation
+and test commands in the repository, with a 15-minute limit. Existing
+language workflows remain independent. Remove a redundant group only
+after checking its required status, coverage and push triggers.
+
+The job checks out the consumer once. Independent policy scripts run two at a time
+with separate logs and timings. Checks continue after an earlier failure. Any failure fails the job. Commits,
+PR title and metadata, auto-merge policy, runner profiles, artifact retention
+and generated workflow drift are mandatory. Scheduled maintenance runs separately.
 
 ```yaml
-consolidate-hygiene: true
-hygiene-checks:
-  version-downgrades: false
+workflows: [hygiene, python, docker, release]
+lint:
+  version-downgrades: true
+  dockerfile: true
+  ruff: true
+  release-please: true
 ```
 
-Conventional commits, PR metadata, workflow policies, and shared drift are
-always checked on pull requests. Scheduled hygiene workflows and
-language-specific lint in language CI continue to use their existing triggers.
+These four flags are optional booleans. Version downgrade checks default on.
+Docker groups enable recursive Hadolint, Python enables Ruff lint and format,
+and the release group or a release configuration enables Release Please lint.
+Ruff uses the version in `uv.lock` when available. Language jobs keep checks
+that need installed project dependencies, including ESLint, mypy and Go lint.
+Go, Python and Node callers delegate release configuration checks on PRs,
+and the Python caller delegates Ruff.
+
+A PR cannot switch off a check enabled on its base. Newly enabled Docker,
+Ruff and release checks run on the migration PR. Version downgrade policy
+comes from the base commit.
 
 ### Managed cache policy
 
-Set the Actions variable `GAT_MANAGED_CACHE=true` once for all
-participating repositories.
-The policy remains active when a builder or cache is unavailable.
+Shared CI denies GitHub Actions storage by default on every runner profile.
+See [the storage contract](docs/storage.md) for reviewed repository exceptions.
+`GAT_MANAGED_CACHE=true` and a configured Zot staging registry can further restrict cache transfers.
+Changing runner profiles never grants storage permission.
 
 Keep compiler outputs in Bazel and layers in BuildKit. Rust Docker releases
 stage the tested image and receipt in Zot and copy only the final image to
 GHCR. Standalone crates publish directly with Cargo. Renovate keeps its cache
 inside the job, so scheduled runs may perform more upstream lookups.
-Shared workflows skip GitHub cache transfers, diagnostic archives, Docker
-records and intermediate Actions artifacts. The macOS release workflow
-requires an artifact handoff for signing and fails explicitly in this mode.
+Use job summaries and local files by default. Benchmark archives require the
+`benchmarks` category even when cache transfers are enabled. Mac release files
+stay on the trusted runner until final release upload.
 
-Both hygiene paths check workflow YAML and local composite actions for known
+The lint job checks workflow YAML and local composite actions for known
 storage actions, implicit caches and Docker cache exports. Run the check locally
-with `GAT_MANAGED_CACHE=true uv run --script scripts/lint-artifact-retention.py`.
+from the templates checkout with
+`GITHUB_REPOSITORY=jr200-labs/github-action-templates uv run --script scripts/lint-artifact-retention.py`.
 The check cannot inspect arbitrary third-party code or prevent an API call in
 a separate script. Require the hygiene check before merging and keep workflow
 pins current. Existing caches and artifacts retain their expiry dates.
 
 ### Artifact retention
 
-Artifact retention is capped at five days. The universal runner-policy check also scans every consumer workflow and local composite action, including bespoke workflows, and rejects implicit or longer artifact retention and uncapped Buildx records. The `hygiene` group installs scheduled cleanup of artifacts older than five days from completed runs; manual runs default to a dry run. GitHub organization/repository retention settings must also be reconciled: workflow changes do not alter existing artifacts or erase already accrued storage billing. Release assets belong in releases rather than PR workflow artifacts.
+Artifact retention is capped at five days. The shared lint job scans every consumer workflow and local composite action, including bespoke workflows, and rejects implicit or longer artifact retention and uncapped Buildx records. The `hygiene` group installs scheduled cleanup of artifacts older than five days from completed runs; manual runs default to a dry run. GitHub organization/repository retention settings must also be reconciled: workflow changes do not alter existing artifacts or erase already accrued storage billing. Release assets belong in releases rather than PR workflow artifacts.
 
 The `release` group installs daily release-asset cleanup. Superseded assets expire after 14 days; the current release, the newest stable and prerelease for each versioned component, drafts, immutable releases, and explicitly protected tags are preserved. Release records and Git tags remain. Add versions still needed by deployments or other projects to `.github/release-asset-retention.json`, for example `{"protected_tags": ["v1.2.3"]}`. Unknown non-versioned tag families are preserved conservatively. Manual runs default to dry run. This release-asset cleanup is separate from Actions storage billing and its five-day artifact ceiling.
 
@@ -265,6 +386,20 @@ The runner supports conventional main-workspace rust_test targets with
 default arguments and standard size timeouts. Check parity for new consumers.
 Put custom command lines, services and ignored tests in the integration stage.
 
+The runner profile determines how Rust images reach the publisher. Use the
+same runner type for verification and publication. Set `DOCKER_IMAGE_PLATFORMS`
+to the single native platform, such as `linux/amd64`.
+
+GitHub-hosted runners use a per-job builder and GHCR. Verification works
+without storage. To promote tested OCI layouts and proofs on hosted runners,
+approve storage.docker-images with enough space for the full snapshot.
+Actions cache transfers require separate storage.cache approval. The publisher selects
+a successful push for the release SHA and downloads its exact run attempt.
+It checks each image identity, transfers the verified digest to GHCR and
+passes it to the existing release publisher. If the artifact has expired,
+rerun all jobs on that original push before retrying publication.
+
+Self-hosted runners use Zot for Rust images.
 Set `ci-managed-buildkit: true` in `.github/images.yaml` to require the shared
 builder for same-repository PRs, branch dispatches and default-branch pushes.
 Missing runner configuration or a failed connection stops verification. Check
@@ -410,13 +545,11 @@ identities or raw run logs into PRs or comments.
 
 App packaging config accepts an optional `portable` argv, for example
 `["uv", "run", "--locked", "python", "scripts/check-portable.py"]`. The shared
-workflow runs it on the configured default fleet before allocating a macOS job.
-The optional `setup_uv` setting applies to both jobs. Failure prevents native
-allocation; successful preflight passes the checkout SHA as
-`MACOS_PORTABLE_COMMIT`. A consumer may omit repeated portable checks only after
-validating that SHA against its own checkout. Verification receipts and immutable release archives cross jobs as checked
-workflow artifacts; mutable build work stays on the native runner. Consumers without `portable` keep their normal
-build command and receive an empty verification SHA.
+workflow runs it on the default Linux runner before requesting a Mac for PR
+or manual validation. Only the verified commit ID crosses runners. A Mac
+checks that ID against HEAD before reusing the result. Sync skips the Linux
+job for apps without portable checks. Trusted publication verifies the actual
+tag in one Mac workspace and uploads only final release assets.
 
 Provisioned full Apple verifiers own their execution deadlines after admission.
 Their Actions job/step lifetime allows up to six hours for queueing and execution;
@@ -470,21 +603,51 @@ app workflow.
   on phase completion and preserve XCTest's case output. Run it even on test
   failure to report incomplete phases. Optional budget inputs make missing or
   over-budget evidence fail the check.
-- `retain-ios-evidence` is an explicit five-day diagnostic or review upload.
-  Call it only for evidence that needs to be downloaded. Supply specific file
-  checkout-relative paths, including files under the hidden `.build` directory.
-  The action totals the files before transfer and skips the upload with a warning
-  above 10 MiB. Set the repository Actions variable `ACTIONS_EVIDENCE_MAX_MIB`
-  to a positive whole number to override the limit. The limit uses uncompressed
-  bytes and applies to each upload through this action.
+- Keep iOS diagnostics on disk by default. `retain-ios-evidence` requests an
+  optional upload only for selected files. It requires the `diagnostics` grant.
+  The local size check defaults to 10 MiB. `ACTIONS_EVIDENCE_MAX_MIB` changes
+  that check only. The [storage policy](docs/storage.md) still enforces the
+  repository allowance, per-upload size and retention limits.
+
+### Switching runner fleets
+
+`RUNNER_PROFILES` maps profile names to registered labels for `default`,
+`heavy` and `macos` jobs. Set `RUNNER_PROFILE` to one of the declared names
+and start a fresh run. For example, an organization with `hosted` and
+`self-hosted` can switch between them without editing workflow files.
+A repository override shadows the organization variable. Restrict local
+runners to trusted code. Both fleets depend on GitHub Actions scheduling.
+
+When enforcing `.github/runner-policy.json`, use a `profiles` map matching
+the approved fleets. A single pinned profile prevents switching. Confirm the
+target fleet has the required services and secrets. Complete a release on
+the fleet that verified it, or repeat verification at the exact SHA.
+Switching never grants storage access.
+
+### Same-runner checks
+
+Node runs lint and unit tests together before building. Python shares one
+synced environment between mypy and pytest. Go overlaps lint and tests on
+managed caches and keeps the lint action for runners using its remote cache.
+Set the Actions variable GAT_CHECK_WORKERS to 1 for projects whose commands
+modify the same files. The default is 2, with a maximum of 4 and a further
+limit from CPU affinity. Each batch reports individual outcomes, durations
+and elapsed time. Compare those summaries alongside job queue times when
+tuning a pool.
+
+Use actions/run-checks for independent commands with trusted argument arrays.
+Keep builds, publishing, shared environment changes and actions that need
+other steps' outputs in ordinary ordered steps.
 
 ### Parallel image checks on one runner
 
 Set `ci-workspace-check: [./scripts/check-workspace]` in `.github/images.yaml` to run a repository command once alongside image verification on the same runner. The job requires both the workspace check and all image checks to pass.
 
 Set `ci-image-parallelism: 2` in `.github/images.yaml` to build and smoke
-up to two catalog entries concurrently inside the Docker CI job. The default
-is one. Each entry retains its own image tag, layer-cache directory and smoke
+up to two catalog entries concurrently inside the Docker CI job. Without an
+override, independent image checks use two workers on Linux with at least
+four available CPUs and 8 GiB available memory, accounting for cgroup v2
+limits. Unknown capacity or a concurrent workspace check defaults to one. Each entry retains its own image tag, layer-cache directory and smoke
 command. Any failed build or assertion fails the job.
 
 In `.github/.shared-config.yaml`, set `docker-ci-ghcr-read: true` for private
@@ -524,8 +687,8 @@ The main script sees `GAT_INTEGRATION_SMOKE_PASSED=true` when the smoke
 script succeeds and can omit those same cases. `GAT_INTEGRATION_EVENT` identifies the
 trigger, and `GAT_INTEGRATION_SELECTION` carries the optional manual
 selection as data. Write failure evidence to `GAT_INTEGRATION_ARTIFACTS`;
-CI retains that directory for five days on failure. The job has a 25-minute
-timeout.
+the job uploads it on failure only with a `test-reports` grant. Approved
+retention is one day by default and at most five days. The job has a 25-minute timeout.
 
 ### Published image pins
 
@@ -550,3 +713,7 @@ release dispatch packages that tag as X.Y.Z and publishes to
 `oci://ghcr.io/<owner>/charts/<name>` using the workflow token. The manual
 trigger accepts the same stable release tag. For public consumers, enable
 public visibility on the package and verify an anonymous pull.
+
+## Apple runners
+
+Start each native Mac job with `actions/check-apple-runner`. The job requires native arm64, macOS 27+ and selected Xcode 27+. The hosted profile uses `xcode-27`. Scotty stays on `whengas-macos` and needs local OS and Xcode updates. Set `require-ios-runtime` for simulator tests where the caller delegates destination selection. The scheme resolver still checks compatibility. Keep portable work on Linux.

@@ -13,9 +13,35 @@ runs:
   steps:
     - id: eligible
       shell: bash
-      run: python3 "$GITHUB_ACTION_PATH/promote.py" eligible
+      env:
+        GAT_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        if [[ "$GAT_RUNNER_ENVIRONMENT" == github-hosted && -f .github/images.yaml ]] &&
+           yq -e 'has("rust")' .github/images.yaml >/dev/null; then
+          if [[ "${GAT_ALLOW_DOCKER_IMAGES:-}" != true ]]; then
+            echo "::error::Hosted publication requires approved storage.docker-images or a verified local release."
+            exit 1
+          fi
+          python3 "$GITHUB_ACTION_PATH/promote.py" artifact
+        else
+          python3 "$GITHUB_ACTION_PATH/promote.py" eligible
+        fi
+    - uses: jr200-labs/github-action-templates/actions/download-artifact@master
+      if: env.GAT_ALLOW_DOCKER_IMAGES == 'true' && steps.eligible.outputs.run-id != ''
+      with:
+        category: docker-images
+        run-id: ${{ steps.eligible.outputs.run-id }}
+        name: docker-verified-${{ env.RELEASE_SHA }}-${{ steps.eligible.outputs.attempt }}
+        path: ${{ runner.temp }}/verified-images
+    - uses: docker/login-action@v4
+      if: steps.eligible.outputs.run-id != ''
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
     - uses: oras-project/setup-oras@v2
-      if: steps.eligible.outputs.value == 'true'
+      if: steps.eligible.outputs.value == 'true' || steps.eligible.outputs.run-id != ''
     - uses: jr200-labs/github-action-templates/actions/zot-release-login@master
       if: steps.eligible.outputs.value == 'true' && env.DOCKER_STAGING_OIDC == 'true'
       with:
@@ -38,9 +64,10 @@ runs:
         echo "::error::Zot reader authentication is required. Configure workload identity or the staging reader credentials."
         exit 1
     - id: promote
-      if: steps.eligible.outputs.value == 'true'
+      if: steps.eligible.outputs.value == 'true' || steps.eligible.outputs.run-id != ''
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
+        GAT_VERIFIED_DIRECTORY: ${{ steps.eligible.outputs.run-id != '' && format('{0}/verified-images', runner.temp) || '' }}
         GAT_DOCKER_STAGING_REGISTRY: ${{ env.DOCKER_STAGING_REGISTRY }}
       run: python3 "$GITHUB_ACTION_PATH/promote.py"

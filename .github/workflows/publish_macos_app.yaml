@@ -2,12 +2,15 @@ name: template-publish-macos-app
 on:
   workflow_call:
     outputs:
+      assets:
+        description: Verified asset digests for promotion
+        value: ${{ jobs.publish.outputs.assets }}
       artifact:
         description: Published artifact basename
-        value: ${{ jobs.resolve.outputs.artifact }}
+        value: ${{ jobs.publish.outputs.artifact }}
       appcast:
         description: Published appcast filename
-        value: ${{ jobs.resolve.outputs.appcast }}
+        value: ${{ jobs.publish.outputs.appcast }}
     inputs:
       config-path:
         type: string
@@ -18,50 +21,45 @@ on:
       release-id:
         type: string
         default: ""
+      release-sha:
+        type: string
+        default: ''
+      defer-publication:
+        type: boolean
+        default: false
       generate-appcast:
         type: boolean
         default: true
       runner:
-        description: macOS runner used only for Sparkle signing
+        description: macOS runner for the trusted release
         type: string
         default: ""
     secrets:
       SPARKLE_EDDSA_PRIVATE_KEY:
         required: false
-env:
-  GAT_MANAGED_CACHE: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
 
 jobs:
-  resolve:
-    runs-on: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-    # Wait on existing preparation without occupying a native runner. The resolver
-    # bounds that wait to 350 minutes, leaving time to validate/download/promote.
+  publish:
+    runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].macos }}
     timeout-minutes: 360
     outputs:
-      artifact-id: ${{ steps.candidate.outputs.artifact-id }}
-      producer-run: ${{ steps.candidate.outputs.producer-run }}
-      release-id: ${{ steps.release.outputs.release-id }}
-      artifact: ${{ steps.config.outputs.artifact }}
-      appcast: ${{ inputs.generate-appcast && steps.config.outputs.appcast || '' }}
-      setup-uv: ${{ steps.config.outputs.setup_uv }}
-      bundle-name: ${{ format('macos-promoted-{0}-{1}', github.run_id, github.run_attempt) }}
-      archive-sha256: ${{ steps.promoted.outputs.archive-sha256 }}
-      checksum-sha256: ${{ steps.promoted.outputs.checksum-sha256 }}
+      assets: ${{ steps.attach.outputs.assets }}
+      artifact: ${{ steps.prepare.outputs.artifact }}
+      appcast: ${{ inputs.generate-appcast && steps.prepare.outputs.appcast || '' }}
+    env:
+      MACOS_PACKAGE_RELEASE_ASSETS: 'true'
+      UV_MANAGED_PYTHON: 'true'
     steps:
-      - name: Require artifact handoff for macOS publishing
-        if: env.GAT_MANAGED_CACHE == 'true'
-        run: |
-          echo "::error::This release requires GitHub Actions artifacts, disabled by managed cache policy."
-          exit 1
-      - uses: actions/checkout@v7
-        with:
-          ref: refs/tags/${{ inputs.release-tag }}
-          persist-credentials: false
-      - name: Read publication configuration
-        id: config
+      - name: Require a trusted release invocation
         env:
-          APP_CONFIG: ${{ inputs.config-path }}
-        run: python3 .shared/package-macos-app.py metadata --config "$APP_CONFIG" >> "$GITHUB_OUTPUT"
+          TAG: ${{ inputs.release-tag }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" =~ ^(push|workflow_dispatch|repository_dispatch)$ ]]
+          [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]
+          [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" || "$GITHUB_REF" == "refs/tags/$TAG" ]]
       - name: Resolve immutable draft release identity
         id: release
         uses: jr200-labs/github-action-templates/actions/macos-release@master
@@ -71,62 +69,32 @@ jobs:
           token: ${{ github.token }}
           release-tag: ${{ inputs.release-tag }}
           release-id: ${{ inputs.release-id }}
-      - name: Resolve successful full-verification artifact
-        id: candidate
-        uses: jr200-labs/github-action-templates/actions/macos-release-candidate@master
-        with:
-          mode: resolve
-          config: ${{ inputs.config-path }}
-          release-tag: ${{ inputs.release-tag }}
-          token: ${{ github.token }}
-      - name: Download fully verified candidate
-        if: env.GAT_MANAGED_CACHE == 'false'
-        uses: actions/download-artifact@v8
-        with:
-          artifact-ids: ${{ steps.candidate.outputs.artifact-id }}
-          run-id: ${{ steps.candidate.outputs.producer-run }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/macos-candidate
-          merge-multiple: true
-      - name: Validate and promote verified bytes
-        id: promoted
-        uses: jr200-labs/github-action-templates/actions/macos-release-candidate@master
-        with:
-          mode: promote
-          config: ${{ inputs.config-path }}
-          release-tag: ${{ inputs.release-tag }}
-          artifact-id: ${{ steps.candidate.outputs.artifact-id }}
-          token: ${{ github.token }}
-      - name: Retain publication input for isolated Sparkle signing
-        if: env.GAT_MANAGED_CACHE == 'false' && inputs.generate-appcast && steps.config.outputs.appcast != ''
-        uses: actions/upload-artifact@v7
-        with:
-          name: ${{ format('macos-promoted-{0}-{1}', github.run_id, github.run_attempt) }}
-          path: ${{ runner.temp }}/macos-release
-          if-no-files-found: error
-          retention-days: 5
-          overwrite: false
-  sign:
-    needs: resolve
-    if: needs.resolve.outputs.appcast != ''
-    runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].macos }}
-    timeout-minutes: 10
-    steps:
       - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ inputs.release-tag }}
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.4.2
+          fetch-depth: 0
+      - id: source
+        name: Require the tagged commit on the default branch before running project code
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          EXPECTED: ${{ inputs.release-sha }}
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor HEAD "refs/remotes/origin/$DEFAULT_BRANCH"
+          [[ -z "$EXPECTED" || "$EXPECTED" == "$(git rev-parse HEAD)" ]]
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: jr200-labs/github-action-templates/actions/check-apple-runner@master
+      - id: prepare
+        uses: jr200-labs/github-action-templates/actions/macos-prepare@master
         with:
-          enable-cache: ${{ env.GAT_MANAGED_CACHE == 'true' && 'false' || 'auto' }}
-        if: needs.resolve.outputs.setup-uv == 'true'
-      - name: Download promoted publication input
-        if: env.GAT_MANAGED_CACHE == 'false'
-        uses: actions/download-artifact@v8
-        with:
-          name: ${{ needs.resolve.outputs.bundle-name }}
-          path: ${{ runner.temp }}/macos-release
+          config-path: ${{ inputs.config-path }}
+          release-tag: ${{ inputs.release-tag }}
+      - name: Record verified archive before generating the feed
+        working-directory: ${{ runner.temp }}/macos-release
+        run: shasum -a 256 ./*.zip ./*.sha256 > "$RUNNER_TEMP/macos-digests"
       - name: Generate signed Sparkle appcast
+        if: inputs.generate-appcast && steps.prepare.outputs.appcast != ''
         env:
           APP_CONFIG: ${{ inputs.config-path }}
           RELEASE_TAG: ${{ inputs.release-tag }}
@@ -134,98 +102,20 @@ jobs:
         run: |
           test -n "$SPARKLE_EDDSA_PRIVATE_KEY"
           python3 .shared/package-macos-app.py appcast --config "$APP_CONFIG" --release-tag "$RELEASE_TAG" --repository "$GITHUB_REPOSITORY" --output "$RUNNER_TEMP/macos-release"
-      - name: Seal publication bytes
-        uses: jr200-labs/github-action-templates/actions/macos-release-candidate@master
-        with:
-          mode: seal-publication
-          config: ${{ inputs.config-path }}
-          release-tag: ${{ inputs.release-tag }}
-          appcast: ${{ needs.resolve.outputs.appcast }}
-      - name: Retain signed appcast and publication proof
-        if: env.GAT_MANAGED_CACHE == 'false'
-        uses: actions/upload-artifact@v7
-        with:
-          name: ${{ format('macos-appcast-{0}-{1}', github.run_id, github.run_attempt) }}
-          path: |
-            ${{ runner.temp }}/macos-release/${{ needs.resolve.outputs.appcast }}
-            ${{ runner.temp }}/macos-release/publication.json
-          if-no-files-found: error
-          retention-days: 5
-          overwrite: false
-    permissions:
-      contents: read
-    outputs:
-      appcast-artifact: ${{ format('macos-appcast-{0}-{1}', github.run_id, github.run_attempt) }}
-  publish:
-    needs:
-      - resolve
-      - sign
-    if: always() && needs.resolve.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped')
-    runs-on: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: refs/tags/${{ inputs.release-tag }}
-          persist-credentials: false
-      - name: Download original verified candidate
-        if: env.GAT_MANAGED_CACHE == 'false'
-        uses: actions/download-artifact@v8
-        with:
-          artifact-ids: ${{ needs.resolve.outputs.artifact-id }}
-          run-id: ${{ needs.resolve.outputs.producer-run }}
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/macos-candidate
-          merge-multiple: true
-      - name: Validate candidate for this job
-        uses: jr200-labs/github-action-templates/actions/macos-release-candidate@master
-        with:
-          mode: promote
-          config: ${{ inputs.config-path }}
-          release-tag: ${{ inputs.release-tag }}
-          artifact-id: ${{ needs.resolve.outputs.artifact-id }}
-          token: ${{ github.token }}
-      - name: Download signed appcast and publication proof
-        if: env.GAT_MANAGED_CACHE == 'false' && needs.sign.result == 'success'
-        uses: actions/download-artifact@v8
-        with:
-          name: ${{ needs.sign.outputs.appcast-artifact }}
-          path: ${{ runner.temp }}/macos-appcast
-      - name: Assemble signed publication files
-        if: needs.sign.result == 'success'
-        env:
-          APPCAST: ${{ needs.resolve.outputs.appcast }}
-        run: |
-          set -euo pipefail
-          mv -- "$RUNNER_TEMP/macos-appcast/$APPCAST" "$RUNNER_TEMP/macos-release/"
-          mv -- "$RUNNER_TEMP/macos-appcast/publication.json" "$RUNNER_TEMP/macos-release/"
-          rm -- "$RUNNER_TEMP/macos-release/release-proof.json"
-      - name: Seal unsigned publication bytes
-        if: needs.sign.result == 'skipped'
-        uses: jr200-labs/github-action-templates/actions/macos-release-candidate@master
-        with:
-          mode: seal-publication
-          config: ${{ inputs.config-path }}
-          release-tag: ${{ inputs.release-tag }}
-      - name: Check publication provenance and bytes
-        uses: jr200-labs/github-action-templates/actions/macos-release-candidate@master
-        with:
-          mode: check-publication
-          config: ${{ inputs.config-path }}
-          release-tag: ${{ inputs.release-tag }}
-          appcast: ${{ needs.resolve.outputs.appcast }}
-          artifact-id: ${{ needs.resolve.outputs.artifact-id }}
-          token: ${{ github.token }}
-          archive-sha256: ${{ needs.resolve.outputs.archive-sha256 }}
-          checksum-sha256: ${{ needs.resolve.outputs.checksum-sha256 }}
+      - name: Check verified archive after feed generation
+        working-directory: ${{ runner.temp }}/macos-release
+        run: shasum -a 256 -c "$RUNNER_TEMP/macos-digests"
       - name: Verify and attach release assets
+        id: attach
         uses: jr200-labs/github-action-templates/actions/macos-release@master
         with:
           mode: publish
+          release-sha: ${{ steps.source.outputs.sha }}
+          defer-publication: ${{ inputs.defer-publication }}
           repository: ${{ github.repository }}
           token: ${{ github.token }}
           release-tag: ${{ inputs.release-tag }}
-          release-id: ${{ needs.resolve.outputs.release-id }}
+          release-id: ${{ steps.release.outputs.release-id }}
           output: ${{ runner.temp }}/macos-release
-          artifact: ${{ needs.resolve.outputs.artifact }}
-          appcast: ${{ needs.resolve.outputs.appcast }}
+          artifact: ${{ steps.prepare.outputs.artifact }}
+          appcast: ${{ inputs.generate-appcast && steps.prepare.outputs.appcast || '' }}

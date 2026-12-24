@@ -1,0 +1,71 @@
+name: template-finish-release
+
+on:
+  workflow_call:
+    inputs:
+      assets:
+        description: Verified macOS asset digests
+        type: string
+        default: ''
+      release:
+        required: true
+        description: Planned release and downstream targets
+        type: string
+      results:
+        type: string
+        default: '{}'
+      runner:
+        description: Runner label
+        required: false
+        type: string
+        default: ''
+    secrets:
+      dispatch_app_private_key:
+        required: false
+      integration_app_private_key:
+        required: false
+
+jobs:
+  finish:
+    runs-on: ${{ inputs.runner || fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
+    steps:
+      - name: Verify every selected publisher succeeded
+        id: verify
+        env:
+          RESULTS: ${{ inputs.results }}
+          RELEASE: ${{ inputs.release }}
+        run: |
+          set -euo pipefail
+          jq -e --argjson jobs "$RESULTS" '
+            (.publishers | type == "array") and
+            all(.publishers[]; $jobs[.].result == "success")
+          ' <<<"$RELEASE" >/dev/null
+          targets=$(jq -c '.targets // []' <<<"$RELEASE")
+          if [[ "$targets" != '[]' ]]; then
+            echo "target=$targets" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Mint release token
+        id: release-token
+        uses: actions/create-github-app-token@v3.5.0
+        with:
+          client-id: ${{ vars.INTEGRATION_CLIENT_ID }}
+          private-key: ${{ secrets.integration_app_private_key }}
+          permission-contents: write
+      - name: Publish verified draft
+        uses: jr200-labs/github-action-templates/actions/promote-release@master
+        with:
+          token: ${{ steps.release-token.outputs.token }}
+          releases: ${{ format('[{0}]', inputs.release) }}
+          assets: ${{ contains(fromJSON(inputs.release).publishers, 'macos') && (inputs.assets || 'null') || '{}' }}
+
+      - name: Notify downstream repositories
+        if: steps.verify.outputs.target != ''
+        uses: jr200-labs/github-action-templates/actions/notify-artifact@master
+        with:
+          target: ${{ steps.verify.outputs.target }}
+          client-id: ${{ vars.RENOVATE_DISPATCH_CLIENT_ID || vars.INTEGRATION_CLIENT_ID }}
+          private-key: ${{ secrets.dispatch_app_private_key || secrets.integration_app_private_key }}
+          component: ${{ fromJSON(inputs.release).component }}
+          version: v${{ fromJSON(inputs.release).version }}
+          source-sha: ${{ fromJSON(inputs.release).sha }}

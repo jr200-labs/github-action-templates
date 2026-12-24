@@ -163,10 +163,19 @@ sys.exit(int(os.getenv('FAIL', '0')))
         proofs = [json.loads(path.read_text()) for path in self.root.rglob('proof.json')]
         self.assertEqual({p['name'] for p in proofs}, {'worker', 'app'})
         self.assertTrue(all(p['digest'] == 'sha256:' + 'a'*64 for p in proofs))
+        self.env.pop('GAT_DOCKER_STAGING_REGISTRY')
+        self.env.update(GAT_HOSTED_ARTIFACT='true')
+        oras.write_text('#!/bin/sh\nexit 1\n')
+        result = self.run_verifier()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        hosted = json.loads((self.root / 'graph').read_text())['target']
+        self.assertEqual(hosted['image0']['contexts'], {'gat-rust-bundle': 'target:bundle'})
+        self.assertNotIn('tags', hosted['image0'])
+        self.assertTrue(hosted['image0']['output'][0].startswith('type=oci,tar=false,dest='))
         data['images'][0]['publish-seed'] = True
         catalog.write_text(json.dumps(data))
         self.assertNotEqual(self.run_verifier().returncode, 0)
-        self.assertEqual(len(self.calls()), 3)
+        self.assertEqual(len(self.calls()), 4)
 
     def test_bazel_build_helper_tests_and_exports_in_one_invocation(self):
         (self.root / '.bazel-release').write_text('//:service service service\n')
@@ -397,6 +406,18 @@ print(json.dumps({
         build, cleanup = self.calls()
         self.assertEqual(build[-3:], ['--build-arg', f'APP_REVISION={sha}', '.'])
 
+    def test_image_capacity(self):
+        import sys
+        with patch.object(sys, "path", [str(self.root / ".shared"), *sys.path]):
+            workers = runpy.run_path(str(self.root / ".shared/check-docker-images.py"))["image_workers"]
+        with patch("os.sched_getaffinity", return_value=set(range(8)), create=True):
+            for quota, memory, expected in [("max 100", "max", 2), ("200 100", "max", 1),
+                                            ("max 100", str(2**30), 1)]:
+                with patch.object(Path, "read_text", side_effect=["MemAvailable: 16000000 kB", quota, memory, "0"]):
+                    self.assertEqual(workers(), expected)
+            with patch.object(Path, "read_text", side_effect=OSError):
+                self.assertEqual(workers(), 1)
+
     def test_parallel_smokes_overlap_and_failure_cleans_up_both_images(self):
         smoke = self.root / 'smoke'
         smoke.write_text("""#!/usr/bin/env python3
@@ -511,7 +532,7 @@ else:
         workflows = self.root / '.github/workflows'
         workflows.mkdir(exist_ok=True)
         workflows.joinpath('ci-docker.yaml').write_text('jobs: {ci: {uses: owner/repo@shared-v9.0.1}}\n')
-        self.root.joinpath('.github/.shared-config.yaml').write_text('ref: shared-v9.0.1\n')
+        self.root.joinpath('.github/.shared-config.yaml').write_text('ref: org-channel-1\ncaller-ref: shared-v9.0.1\n')
         digest = 'sha256:' + 'e'*64
         commit = 'a'*40
         curl = self.bin / 'curl'
@@ -613,6 +634,12 @@ esac
                    GITHUB_STEP_SUMMARY=str(summary), GITHUB_OUTPUT=str(output),
                    BUILDKIT_TLS_DIR=str(self.root), BUILDKIT_SERVER_NAME='builder',
                    BUILDKIT_ENDPOINT='tcp://builder:1234')
+        subprocess.run(['bash', '-c', select['run']], cwd=self.root, check=True,
+                       env=dict(env, GAT_RUNNER_ENVIRONMENT='github-hosted', GITHUB_EVENT_NAME='push',
+                                GITHUB_REF='refs/heads/main'))
+        self.assertFalse(output.exists())
+        self.assertIn('per-job (GitHub-hosted runner)', summary.read_text())
+        summary.unlink()
 
         def choose(event='workflow_dispatch', ref='refs/heads/topic', head='', **overrides):
             output.write_text('')
@@ -679,12 +706,9 @@ esac
                 self.assertEqual(definition['on']['workflow_call']['secrets']
                                  ['BAZEL_CACHE_AUTHORIZATION']['required'], False)
                 jobs = definition['jobs']
-                formatter = jobs['rust-format']
-                self.assertEqual(formatter['if'], "inputs.rust-format && github.event_name == 'pull_request'")
-                self.assertEqual(formatter['steps'][0]['with'].get('ref'),
+                self.assertNotIn('rust-format', jobs)
+                self.assertEqual(jobs['image']['steps'][0]['with'].get('ref'),
                                  '${{ github.event.pull_request.head.sha || github.sha }}' if ghcr_read else None)
-                self.assertEqual(formatter['steps'][-1]['uses'],
-                                 'jr200-labs/github-action-templates/actions/ci-rust-format@master')
                 self.assertNotIn('needs', jobs['image'])
                 writer = definition['jobs']['image-cache-writer']
                 self.assertEqual(writer['environment']['name'], 'bazel-cache-writer')
@@ -695,13 +719,16 @@ esac
                 connect = next(step for step in writer['steps'] if step.get('id') == 'managed')
                 self.assertFalse(connect.get('continue-on-error'))
                 self.assertEqual(verify['with']['managed-builder'], '${{ steps.managed.outputs.builder }}')
-                self.assertEqual(verify['with']['check-rust-format'],
-                                 "${{ github.event_name != 'pull_request' }}")
+                self.assertEqual(verify['with']['rust-format'], '${{ inputs.rust-format }}')
+                self.assertNotIn('check-rust-format', verify['with'])
+                action = workflow(ROOT / 'actions/ci-docker-verify/action.yml')
+                self.assertEqual(action['inputs']['check-rust-format']['default'], 'true')
                 self.assertIn("github.job == 'image-cache-writer'",
                               verify['with']['bazel-cache-authorization'])
                 self.assertIn("github.job == 'image-cache-writer'", verify['with']['staging-password'])
                 self.assertIn("inputs.rust-format", writer['if'])
                 self.assertEqual(workflow(caller)['permissions']['id-token'], 'write')
+                self.assertEqual(workflow(caller)['permissions']['actions'], 'read')
 
     def test_zot_helper_refreshes_credentials_for_only_the_configured_registry(self):
         action = ROOT / 'actions/zot-release-login'
@@ -791,6 +818,25 @@ esac
         self.assertIn('--cache-from', self.calls()[0])
         self.assertNotIn('--cache-to', self.calls()[0])
 
+    def test_hosted_profile_isolates_staging_and_protected_writer(self):
+        def workflow(path):
+            return json.loads(subprocess.check_output(['yq', '-o=json', str(ROOT / path)]))
+
+        gate = "vars.RUNNER_PROFILE != 'github-hosted' && "
+        caller = workflow('consumers/workflows/build-docker-image.yaml')
+        publish = caller['jobs']['main']
+        for key in ('staging-registry', 'staging-oidc'):
+            self.assertTrue(publish['with'][key].startswith('${{ ' + gate))
+        self.assertTrue(publish['secrets']['staging_read_password'].startswith('${{ ' + gate))
+        for name in ('ci_docker.yaml', 'ci_docker_ghcr.yaml'):
+            jobs = workflow('.github/workflows/' + name)['jobs']
+            writer = ' '.join(jobs['image-cache-writer']['if'].split())
+            self.assertTrue(writer.startswith(gate))
+            self.assertEqual(' '.join(jobs['image']['if'].split()), '!(' + writer + ')')
+            verify = next(s for s in jobs['image']['steps'] if 'ci-docker-verify' in s.get('uses', ''))
+            for key in ('DOCKER_STAGING_REGISTRY', 'DOCKER_STAGING_OIDC'):
+                self.assertTrue(verify['env'][key].startswith('${{ ' + gate))
+
     def test_cache_policy_variables_are_resolved_by_workflows(self):
         def yaml(path):
             return json.loads(subprocess.check_output(['yq', '-o=json', str(ROOT / path)], text=True))
@@ -800,7 +846,7 @@ esac
         for filename in ('ci_docker.yaml', 'ci_docker_ghcr.yaml'):
             steps = yaml(f'.github/workflows/{filename}')['jobs']['image']['steps']
             verify = next(step for step in steps if '/actions/ci-docker-verify@' in step.get('uses', ''))
-            self.assertEqual(verify['env']['GAT_BAZEL_CACHE_WRITE_POLICY'], '${{ vars.BAZEL_CACHE_WRITE }}')
+            self.assertEqual(verify['env']['GAT_BAZEL_CACHE_WRITE_POLICY'], "${{ vars.RUNNER_PROFILE == 'github-hosted' && 'false' || vars.BAZEL_CACHE_WRITE }}")
             self.assertEqual(verify['env']['BAZEL_CACHE_DIAGNOSTICS'], '${{ vars.BAZEL_CACHE_DIAGNOSTICS }}')
         steps = yaml('.github/workflows/build_docker_image_multiplatform.yaml')['jobs']['publish']['steps']
         select = next(step for step in steps if step.get('id') == 'runner-bazel')
@@ -913,6 +959,34 @@ sys.exit(int(os.environ['BAZEL_STATUS']))
         subprocess.run(['bash', '-e', '-c', script], cwd=self.root, env=env, check=True)
         self.assertFalse(output.exists())
 
+    def test_promotion_uses_the_workflow_cache_policy(self):
+        action = ROOT / 'actions/promote-docker-candidate/action.yml'
+        caller = ROOT / 'consumers/workflows/build-docker-image.yaml'
+        self.assertNotIn('vars.', action.read_text())
+        definition = json.loads(subprocess.check_output(['yq', '-o=json', str(action)]))
+        workflow = json.loads(subprocess.check_output(['yq', '-o=json', str(caller)]))
+        policy = workflow['env']['GAT_MANAGED_CACHE']
+        self.assertEqual(policy, 'true')
+        self.assertTrue(any('resolve-storage-policy@' in s.get('uses', '')
+                            for s in workflow['jobs']['discover-images']['steps']))
+        steps = definition['runs']['steps']
+        self.assertIn("env.GAT_ALLOW_DOCKER_IMAGES == 'true'", steps[1]['if'])
+        fixture = self.root / '.github/images.yaml'
+        fixture.parent.mkdir(exist_ok=True)
+        fixture.write_text('rust: {}\n')
+        helper = self.root / 'promote.py'
+        helper.write_text('import sys; print(sys.argv[1])\n')
+        for state, expected in [('', 1), ('true', 0), ('false', 1)]:
+            with self.subTest(managed_cache=state):
+                result = subprocess.run(['bash', '-c', steps[0]['run']], cwd=self.root,
+                                        env=dict(self.env, GITHUB_ACTION_PATH=str(self.root),
+                                                 GAT_RUNNER_ENVIRONMENT='github-hosted',
+                                                 GAT_ALLOW_DOCKER_IMAGES=state),
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                if expected == 0:
+                    self.assertEqual(result.stdout.strip(), 'artifact')
+
     def test_promoter_requires_a_successful_ci_push_at_the_exact_revision(self):
         helper = runpy.run_path(str(ROOT / 'actions/promote-docker-candidate/promote.py'))
         revision = 'a' * 40
@@ -935,6 +1009,67 @@ sys.exit(int(os.environ['BAZEL_STATUS']))
                                                 lambda run: seen.append(run['id']) or True)
             self.assertTrue(found)
             self.assertEqual(seen, [9])
+
+    def test_rust_image_handoff_follows_runner_environment(self):
+        action = ROOT / 'actions/ci-docker-verify/action.yml'
+        script = subprocess.check_output(
+            ['yq', '-r', '.runs.steps[] | select(.id == "image-cache").run', str(action)], text=True)
+        catalog = self.root / '.github/images.yaml'
+        output = self.root / 'cache-output'
+        catalog.write_text(json.dumps({'rust': {}, 'images': [], 'ci-cache': True}))
+        for runner, managed in [('self-hosted', 'true'), ('self-hosted', 'false'),
+                                ('github-hosted', 'true'), ('github-hosted', 'false')]:
+            output.write_text('')
+            env = dict(self.env, GAT_RUNNER_ENVIRONMENT=runner, GITHUB_OUTPUT=str(output),
+                       GAT_MANAGED_CACHE=managed, RUST_FORMAT="true",
+                       RUNNER_BAZEL_MODE='remote' if runner == 'self-hosted' else '')
+            result = subprocess.run(['bash', '-e', '-c', script], cwd=self.root, env=env)
+            expected = runner == 'github-hosted'
+            self.assertEqual(result.returncode == 0, expected or runner == 'self-hosted')
+            self.assertEqual('hosted=true' in output.read_text(), expected)
+            self.assertEqual('bazel=disk' in output.read_text(), expected)
+
+    def test_hosted_release_checks_revision_attempt_platform_and_digest(self):
+        helper = runpy.run_path(str(ROOT / 'actions/promote-docker-candidate/promote.py'))
+        revision = 'a' * 40
+        digest = 'sha256:' + 'b' * 64
+        run = dict(event='push', head_branch='main', head_sha=revision, status='completed',
+                   conclusion='success', head_repository={'full_name': 'example/service'},
+                   path='.github/workflows/ci-docker.yaml', id=19, run_attempt=2)
+        output = self.root / 'output'
+        env = dict(RELEASE_SHA=revision, GITHUB_REPOSITORY='example/service',
+                   DEFAULT_BRANCH='main', GITHUB_OUTPUT=str(output))
+        with patch.dict(helper['select_artifact_run'].__globals__, {
+            'gh_json': lambda _: {'workflow_runs': [run]},
+        }):
+            helper['select_artifact_run'](env)
+            self.assertEqual(output.read_text().splitlines(), ['run-id=19', 'attempt=2'])
+            run['conclusion'] = 'failure'
+            with self.assertRaises(ValueError):
+                helper['select_artifact_run'](env)
+
+        path = self.root / hashlib.sha256(b'service').hexdigest()
+        path.mkdir()
+        proof = dict(name='service', revision=revision, architecture='amd64', digest=digest)
+        entry = {'name': 'service'}
+        args = (self.root, 'example', revision, [entry], ['linux/amd64'])
+        with patch('subprocess.run') as copy, patch('subprocess.check_output') as fetch:
+            for wrong in [dict(revision='c' * 40), dict(architecture='arm64'), dict(name='other'),
+                          dict(digest='bad')]:
+                (path / 'proof.json').write_text(json.dumps(dict(proof, **wrong)))
+                with self.assertRaises(ValueError):
+                    helper['publish_artifacts'](*args)
+            copy.assert_not_called()
+            (path / 'proof.json').write_text(json.dumps(proof))
+            fetch.return_value = json.dumps({'digest': 'sha256:' + 'c' * 64})
+            with self.assertRaises(ValueError):
+                helper['publish_artifacts'](*args)
+            self.assertNotIn('verified-digest', entry)
+            fetch.return_value = json.dumps({'digest': digest})
+            helper['publish_artifacts'](*args)
+            self.assertEqual(entry['verified-digest'], digest)
+            self.assertEqual(entry['verified-architecture'], 'amd64')
+            self.assertNotIn('verified-source', entry)
 
     def test_promoter_reads_only_the_successful_ci_attempts_zot_receipt(self):
         helper = runpy.run_path(str(ROOT / 'actions/promote-docker-candidate/promote.py'))

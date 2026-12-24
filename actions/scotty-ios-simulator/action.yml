@@ -25,11 +25,10 @@ runs:
       run: |
         set -euo pipefail
         : "${SCOTTY_SIMULATOR:?A provisioned Scotty simulator wrapper is required}"
-        simulator_args=()
+        set -- --project "$IOS_PROJECT" --scheme "$IOS_SCHEME" --reuse-compiler
         case "$IOS_DISPOSABLE" in
-          true) simulator_args+=(--disposable) ;;
+          true) set -- "$@" --disposable ;;
           false) ;;
           *) echo 'disposable must be true or false' >&2; exit 2 ;;
         esac
-        exec "$SCOTTY_SIMULATOR" --project "$IOS_PROJECT" --scheme "$IOS_SCHEME" \
-          --reuse-compiler "${simulator_args[@]}" -- "./$IOS_COMMAND"
+        exec "$SCOTTY_SIMULATOR" "$@" -- "./$IOS_COMMAND"

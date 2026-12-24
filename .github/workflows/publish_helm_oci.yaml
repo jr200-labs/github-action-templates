@@ -2,16 +2,16 @@ name: template-publish-helm-oci
 on:
   workflow_call:
     inputs:
+      inline-release:
+        description: A validated single-publisher release without downstream dispatch
+        type: string
+        default: ''
       release-tag:
         type: string
         required: true
       runner:
         type: string
         required: true
-
-permissions:
-  contents: read
-  packages: write
 
 jobs:
   publish:
@@ -31,7 +31,13 @@ jobs:
           persist-credentials: false
       - uses: azure/setup-helm@v5
         with:
-          version: v3.18.6
+          version: v4.3.3
+      - uses: oras-project/setup-oras@v2
+        with:
+          version: 1.5.0
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
       - name: Package selected chart
         id: package
         env:
@@ -51,9 +57,34 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PACKAGE: ${{ steps.package.outputs.path }}
+          VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
-          export HELM_REGISTRY_CONFIG="$(mktemp -d)/config.json"
-          trap 'rm -f "$HELM_REGISTRY_CONFIG"' EXIT
-          printf '%s' "$GH_TOKEN" | helm registry login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          helm push "$PACKAGE" "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts"
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          repository="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts/$(basename "$PACKAGE" "-$VERSION.tgz")"
+
+          export HELM_REGISTRY_CONFIG="$work/registry.json"
+          printf '%s' "$GH_TOKEN" | oras login --registry-config "$HELM_REGISTRY_CONFIG" \
+            ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          helm show chart "$PACKAGE" | uv run --no-project --with pyyaml python -c \
+            'import json, sys, yaml; json.dump(yaml.safe_load(sys.stdin), sys.stdout)' > "$work/config.json"
+
+          # A single-tag ORAS push writes the manifest at its final tag.
+          # Helm's digest-first copy can fail when GHCR cannot immediately read it back.
+          (
+            cd "$(dirname "$PACKAGE")"
+            oras push --registry-config "$HELM_REGISTRY_CONFIG" --image-spec v1.0 \
+              --config "$work/config.json:application/vnd.cncf.helm.config.v1+json" \
+              "$repository:$VERSION" \
+              "$(basename "$PACKAGE"):application/vnd.cncf.helm.chart.content.v1.tar+gzip"
+          )
+          helm pull "oci://$repository" --version "$VERSION" --destination "$work"
+          cmp "$PACKAGE" "$work/$(basename "$PACKAGE")"
+
+      - name: Publish the verified single-publisher draft
+        if: inputs.inline-release != ''
+        uses: jr200-labs/github-action-templates/actions/promote-release@master
+        with:
+          releases: ${{ format('[{0}]', inputs.inline-release) }}
+          token: ${{ github.token }}

@@ -1,0 +1,18 @@
+name: Verify PR title
+description: Verify PR title
+runs:
+  using: composite
+  steps:
+    - name: Verify PR title
+      shell: bash
+      run: |
+        set -euo pipefail
+        title_file="$(mktemp)"
+        printf '%s\n' "${PR_TITLE}" > "${title_file}"
+        if [[ "${PR_BRANCH:-}" == renovate/* && "${PR_AUTHOR:-}" == *'[bot]' && "${PR_BODY:-}" == *'<!--renovate-debug:'* ]]; then
+          echo "PR title attribution check: skipped (Renovate)"
+        else
+          bash "$GITHUB_ACTION_PATH/../../shared/.githooks/lint-message-text.sh" "PR title" "${title_file}"
+        fi
+        cog verify --file "${title_file}"
+        rm -f "${title_file}"

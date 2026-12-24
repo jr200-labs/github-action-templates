@@ -59,7 +59,7 @@ def identity(config, tag, environment):
     value = dict(repository=environment['GITHUB_REPOSITORY'], source=source, tag=tag,
                  config=config, declaration=inputs, inputs=declared, host=[platform.system(), platform.machine(), platform.release()],
                  provider=[digest(Path(__file__)), digest(Path(__file__).with_name('action.yml')),
-                           digest(Path(__file__).parents[2] / '.github/workflows/build_macos_app.yaml')])
+                           digest(Path(__file__).parents[1] / 'macos-prepare/action.yml')])
     return 'macos-verified-v1-' + hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
 
 

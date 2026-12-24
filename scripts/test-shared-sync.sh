@@ -6,6 +6,27 @@ export GITHUB_REPOSITORY=example/consumer
 TMPDIR=$(mktemp -d)
 trap 'rm -rf "$TMPDIR"' EXIT
 
+# Simulate tagging without touching the developer checkout.
+(
+    cd "$TMPDIR"
+    mkdir pins
+    cd pins
+    git init -q
+    cp -R "$ROOT"/{.github,actions,consumers} .
+    git add -f .github/workflows .github/actions actions consumers/workflows
+    bash "$ROOT/scripts/pin-image-actions.sh" shared-v9.1.2
+    if git grep --cached -E '^[[:space:]-]*uses: jr200-labs/github-action-templates/.*@master|raw.githubusercontent.com/jr200-labs/github-action-templates/master/' -- .github actions consumers/workflows; then
+        exit 1
+    fi
+    grep -Fq 'ref: shared-v9.1.2' .github/workflows/check_package_access.yaml
+    pinned=$(git write-tree)
+    bash "$ROOT/scripts/pin-image-actions.sh" shared-v9.1.2
+    test "$pinned" = "$(git write-tree)"
+    if bash "$ROOT/scripts/pin-image-actions.sh" shared-v9.1.3 2>/dev/null; then
+        exit 1
+    fi
+)
+
 # Every caller must share the same lock, including manual and scheduled runs.
 yq -o=json '.' "$ROOT/.github/workflows/renovate.yaml" | jq -e '
   .concurrency == {
@@ -123,7 +144,7 @@ make_consumer_repo "$consumer_repo"
     cd "$consumer_repo"
     git init -q
     SYNC_BASE_URL="file://$ROOT/consumers" ./scripts/sync-shared
-    test -f .github/workflows/commitlint.yaml
+    test -f .github/workflows/lint.yaml
     test -f .github/workflows/sync-shared-drift.yaml
     ! yq -e '.on.workflow_run' .github/workflows/sync-shared-drift.yaml >/dev/null 2>&1
     ! yq -e '.jobs."sync-shared-drift".if' .github/workflows/sync-shared-drift.yaml >/dev/null 2>&1
@@ -207,7 +228,7 @@ YAML
     for caller in "$workflow" .github/workflows/renovate.yaml; do
         yq -o=json '.' "$caller" | jq -e '
           .concurrency == null and
-          .jobs.renovate.uses == "jr200-labs/github-action-templates/.github/workflows/renovate.yaml@master"
+          .jobs.renovate.uses == "jr200-labs/github-action-templates/.github/workflows/renovate.yaml@shared-v0.1.0"
         ' >/dev/null
     done
     yq -o=json '.' "$workflow" | jq -e '.jobs.validate == null' >/dev/null
@@ -241,7 +262,7 @@ YAML
     cmp "$ROOT/consumers/files/.shared/cleanup-actions-artifacts.py" .shared/cleanup-actions-artifacts.py
     test -f .github/workflows/actions-storage.yaml
     yq -e '.permissions.packages == "read"' "$workflow" >/dev/null
-    yq -e '.jobs."package-access-drift".uses == "jr200-labs/github-action-templates/.github/workflows/check_package_access.yaml@master"' "$workflow" >/dev/null
+    yq -e '.jobs."package-access-drift".uses == "jr200-labs/github-action-templates/.github/workflows/check_package_access.yaml@shared-v0.1.0"' "$workflow" >/dev/null
     mv .github/workflows/ci.yaml .github/workflows/bespoke_ci.yaml
     printf '\n# drift\n' >> scripts/github-package-access-wizard
     if STRICT=1 SYNC_BASE_URL="file://$ROOT/consumers" ./scripts/sync-shared --check >wizard-drift.log 2>&1; then
@@ -299,7 +320,8 @@ YAML
     ./scripts/sync-shared
     yq -o=json '.on.push.paths' .github/workflows/ci-node-integration.yaml | jq -e '. == ["**/*.spec.ts", "pnpm-lock.yaml"]' >/dev/null
     yq -e '.jobs.ci.with."run-integration" == false' .github/workflows/ci-node.yaml >/dev/null
-    yq -e '.jobs.ci.with."run-integration" == false' .github/workflows/ci-node-size-limit.yaml >/dev/null
+    yq -e '.jobs.ci.with."run-size-limit" == true' .github/workflows/ci-node.yaml >/dev/null
+    test ! -f .github/workflows/ci-node-size-limit.yaml
     ./scripts/sync-shared --check
     yq -i '."node-integration-push-paths" = "src/**"' .github/.shared-config.yaml
     if ./scripts/sync-shared --check >invalid-paths.log 2>&1; then
@@ -329,7 +351,7 @@ YAML
     cd "$metadata_repo"
     git init -q
     SYNC_BASE_URL="file://$ROOT/consumers" ./scripts/sync-shared
-    test -f .github/workflows/lint-pr-metadata.yaml
+    test -f .github/workflows/lint.yaml
     test -f .github/workflows/ci.yaml
     ! grep -q 'lint_pr_metadata.yaml@master' .github/workflows/ci.yaml
     mv .github/workflows/ci.yaml .github/workflows/bespoke_ci.yaml
@@ -437,43 +459,144 @@ YAML
     grep -Fq 'rust-bazel-targets must be' rust-drift.log
 )
 
-hygiene_repo="$TMPDIR/consolidated-hygiene-consumer"
-mkdir -p "$hygiene_repo/.github" "$hygiene_repo/scripts"
-cp "$ROOT/consumers/scripts/sync-shared" "$hygiene_repo/scripts/sync-shared"
+# A private checkout has no persisted credentials. Compare with its local PR base.
 (
-    cd "$hygiene_repo"
-    export GITHUB_REPOSITORY=example/hygiene-consumer
-    export STRICT=1 SYNC_BASE_URL="file://$ROOT/consumers" SYNC_SHARED_BASE_URL="file://$ROOT/shared"
+    mkdir "$TMPDIR/pins-test"
+    cd "$TMPDIR/pins-test"
+    git init -q
+    git config user.name Fixture
+    git config user.email fixture@example.invalid
+    for version in 2.0.0 1.0.0; do
+        printf '# renovate: datasource=docker depName=example/app\nARG APP_VERSION=%s\n' "$version" > Dockerfile
+        git add Dockerfile
+        git -c core.hooksPath=/dev/null commit -qm "test: pin $version"
+    done
+    unset GITHUB_EVENT_PATH
+    bash "$ROOT/scripts/lint-version-downgrades.sh" "$(git rev-parse HEAD)"
+    if bash "$ROOT/scripts/lint-version-downgrades.sh" "$(git rev-parse HEAD^)" 2> downgrade.log; then
+        exit 1
+    fi
+    grep -q 'downgraded 2.0.0 -> 1.0.0' downgrade.log
+)
+
+unified_repo="$TMPDIR/lint"
+mkdir -p "$unified_repo/.github"
+(
+    cd "$unified_repo"
+    export STRICT=1 SYNC_BASE_URL="file://$ROOT/consumers" GITHUB_REPOSITORY=example/lint
     git init -q
     git config user.name Fixture
     git config user.email fixture@example.invalid
     config=.github/.shared-config.yaml
-    printf 'ref: fixture\nworkflows: [hygiene]\n' > "$config"
-    ./scripts/sync-shared
-    test -f .github/workflows/lint-workflow-runners.yaml
-    git add "$config"
-    git -c core.hooksPath=/dev/null commit -qm 'test: record the default base policy'
-    base=$(git rev-parse HEAD)
-
-    cat >> "$config" <<'YAML'
-consolidate-hygiene: true
-hygiene-checks:
-  version-downgrades: false
-YAML
+    printf 'ref: shared-v0.1.0\nworkflows: [hygiene, python, docker, node, go]\n' > "$config"
+    bash "$ROOT/consumers/scripts/sync-shared" --bootstrap
+    ./scripts/sync-shared --check
+    test -f .github/workflows/lint.yaml
+    for old in commitlint drift-check lint-pr-metadata lint-no-auto-merge lint-version-downgrades lint-workflow-runners; do
+        head -n 1 .github/workflows/lint.yaml > ".github/workflows/$old.yaml"
+    done
+    cp .github/workflows/lint.yaml .github/workflows/bespoke_custom.yaml
+    if ./scripts/sync-shared --check >/dev/null 2>&1; then
+        echo "retired callers did not trigger drift" >&2
+        exit 1
+    fi
     ./scripts/sync-shared
     ./scripts/sync-shared --check
-    yq -e '.name == "commitlint" and .jobs.commitlint.with."consolidated-hygiene" == true' \
-        .github/workflows/commitlint.yaml >/dev/null
-    for old in drift-check lint-pr-metadata lint-no-auto-merge lint-version-downgrades lint-workflow-runners; do
+    (
+        mkdir -p "$TMPDIR/snapshot/ref" "$TMPDIR/mock-bin"
+        cp -R "$ROOT/consumers" "$ROOT/shared" "$TMPDIR/snapshot/ref/"
+        tar -czf "$TMPDIR/snapshot.tar.gz" -C "$TMPDIR/snapshot" ref
+        cat > "$TMPDIR/mock-bin/curl" <<'MOCK'
+#!/bin/bash
+set -eu
+echo "$*" >> "$FIXTURE/calls"
+while [[ "$1" != -o ]]; do shift; done
+cp "$FIXTURE/snapshot.tar.gz" "$2"
+MOCK
+        chmod +x "$TMPDIR/mock-bin/curl"
+        unset SYNC_BASE_URL SYNC_SHARED_BASE_URL
+        FIXTURE="$TMPDIR" PATH="$TMPDIR/mock-bin:$PATH" ./scripts/sync-shared --check
+        test "$(wc -l < "$TMPDIR/calls")" -eq 1
+    )
+    test -f .github/workflows/bespoke_custom.yaml
+    yq -e '.jobs.commitlint.uses == "jr200-labs/github-action-templates/.github/workflows/lint_commits.yaml@shared-v0.1.0"' .github/workflows/lint.yaml >/dev/null
+    yq -e '(.jobs.commitlint | has("name")) == false' "$ROOT/.github/workflows/lint_commits.yaml" >/dev/null
+    for old in commitlint drift-check lint-pr-metadata lint-no-auto-merge lint-version-downgrades lint-workflow-runners; do
         test ! -f ".github/workflows/$old.yaml"
     done
-    test -f .github/workflows/actions-storage.yaml
-    test -f .github/workflows/sync-shared-drift.yaml
-
-    BASE_SHA="$base" GITHUB_OUTPUT="$TMPDIR/hygiene-base.out" bash "$ROOT/scripts/resolve-hygiene-policy.sh"
-    grep -qx 'version-downgrades=true' "$TMPDIR/hygiene-base.out"
+    for lang in python go node; do
+        yq -e '.jobs.ci.with."shared-pr-lint" == true' ".github/workflows/ci-$lang.yaml" >/dev/null
+    done
     git add "$config"
-    git -c core.hooksPath=/dev/null commit -qm 'test: opt out of the optional version check'
-    BASE_SHA="$(git rev-parse HEAD)" GITHUB_OUTPUT="$TMPDIR/hygiene-opt-out.out" bash "$ROOT/scripts/resolve-hygiene-policy.sh"
-    grep -qx 'version-downgrades=false' "$TMPDIR/hygiene-opt-out.out"
+    git -c core.hooksPath=/dev/null commit -qm 'test: record consolidated defaults'
+    export BASE_SHA="$(git rev-parse HEAD)" GITHUB_OUTPUT="$TMPDIR/checks"
+    yq -i '.lint = {"dockerfile":false,"ruff":false,"release-please":true,"version-downgrades":false}' "$config"
+    ./scripts/sync-shared --check
+    bash "$ROOT/scripts/resolve-hygiene-policy.sh"
+    sed -n 's/^parallel=//p' "$GITHUB_OUTPUT" | jq -e '
+      keys == ["artifact-retention","auto-merge","release-please","workflow-runners"]
+    ' >/dev/null
+    for check in dockerfile ruff release-please version-downgrades; do
+        grep -qx "$check=true" "$GITHUB_OUTPUT"
+    done
+    git add "$config"
+    git -c core.hooksPath=/dev/null commit -qm 'test: accept the optional settings'
+    BASE_SHA=$(git rev-parse HEAD)
+    : > "$GITHUB_OUTPUT"
+    bash "$ROOT/scripts/resolve-hygiene-policy.sh"
+    for check in dockerfile ruff version-downgrades; do
+        grep -qx "$check=false" "$GITHUB_OUTPUT"
+    done
+    grep -qx 'release-please=true' "$GITHUB_OUTPUT"
+    yq -i '.lint.project = true' "$config"
+    : > "$GITHUB_OUTPUT"
+    bash "$ROOT/scripts/resolve-hygiene-policy.sh"
+    grep -qx 'project=true' "$GITHUB_OUTPUT"
+    git add "$config"
+    git -c core.hooksPath=/dev/null commit -qm 'test: require project checks'
+    BASE_SHA=$(git rev-parse HEAD)
+    yq -i '.lint.project = false' "$config"
+    : > "$GITHUB_OUTPUT"
+    bash "$ROOT/scripts/resolve-hygiene-policy.sh"
+    grep -qx 'project=true' "$GITHUB_OUTPUT"
+    for bad in '{"project":"echo bypass"}' '{"workflow-runners":false}' '{"ruff":"true"}' '{"typo":true}' 'false'; do
+        BAD="$bad" yq -i '.lint = env(BAD)' "$config"
+        if ./scripts/sync-shared --check > /dev/null 2>&1 ||
+           bash "$ROOT/scripts/resolve-hygiene-policy.sh" 2>/dev/null; then
+            echo "accepted invalid lint policy $bad" >&2
+            exit 1
+        fi
+    done
+)
+
+# Composite checks must remain independently visible after an earlier failure.
+yq -o=json '.' "$ROOT/.github/workflows/lint_commits.yaml" | jq -e '
+  (.jobs | length == 1) and
+  (.jobs.commitlint.steps | map(select((.uses // "") | test("/actions/(lint-|run-checks)"))) |
+    (map(.id) | sort) == (["title","commits","metadata","versions","policies","dockerfile","ruff","drift"] | sort)
+    and all(.[]; (.if | contains("!cancelled()")) and (has("continue-on-error") | not)))
+' >/dev/null
+
+# Render a moving workflow ref from a fixed caller snapshot. Older release
+# archives already pin their templates to the snapshot tag.
+(
+    cd "$TMPDIR"
+    mkdir -p org-ref/.github org-template
+    cp -R "$ROOT/consumers" org-template/consumers
+    cd org-ref
+    export STRICT=1 GITHUB_REPOSITORY=whengas/fixture
+    export SYNC_BASE_URL="file://$TMPDIR/org-template/consumers"
+    export SYNC_SHARED_BASE_URL="file://$ROOT/shared"
+    sed -i 's|@master|@shared-v0.1.162|g' "$TMPDIR/org-template/consumers/workflows/lint.yaml"
+    printf 'ref: org-channel-1\ncaller-ref: shared-v0.1.162\nworkflows: [hygiene, docker-ci, docker]\n' > .github/.shared-config.yaml
+    bash "$ROOT/consumers/scripts/sync-shared" --bootstrap
+    ./scripts/sync-shared --check
+    yq -e '.jobs.commitlint.uses | test("@org-channel-1$")' .github/workflows/lint.yaml >/dev/null
+    yq -e '.jobs.ci.uses | test("@shared-v0[.]1[.]162$")' .github/workflows/ci-docker.yaml >/dev/null
+    yq -e '.jobs.main.uses | test("@shared-v0[.]1[.]162$")' .github/workflows/build-docker-image.yaml >/dev/null
+    yq -i 'del(."caller-ref")' .github/.shared-config.yaml
+    if ./scripts/sync-shared --check >/dev/null 2>&1; then
+        echo "accepted an organization ref without an immutable caller snapshot" >&2
+        exit 1
+    fi
 )

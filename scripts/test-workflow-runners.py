@@ -60,10 +60,25 @@ class RunnerPolicyTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         import yaml
         group = yaml.load((root / "consumers/groups/hygiene.yaml").read_text(), Loader=lint.Loader)
-        self.assertIn("lint-workflow-runners", group["includes"])
-        caller = yaml.load((root / "consumers/workflows/lint-workflow-runners.yaml").read_text(), Loader=lint.Loader)
+        self.assertIn("lint", group["includes"])
+        caller = yaml.load((root / "consumers/workflows/lint.yaml").read_text(), Loader=lint.Loader)
         self.assertIn("pull_request", caller["on"])
         self.assertNotIn("paths", caller["on"].get("pull_request") or {})
+
+    def test_permitted_profile_switch(self):
+        profiles = {"self-hosted": {"default": "arc-linux", "macos": "example-mac"},
+                    "github-hosted": {"default": "ubuntu-latest", "macos": "macos-latest"}}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "policy.json"
+            path.write_text(json.dumps({"profiles": profiles}))
+            for name in ("self-hosted", "github-hosted", "self-hosted"):
+                self.assertEqual([], lint.policy_errors(path, name, json.dumps(profiles)))
+            profiles["github-hosted"]["default"] = "wrong"
+            self.assertTrue(lint.policy_errors(path, "github-hosted", json.dumps(profiles)))
+            self.assertTrue(lint.policy_errors(path, "other", json.dumps(profiles)))
+            for value in ({}, {"github-hosted": {}}, {"github-hosted": {"default": ""}}):
+                path.write_text(json.dumps({"profiles": value}))
+                self.assertTrue(lint.policy_errors(path, "github-hosted", json.dumps(profiles)))
 
     def test_effective_variable_policy(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -81,9 +96,10 @@ class LinterRuntimeIsolationTests(unittest.TestCase):
 
     def run_guard(self, guard, valid):
         root = Path(__file__).resolve().parents[1]
-        import yaml
-        workflow = yaml.load((root / ".github/workflows/lint_workflow_runners.yaml").read_text(), Loader=lint.Loader)
-        retention_step = next(step["run"] for step in workflow["jobs"]["lint-workflow-runners"]["steps"] if "lint-artifact-retention.py" in step.get("run", ""))
+        checks = json.loads(subprocess.check_output(
+            ["jq", "-f", str(root / "consumers/lint-policy.jq")], input="{}", text=True))
+        self.assertTrue(checks["workflow-runners"]["enabled"])
+        self.assertTrue(checks["artifact-retention"]["enabled"])
         with tempfile.TemporaryDirectory() as directory:
             caller = Path(directory)
             (caller / ".python-version").write_text("99.0.0\n")
@@ -95,16 +111,17 @@ class LinterRuntimeIsolationTests(unittest.TestCase):
             workflows = caller / ".github/workflows"
             workflows.mkdir(parents=True)
             runner = PROFILE if valid else "ubuntu-latest"
-            retention = 5 if valid else 90
-            (workflows / "ci.yaml").write_text(f"on: push\njobs:\n  build:\n    runs-on: {runner}\n    steps:\n      - uses: actions/upload-artifact@v7\n        with:\n          retention-days: {retention}\n")
+            step = "run: true" if valid else "uses: actions/upload-artifact@v7\n        with:\n          retention-days: 90"
+            (workflows / "ci.yaml").write_text(f"on: push\njobs:\n  ci:\n    runs-on: {runner}\n    steps:\n      - {step}\n")
             environment = os.environ.copy()
+            environment["GITHUB_REPOSITORY"] = "example/consumer"
             environment["UV_PYTHON_DOWNLOADS"] = "never"
             environment.pop("RUNNER_PROFILE", None)
             environment.pop("RUNNER_PROFILES", None)
             if guard == "runners":
                 command = [str(shared_scripts / "lint-workflow-runners.sh"), str(workflows)]
             else:
-                command = ["bash", "-c", retention_step]
+                command = checks["artifact-retention"]["command"]
             return subprocess.run(command, cwd=caller, env=environment, capture_output=True, text=True, timeout=30)
 
     def test_runner_guard_ignores_caller_python_and_still_enforces_policy(self):

@@ -34,6 +34,9 @@ def api_request(repository, token, path, method="GET", body=None, upload=False):
     valid_path = re.fullmatch(release_path, path or "") or re.fullmatch(
         release_path + r"/assets\?name=[A-Za-z0-9._%~-]+", path or ""
     ) or re.fullmatch(re.escape(prefix) + r"\?per_page=100&page=[1-9][0-9]{0,2}", path or "")
+    if method == "GET" and re.fullmatch(
+            re.escape(f"/repos/{repository}/commits/refs%2Ftags%2F") + r"[A-Za-z0-9._-]+", path or ""):
+        valid_path = True
     if not valid_path or method not in ("GET", "POST", "PATCH"):
         raise ValueError("GitHub release API path is outside the expected repository")
     if upload != (method == "POST" and "/assets?name=" in path):
@@ -143,6 +146,14 @@ def publish_release(repository, release_tag, release_id, token, output, artifact
     def load():
         return checked_release(api_request(repository, token, release_path), repository, release_tag, release_id, require_draft=False)
 
+    def verify_tag():
+        expected = os.environ.get("RELEASE_SHA")
+        if expected:
+            ref = quote("refs/tags/" + release_tag, safe="")
+            if api_request(repository, token, f"/repos/{repository}/commits/{ref}")["sha"] != expected:
+                raise ValueError("Tag moved after verification")
+
+    verify_tag()
     release = load()
     unexpected = sorted({asset["name"] for asset in release["assets"] if asset["name"] not in names})
     if unexpected:
@@ -170,6 +181,11 @@ def publish_release(repository, release_tag, release_id, token, output, artifact
         raise ValueError("Draft release assets do not exactly match the verified publication set")
     if release["draft"] is False:
         return  # A prior publish may have succeeded before its response was lost.
+    verify_tag()
+    if os.environ.get("DEFER_PUBLICATION") == "true":
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a") as stream:
+            stream.write(f"assets={json.dumps(digests)}\n")
+        return
     published = api_request(repository, token, release_path, method="PATCH",
                             body={"draft": False, "make_latest": "true"})
     if (not isinstance(published, dict) or published.get("id") != release_id or

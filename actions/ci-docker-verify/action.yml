@@ -21,7 +21,7 @@ runs:
   steps:
     - name: Verify the immutable GAT release before an upgrade
       if: >-
-        github.event_name == 'pull_request' &&
+        runner.environment != 'github-hosted' && github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
         inputs.rust-format == 'true' && env.DOCKER_STAGING_OIDC == 'true' &&
         env.DOCKER_STAGING_REGISTRY == 'zot-ghcr.zot-cache.svc:5001'
@@ -48,14 +48,28 @@ runs:
 
     - name: Select the runner Bazel cache
       id: runner-bazel
+      if: runner.environment != 'github-hosted'
       uses: jr200-labs/github-action-templates/actions/docker-bazel-cache@master
 
     - name: Read image cache settings
       id: image-cache
       shell: bash
       env:
+        RUST_FORMAT: ${{ inputs.rust-format }}
+        GAT_RUNNER_ENVIRONMENT: ${{ runner.environment }}
         RUNNER_BAZEL_MODE: ${{ steps.runner-bazel.outputs.mode }}
       run: |
+        if [[ "${GAT_RUNNER_ENVIRONMENT:-}" == github-hosted && -f .github/images.yaml ]] &&
+           yq -e 'has("rust")' .github/images.yaml >/dev/null; then
+          echo 'transfer=true' >> "$GITHUB_OUTPUT"
+          echo 'hosted=true' >> "$GITHUB_OUTPUT"
+          echo 'enabled=true' >> "$GITHUB_OUTPUT"
+          echo 'bazel=disk' >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        if [[ "${RUST_FORMAT:-false}" != true ]]; then
+          echo 'transfer=true' >> "$GITHUB_OUTPUT"
+        fi
         if [ -f .github/images.yaml ] && yq -e '.["ci-cache"] == true' .github/images.yaml >/dev/null; then
           echo 'enabled=true' >> "$GITHUB_OUTPUT"
         fi
@@ -99,17 +113,17 @@ runs:
         fi
 
     - name: Restore Bazel disk cache
-      if: env.GAT_MANAGED_CACHE == 'false' && inputs.rust-format != 'true' && steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success'
+      if: env.GAT_MANAGED_CACHE == 'false' && steps.image-cache.outputs.transfer == 'true' && steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success'
       id: bazel-cache
       uses: actions/cache/restore@v6
       continue-on-error: true
       with:
         path: ${{ runner.temp }}/gat-bazel-cache
         key: >-
-          gat-bazel-disk-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Dockerfile*',
+          ${{ steps.image-cache.outputs.hosted == 'true' && 'gat-rust-disk-v1' || 'gat-bazel-disk-v1' }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('**/Dockerfile*',
           '.bazelversion', '.bazelrc', 'MODULE.bazel', 'MODULE.bazel.lock', '**/BUILD', '**/BUILD.bazel',
           '**/*.bzl', '**/Cargo.toml', '**/Cargo.lock', '**/rust-toolchain*') }}
-        restore-keys: gat-bazel-disk-v1-${{ runner.os }}-${{ runner.arch }}-
+        restore-keys: ${{ steps.image-cache.outputs.hosted == 'true' && 'gat-rust-disk-v1' || 'gat-bazel-disk-v1' }}-${{ runner.os }}-${{ runner.arch }}-
 
     - name: Load restored Bazel outputs into BuildKit
       if: env.GAT_MANAGED_CACHE == 'false' && steps.bazel-cache.outputs.cache-matched-key != ''
@@ -129,7 +143,12 @@ runs:
         if [[ -f .github/images.yaml ]]; then
           IMAGE_MATRIX=$(yq -o=json -I=0 '{"include": .images}' .github/images.yaml)
           export IMAGE_MATRIX
-          python3 "$GITHUB_ACTION_PATH/../promote-docker-candidate/promote.py" eligible
+          if [[ "${{ steps.image-cache.outputs.hosted }}" == true ]]; then
+            [[ "${GAT_ALLOW_DOCKER_IMAGES:-}" == true ]] || exit 0
+            echo 'value=true' >> "$GITHUB_OUTPUT"
+          else
+            python3 "$GITHUB_ACTION_PATH/../promote-docker-candidate/promote.py" eligible
+          fi
         fi
 
     - name: Select release image handoff
@@ -141,7 +160,7 @@ runs:
 
     - name: Configure Zot workload authentication
       id: staging-oidc
-      if: steps.release-candidate.outputs.path != '' && env.DOCKER_STAGING_OIDC == 'true'
+      if: steps.release-candidate.outputs.path != '' && steps.image-cache.outputs.hosted != 'true' && env.DOCKER_STAGING_OIDC == 'true'
       uses: jr200-labs/github-action-templates/actions/zot-release-login@master
       with:
         registry: ${{ env.DOCKER_STAGING_REGISTRY }}
@@ -149,7 +168,7 @@ runs:
     - name: Authenticate to the release staging registry
       id: staging-login
       if: >-
-        steps.release-candidate.outputs.path != '' && env.DOCKER_STAGING_REGISTRY != '' &&
+        steps.release-candidate.outputs.path != '' && steps.image-cache.outputs.hosted != 'true' && env.DOCKER_STAGING_REGISTRY != '' &&
         steps.staging-oidc.outcome != 'success' &&
         env.DOCKER_STAGING_WRITE_USER != '' && inputs.staging-password != ''
       uses: docker/login-action@v4
@@ -159,7 +178,7 @@ runs:
         password: ${{ inputs.staging-password }}
 
     - name: Require registry authentication for the Zot release handoff
-      if: steps.release-candidate.outputs.path != '' && env.DOCKER_STAGING_REGISTRY != '' && steps.staging-login.outcome != 'success' && steps.staging-oidc.outcome != 'success'
+      if: steps.release-candidate.outputs.path != '' && steps.image-cache.outputs.hosted != 'true' && env.DOCKER_STAGING_REGISTRY != '' && steps.staging-login.outcome != 'success' && steps.staging-oidc.outcome != 'success'
       shell: bash
       run: |
         echo "::error::Configure the protected staging registry writer before releasing."
@@ -170,10 +189,11 @@ runs:
 
     - name: Build and smoke-test production images
       env:
-        GAT_BAZEL_DISK_CACHE: ${{ inputs.rust-format != 'true' && steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success' }}
+        GAT_BAZEL_DISK_CACHE: ${{ steps.image-cache.outputs.transfer == 'true' && steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success' }}
         GAT_BAZEL_REMOTE_CACHE: ${{ steps.runner-bazel.outputs.mode == 'remote' }}
         GAT_BAZEL_CACHE_READ_RC: ${{ steps.runner-bazel.outputs.config-file }}
         GAT_RUST_BUILDER_IMAGE: ${{ steps.rust-builder.outputs.image }}
+        GAT_HOSTED_ARTIFACT: ${{ steps.image-cache.outputs.hosted }}
         GAT_RUST_CI: ${{ inputs.rust-format }}
         GAT_DEFAULT_BRANCH_REF: refs/heads/${{ github.event.repository.default_branch }}
         BAZEL_CACHE_AUTHORIZATION: ${{ inputs.bazel-cache-authorization }}
@@ -186,6 +206,16 @@ runs:
       shell: bash
       run: bash "$GITHUB_ACTION_PATH/run-verifier.sh"
 
+    - name: Upload verified native images
+      if: env.GAT_ALLOW_DOCKER_IMAGES == 'true' && steps.image-cache.outputs.hosted == 'true' && steps.release-candidate.outputs.path != ''
+      uses: jr200-labs/github-action-templates/actions/upload-artifact@master
+      with:
+        category: docker-images
+        name: docker-verified-${{ github.sha }}-${{ github.run_attempt }}
+        path: ${{ steps.release-candidate.outputs.path }}
+        if-no-files-found: error
+        retention-days: 5
+
     - name: Save image layers
       if: env.GAT_MANAGED_CACHE == 'false' && inputs.rust-format != 'true' && steps.image-cache.outputs.enabled == 'true' && steps.buildx.outcome == 'success' && github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch && steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@v6
@@ -196,7 +226,7 @@ runs:
 
     - name: Export Bazel outputs from BuildKit
       if: >-
-        env.GAT_MANAGED_CACHE == 'false' && inputs.rust-format != 'true' && steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success' &&
+        env.GAT_MANAGED_CACHE == 'false' && steps.image-cache.outputs.transfer == 'true' && steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success' &&
         (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
         github.ref_name == github.event.repository.default_branch && steps.bazel-cache.outputs.cache-hit != 'true' &&
         steps.bazel-cache.outputs.cache-primary-key != ''

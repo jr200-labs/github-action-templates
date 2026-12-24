@@ -1,0 +1,21 @@
+name: Run independent checks
+description: Execute trusted command arrays on one runner, collecting all results
+inputs:
+  checks:
+    description: JSON object mapping check names to argv arrays
+    required: true
+  workers:
+    description: Maximum simultaneous checks (1-4)
+    default: '2'
+  timeout:
+    description: Time limit in seconds per check
+    default: '1800'
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        CHECKS: ${{ inputs.checks }}
+        CHECK_WORKERS: ${{ inputs.workers }}
+        CHECK_TIMEOUT: ${{ inputs.timeout }}
+      run: python3 "$GITHUB_ACTION_PATH/run.py"
