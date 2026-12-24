@@ -562,6 +562,22 @@ esac
             else:
                 self.assertFalse(output.exists())
 
+        config = self.root / '.github/.shared-config.yaml'
+        config.write_text(config.read_text() + 'docker-use-channel: true\n')
+        for ci, publisher, ok in [('org-channel-1', 'org-channel-1', True),
+                                  ('org-channel-2', 'org-channel-1', False),
+                                  ('org-channel-1', 'shared-v9.0.1', False)]:
+            with self.subTest(ci=ci, publisher=publisher):
+                output.unlink(missing_ok=True)
+                for file, job, ref in [('ci-docker', 'ci', ci), ('build-docker-image', 'main', publisher)]:
+                    (workflows / f'{file}.yaml').write_text(f'jobs:\n  {job}:\n    uses: owner/repo@{ref}\n')
+                result = subprocess.run(['bash', str(script)], cwd=self.root, capture_output=True, text=True,
+                                        env=dict(env, RELEASE=json.dumps(release), RECEIPT=json.dumps(receipt)))
+                self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
+                self.assertEqual(output.exists(), ok)
+                if ok:
+                    self.assertIn(digest, output.read_text())
+
     def test_zot_upgrade_requires_verified_release_tag_and_commit(self):
         action = ROOT / 'actions/ci-docker-verify'
         steps = json.loads(subprocess.check_output(['yq', '-o=json', str(action / 'action.yml')]))['runs']['steps']
