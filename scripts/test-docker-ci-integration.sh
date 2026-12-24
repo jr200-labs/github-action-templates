@@ -184,3 +184,33 @@ PYTHON
   cp "$root"/consumers/files/.shared/{Dockerfile.rust,build-bazel-release.sh,install-ci-bazel.sh,run-rust-tests.py} .shared/
   GAT_DOCKER_BUILDER="${builders[1]}" python3 "$root/consumers/files/.shared/check-docker-images.py"
 )
+
+# Use an actual OCI export from a Git tree and check the recorded manifest.
+(
+  mkdir "$fixture/release"
+  cd "$fixture/release"
+  git init -q
+  mkdir .github
+  printf 'release-pr-bot-id: 45\nimages: [{name: fixture}]\n' >.github/images.yaml
+  printf 'FROM scratch\nCOPY marker /marker\n' >Dockerfile
+  echo released >marker
+  git add .
+  git -c user.name=test -c user.email=test@example.org commit -qm fixture
+  export PR_DIRECTORY="$fixture/export" BUILDER="${builders[0]}"
+  PR_REVISION=$(git rev-parse HEAD)
+  export PR_REVISION
+  rm marker
+  RUNNER_ARCH=X64 GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=example/fixture \
+    python3 "$root/actions/promote-docker-candidate/release_pr.py" build
+  python3 - <<'PY'
+import hashlib, json, os
+from pathlib import Path
+directory = Path(os.environ['PR_DIRECTORY']) / hashlib.sha256(b'fixture').hexdigest()
+proof = json.loads((directory / 'proof.json').read_text())
+assert proof['revision'] == os.environ['PR_REVISION']
+digest = proof['digest'].removeprefix('sha256:')
+manifest = directory / 'image/blobs/sha256' / digest
+assert hashlib.sha256(manifest.read_bytes()).hexdigest() == digest
+assert json.loads(manifest.read_bytes())['layers']
+PY
+)

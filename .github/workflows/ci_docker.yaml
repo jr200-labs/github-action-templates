@@ -27,6 +27,7 @@ env:
 jobs:
   image:
     permissions:
+      actions: read
       contents: read
     if: >-
       !(vars.RUNNER_PROFILE != 'github-hosted' &&

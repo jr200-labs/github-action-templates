@@ -24,6 +24,10 @@ runs:
             exit 1
           fi
           python3 "$GITHUB_ACTION_PATH/promote.py" artifact
+        elif [[ "$GAT_RUNNER_ENVIRONMENT" == github-hosted && -f .github/images.yaml &&
+                "$GITHUB_EVENT_NAME" == push && "${GAT_ALLOW_DOCKER_IMAGES:-}" == true ]] &&
+             yq -e 'has("release-pr-bot-id")' .github/images.yaml >/dev/null; then
+          python3 "$GITHUB_ACTION_PATH/release_pr.py" select
         else
           python3 "$GITHUB_ACTION_PATH/promote.py" eligible
         fi
@@ -32,7 +36,7 @@ runs:
       with:
         category: docker-images
         run-id: ${{ steps.eligible.outputs.run-id }}
-        name: docker-verified-${{ env.RELEASE_SHA }}-${{ steps.eligible.outputs.attempt }}
+        name: docker-verified-${{ steps.eligible.outputs.pr-sha || env.RELEASE_SHA }}-${{ steps.eligible.outputs.attempt }}
         path: ${{ runner.temp }}/verified-images
     - uses: docker/login-action@v4
       if: steps.eligible.outputs.run-id != ''
@@ -68,6 +72,7 @@ runs:
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
+        GAT_VERIFIED_PR_SHA: ${{ steps.eligible.outputs.pr-sha }}
         GAT_VERIFIED_DIRECTORY: ${{ steps.eligible.outputs.run-id != '' && format('{0}/verified-images', runner.temp) || '' }}
         GAT_DOCKER_STAGING_REGISTRY: ${{ env.DOCKER_STAGING_REGISTRY }}
       run: python3 "$GITHUB_ACTION_PATH/promote.py"

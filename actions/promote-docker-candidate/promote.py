@@ -160,7 +160,13 @@ def publish_artifacts(directory, owner, revision, sources, platforms):
 def main(env):
     matrix = json.loads(env['IMAGE_MATRIX'])
     revision = env['RELEASE_SHA']
-    sources = [entry for entry in matrix['include'] if verified_release_eligible(entry)]
+    pr_sha = env.get('GAT_VERIFIED_PR_SHA')
+    if pr_sha:
+        if not SHA.fullmatch(pr_sha) or not env.get('GAT_VERIFIED_DIRECTORY'):
+            raise ValueError('Invalid verified PR handoff')
+        sources = matrix['include']
+    else:
+        sources = [entry for entry in matrix['include'] if verified_release_eligible(entry)]
     registry = env.get('GAT_DOCKER_STAGING_REGISTRY', '')
     if not sources:
         return
@@ -183,7 +189,7 @@ def main(env):
     repository, branch = env['GITHUB_REPOSITORY'], env['DEFAULT_BRANCH']
     if env.get('GAT_VERIFIED_DIRECTORY'):
         publish_artifacts(env['GAT_VERIFIED_DIRECTORY'], env['GITHUB_REPOSITORY_OWNER'],
-                          revision, sources, platforms)
+                          pr_sha or revision, sources, platforms)
     elif not registry:
         raise ValueError('Zot staging registry is required')
     elif not find_staged_images(repository, branch, revision, sources, platforms, registry):

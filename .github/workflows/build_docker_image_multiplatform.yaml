@@ -540,6 +540,7 @@ jobs:
       - name: Create manifest list and push
         if: inputs.verified-source == ''
         env:
+          VERIFIED_COMPLETE: ${{ steps.verified.outputs.complete }}
           IMAGE_TAG: ${{ inputs.tag }}
           AMD64_SELECTED: ${{ steps.platforms.outputs.amd64 }}
           AMD64_DIGEST: ${{ steps.verified.outputs.architecture == 'amd64' && steps.verified.outputs.digest || steps.build-amd64.outputs.digest }}
@@ -562,7 +563,11 @@ jobs:
             }
             sources+=("${REGISTRY_IMAGE}@${ARM64_DIGEST}")
           fi
-          docker buildx imagetools create \
+          options=()
+          if [[ "$VERIFIED_COMPLETE" == true ]]; then
+            options+=(--prefer-index=false)
+          fi
+          docker buildx imagetools create "${options[@]}" \
             -t "${REGISTRY_IMAGE}:${IMAGE_TAG}" \
             "${sources[@]}"
 
@@ -570,7 +575,7 @@ jobs:
         id: inspected
         env:
           IMAGE_TAG: ${{ inputs.tag }}
-          EXPECTED: ${{ inputs.verified-source != '' && steps.verified.outputs.digest || '' }}
+          EXPECTED: ${{ steps.verified.outputs.complete == 'true' && steps.verified.outputs.digest || '' }}
         run: |
           set -euo pipefail
           report=$(docker buildx imagetools inspect "${REGISTRY_IMAGE}:${IMAGE_TAG}")

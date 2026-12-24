@@ -349,6 +349,29 @@ The helper applies in Bazel's optimized mode and preserves that mode's debug
 assertion setting. Keep the synced `.shared/bazel/` package in Docker inputs
 when a target loads it.
 
+### Reuse a hosted release PR image
+
+For a single root Dockerfile with built-in tests, use the `docker-ci` and
+`docker` groups on GitHub-hosted runners. Set `release-pr-bot-id` in
+`.github/images.yaml` to the numeric GitHub user ID of the release bot.
+Approve [storage.docker-images](docs/storage.md) on the default branch and
+select one native platform in `DOCKER_IMAGE_PLATFORMS`. Keep enough room
+for all release attempts during retention. No cache permission is needed.
+
+Use this mode only when the image depends on tracked files, pinned inputs
+and its platform. The build uses a Git archive without Git history, external
+build arguments or secrets. Put smoke checks in the final Dockerfile stage.
+The image revision label records the tested PR head. The release tag and
+image pin record the squash commit.
+
+Only a same-repository bot release PR can upload the tested layout. The
+publisher matches a successful CI run, its attempt, the protected parent
+and the entire Git tree. Only changes to the root release manifest and
+changelog qualify. A mismatch falls back to the trusted release build.
+A missing or invalid selected artifact stops publication. Check the
+discovery log for the selected run and compare the final registry digest
+with the digest printed by PR verification.
+
 ### Build Rust once for CI and release
 
 Start with [the runnable example](examples/rust-image). Use a released
