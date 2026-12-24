@@ -17,8 +17,8 @@ runs:
         echo "RUFF_SPEC=$spec" >> "$GITHUB_ENV"
     - name: Check Python
       shell: bash
-      run: uvx --from "$RUFF_SPEC" ruff check --config _gha_templates/shared/ruff.toml --extend-exclude _gha_templates --output-format=github .
+      run: uvx --from "$RUFF_SPEC" ruff check --config _gha_templates/shared/ruff.toml --output-format=github .
     - name: Check formatting
       if: "${{ !cancelled() && env.RUFF_SPEC != '' }}"
       shell: bash
-      run: uvx --from "$RUFF_SPEC" ruff format --config _gha_templates/shared/ruff.toml --extend-exclude _gha_templates --check .
+      run: uvx --from "$RUFF_SPEC" ruff format --config _gha_templates/shared/ruff.toml --check .
