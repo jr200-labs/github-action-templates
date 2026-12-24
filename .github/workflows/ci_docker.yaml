@@ -45,14 +45,14 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && 3 || 2 }}
           persist-credentials: false
       - name: Resolve approved repository storage
-        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@shared-v0.1.170
         with:
           local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Connect to managed BuildKit if configured
         id: managed
         timeout-minutes: 1
-        uses: jr200-labs/github-action-templates/actions/ci-docker-builder@master
-      - uses: jr200-labs/github-action-templates/actions/ci-docker-verify@master
+        uses: jr200-labs/github-action-templates/actions/ci-docker-builder@shared-v0.1.170
+      - uses: jr200-labs/github-action-templates/actions/ci-docker-verify@shared-v0.1.170
         env:
           GAT_SHARED_RUST_BUILDER: 'true'
           GAT_BAZEL_CACHE_WRITE_POLICY: ${{ vars.RUNNER_PROFILE == 'github-hosted' && 'false' || vars.BAZEL_CACHE_WRITE }}

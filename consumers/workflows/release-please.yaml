@@ -26,7 +26,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    uses: jr200-labs/github-action-templates/.github/workflows/release_please.yaml@master
+    uses: jr200-labs/github-action-templates/.github/workflows/release_please.yaml@shared-v0.1.170
     with:
       target-branch: master
       runner: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}

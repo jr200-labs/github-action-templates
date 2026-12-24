@@ -12,6 +12,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   ci:
-    uses: jr200-labs/github-action-templates/.github/workflows/ci_swift_package.yaml@master
+    uses: jr200-labs/github-action-templates/.github/workflows/ci_swift_package.yaml@shared-v0.1.170
     with:
       runner: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].macos }}

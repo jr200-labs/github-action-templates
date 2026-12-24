@@ -69,7 +69,7 @@ jobs:
     needs: [docker, helm, cargo, npm, oci, pypi, helm-oci, macos]
     permissions:
       contents: write
-    uses: jr200-labs/github-action-templates/.github/workflows/finish_release.yaml@master
+    uses: jr200-labs/github-action-templates/.github/workflows/finish_release.yaml@shared-v0.1.170
     with:
       results: ${{ toJSON(needs) }}
       assets: ${{ needs.macos.outputs.assets }}
