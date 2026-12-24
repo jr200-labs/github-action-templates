@@ -594,6 +594,23 @@ yq -o=json '.' "$ROOT/.github/workflows/lint_commits.yaml" | jq -e '
     yq -e '.jobs.commitlint.uses | test("@org-channel-1$")' .github/workflows/lint.yaml >/dev/null
     yq -e '.jobs.ci.uses | test("@shared-v0[.]1[.]162$")' .github/workflows/ci-docker.yaml >/dev/null
     yq -e '.jobs.main.uses | test("@shared-v0[.]1[.]162$")' .github/workflows/build-docker-image.yaml >/dev/null
+    # Exercise published templates as well as the GHCR override generated at sync time.
+    sed -i 's|@master|@shared-v0.1.162|g' "$TMPDIR/org-template/consumers/workflows/"{ci-docker,build-docker-image}.yaml
+    yq -i '."docker-use-channel" = true' .github/.shared-config.yaml
+    ./scripts/sync-shared
+    ./scripts/sync-shared --check
+    yq -e '.jobs.ci.uses | test("ci_docker.yaml@org-channel-1$")' .github/workflows/ci-docker.yaml >/dev/null
+    yq -e '.jobs.main.uses | test("@org-channel-1$")' .github/workflows/build-docker-image.yaml >/dev/null
+    yq -e '.jobs.discover-images.steps[] | select(.id == "promote") | .uses | test("@org-channel-1$")' .github/workflows/build-docker-image.yaml >/dev/null
+    yq -i '."docker-ci-ghcr-read" = true' .github/.shared-config.yaml
+    ./scripts/sync-shared
+    yq -e '.jobs.ci.uses | test("ci_docker_ghcr.yaml@org-channel-1$")' .github/workflows/ci-docker.yaml >/dev/null
+    yq -i '."docker-use-channel" = "true"' .github/.shared-config.yaml
+    if ./scripts/sync-shared >/dev/null 2>&1; then
+        echo "accepted a string as a Docker channel switch" >&2
+        exit 1
+    fi
+    yq -i 'del(."docker-use-channel")' .github/.shared-config.yaml
     yq -i 'del(."caller-ref")' .github/.shared-config.yaml
     if ./scripts/sync-shared --check >/dev/null 2>&1; then
         echo "accepted an organization ref without an immutable caller snapshot" >&2

@@ -54,8 +54,15 @@ workflows: [hygiene]
 ```
 
 `caller-ref` keeps generated callers and vendored scripts stable when a channel
-moves. Update it when generated files need to change. Docker CI and image
-publishing also use this exact release for staging registry authentication.
+moves. Update it when generated files need to change. For GitHub-hosted Docker
+builds that do not use the staging registry, set `docker-use-channel: true`
+in `.github/.shared-config.yaml` and run `./scripts/sync-shared` once. Docker CI,
+image publishing and their helper actions then follow the same channel as
+other jobs. Keep the default for staging registry users because the registry
+verifies the exact workflow release tag. Changing the runner profile does
+not regenerate workflows. Remove the option and sync before switching to
+staging registry authentication.
+
 A repository that needs its own version can set `ref: shared-vX.Y.Z` and omit
 `caller-ref`. Renovate can still bump that exact pin.
 
