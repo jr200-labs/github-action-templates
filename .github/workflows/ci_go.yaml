@@ -41,7 +41,7 @@ jobs:
           ref: ${{ inputs.checkout-ref }}
 
       - name: Resolve approved repository storage
-        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@shared-v0.1.168
         with:
           local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Setup Go
@@ -59,7 +59,7 @@ jobs:
           curl --fail --show-error --location \
             --retry 5 --retry-delay 2 --retry-all-errors \
             --connect-timeout 10 --max-time 60 \
-            "https://raw.githubusercontent.com/jr200-labs/github-action-templates/master/shared/.golangci.yml" \
+            "https://raw.githubusercontent.com/jr200-labs/github-action-templates/shared-v0.1.168/shared/.golangci.yml" \
             -o .shared/.golangci.yml
           if [[ "$SHARED_PR_LINT" == true ]]; then
             exit 0
@@ -67,7 +67,7 @@ jobs:
           curl --fail --show-error --location \
             --retry 5 --retry-delay 2 --retry-all-errors \
             --connect-timeout 10 --max-time 60 \
-            "https://raw.githubusercontent.com/jr200-labs/github-action-templates/master/shared/lint-release-please-config.sh" \
+            "https://raw.githubusercontent.com/jr200-labs/github-action-templates/shared-v0.1.168/shared/lint-release-please-config.sh" \
             -o .shared/lint-release-please-config.sh
           chmod +x .shared/lint-release-please-config.sh
 
@@ -138,7 +138,7 @@ jobs:
         if: env.GAT_MANAGED_CACHE == 'true' && inputs.run-tests
         env:
           GOMAXPROCS: '2'
-        uses: jr200-labs/github-action-templates/actions/run-checks@master
+        uses: jr200-labs/github-action-templates/actions/run-checks@shared-v0.1.168
         with:
           workers: ${{ vars.GAT_CHECK_WORKERS || '2' }}
           checks: |

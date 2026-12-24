@@ -20,7 +20,7 @@ runs:
     - id: upload
       if: steps.size.outcome == 'success'
       continue-on-error: true
-      uses: jr200-labs/github-action-templates/actions/upload-artifact@master
+      uses: jr200-labs/github-action-templates/actions/upload-artifact@shared-v0.1.168
       with:
         category: diagnostics
         required: "false"

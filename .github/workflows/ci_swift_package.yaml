@@ -13,7 +13,7 @@ jobs:
     # Provisioned package verification owns its execution budget after queueing.
     timeout-minutes: 360
     steps:
-      - uses: jr200-labs/github-action-templates/actions/check-apple-runner@master
+      - uses: jr200-labs/github-action-templates/actions/check-apple-runner@shared-v0.1.168
       - uses: actions/checkout@v7
       - name: Build and test
         shell: bash

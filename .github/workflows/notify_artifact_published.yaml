@@ -53,7 +53,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: jr200-labs/github-action-templates
-          ref: master
+          ref: shared-v0.1.168
           path: _gha_templates
       - id: resolve
         name: Resolve Renovate notifications
@@ -71,7 +71,7 @@ jobs:
 
       - name: Notify downstream repositories
         if: steps.resolve.outputs.target != ''
-        uses: jr200-labs/github-action-templates/actions/notify-artifact@master
+        uses: jr200-labs/github-action-templates/actions/notify-artifact@shared-v0.1.168
         with:
           target: ${{ steps.resolve.outputs.target }}
           client-id: ${{ inputs.dispatch-client-id || vars.RENOVATE_DISPATCH_CLIENT_ID || vars.INTEGRATION_CLIENT_ID }}
