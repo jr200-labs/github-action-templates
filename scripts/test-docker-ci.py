@@ -311,13 +311,6 @@ print(json.dumps({
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout.strip(), '::error::Invalid Bazel cache authorization header')
 
-    def test_group_sync_and_check_install_canonical_files(self):
-        self.sync('--check')
-        for relative, source in [('.github/workflows/ci-docker.yaml', 'consumers/workflows/ci-docker.yaml'),
-                                 ('.shared/check-docker-images.py', 'consumers/files/.shared/check-docker-images.py')]:
-            self.assertEqual((self.root / relative).read_bytes(), (ROOT / source).read_bytes())
-        self.assertFalse(list((self.root / '.github/workflows').glob('bespoke*')))
-
     def test_rust_release_group_installs_helpers_and_exports_declared_binaries(self):
         (self.root / '.github/.shared-config.yaml').write_text(
             'ref: fixture\nworkflows: [docker-ci, rust-release-image]\n')

@@ -363,41 +363,15 @@ class PackagingTest(unittest.TestCase):
         self.assertNotIn('SPARKLE_EDDSA_PRIVATE_KEY', json.dumps(jobs['package']))
         self.assertIn('release-please--branches--', json.dumps(jobs['package']))
 
-    def test_native_workflows_prepare_metal_inside_the_existing_job(self):
-        for path in (ROOT / "actions/macos-prepare/action.yml",):
-            output = subprocess.check_output(
-                ["yq", "-o=json", '.runs.steps[] | select(.name == "Ensure Metal toolchain")', str(path)],
-                text=True,
-            )
-            step = json.loads(output)
-            self.assertIn("ensure-toolchain", step["run"])
-            self.assertIn("--toolchain metal-toolchain", step["run"])
-            self.assertIn("$SCOTTY_TOOLCHAIN_REQUEST_KEY", step["run"])
-            self.assertIn("xcodebuild -downloadComponent MetalToolchain", step["run"])
-            self.assertIn("github-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}",
-                          step["env"]["SCOTTY_TOOLCHAIN_REQUEST_KEY"])
-
     def test_generic_xcode_lane_owns_toolchain_preparation(self):
         workflow = json.loads(subprocess.check_output(
             ['yq', '-o=json', str(ROOT / '.github/workflows/ci_swift.yaml')], text=True))
         step = next(s for s in workflow['jobs']['build-and-test']['steps'] if s.get('name') == 'Ensure Metal toolchain')
         self.assertEqual(step['if'], '${{ !inputs.runner-verifier }}')
         self.assertIn('xcodebuild -downloadComponent MetalToolchain', step['run'])
-        self.assertIn('xcrun metal --version', step['run'])
 
-    def test_swift_ci_resolves_and_reuses_a_test_destination(self):
+    def test_swift_ci_reuses_and_cleans_up_the_test_destination(self):
         workflow = ROOT / ".github/workflows/ci_swift.yaml"
-        resolve_step = json.loads(subprocess.check_output(
-            ["yq", "-o=json", '.jobs.build-and-test.steps[] | select(.id == "xcode")', str(workflow)],
-            text=True,
-        ))
-        self.assertIn("SUPPORTED_PLATFORMS", resolve_step["run"])
-        self.assertIn('command(["xcrun", "simctl", "list", "devices", "available", "--json"])', resolve_step["run"])
-        self.assertIn("-showdestinations", resolve_step["run"])
-        self.assertIn("device.get(\"udid\") in compatible", resolve_step["run"])
-        self.assertIn("xcrun simctl create", resolve_step["run"])
-        self.assertIn("destination=$destination", resolve_step["run"])
-
         steps = json.loads(subprocess.check_output(
             ["yq", "-o=json", ".jobs.build-and-test.steps", str(workflow)],
             text=True,

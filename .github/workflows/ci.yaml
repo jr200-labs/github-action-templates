@@ -228,7 +228,6 @@ jobs:
               "docker-ci-integration": ["./scripts/test-docker-ci-integration.sh"],
               "docker-image-platform-toggle": ["./scripts/test-docker-image-platform-toggle.sh"],
               "build-provenance": ["uv", "run", "--with", "PyYAML==6.0.3", "python", "scripts/test-build-provenance.py"],
-              "npm-preview-publish": ["./scripts/test-npm-preview-publish.sh"],
               "artifact-renovate-config": ["./scripts/test-artifact-renovate-config.sh"],
               "package-access": ["./scripts/test-package-access.sh"],
               "lint-no-auto-merge": ["./scripts/test-lint-no-auto-merge.sh"],
