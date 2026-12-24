@@ -29,7 +29,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: jr200-labs/github-action-templates
-          ref: master
+          ref: shared-v0.1.165
           path: _gha_templates
 
       - name: Verify external package access

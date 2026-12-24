@@ -49,7 +49,7 @@ jobs:
           ref: ${{ inputs.checkout-ref }}
 
       - name: Resolve approved repository storage
-        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@shared-v0.1.165
         with:
           local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Install uv
@@ -74,7 +74,7 @@ jobs:
           WHEEL_NAME=`ls -l $artifacts_glob | awk '{print $9}'`
           echo "wheel_name=$WHEEL_NAME" >> $GITHUB_OUTPUT
 
-      - uses: jr200-labs/github-action-templates/actions/upload-artifact@master
+      - uses: jr200-labs/github-action-templates/actions/upload-artifact@shared-v0.1.165
         if: env.GAT_ALLOW_WHEELS == 'true' && inputs.artifact_glob != ''
         id: upload-wheel-github
         with:

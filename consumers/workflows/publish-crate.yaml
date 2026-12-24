@@ -32,7 +32,7 @@ jobs:
     if: inputs.release != '' && fromJSON(inputs.release).inline
     permissions:
       contents: write
-    uses: jr200-labs/github-action-templates/.github/workflows/publish_cargo.yaml@master
+    uses: jr200-labs/github-action-templates/.github/workflows/publish_cargo.yaml@shared-v0.1.165
     with:
       inline-release: ${{ inputs.release }}
       checkout-ref: ${{ fromJSON(inputs.release).sha }}
@@ -43,7 +43,7 @@ jobs:
 
   publish:
     if: inputs.release == '' || !fromJSON(inputs.release).inline
-    uses: jr200-labs/github-action-templates/.github/workflows/publish_cargo.yaml@master
+    uses: jr200-labs/github-action-templates/.github/workflows/publish_cargo.yaml@shared-v0.1.165
     with:
       checkout-ref: ${{ fromJSON(inputs.release || '{}').sha || github.event.client_payload.checkout-ref || inputs.checkout-ref }}
       package-path: ${{ fromJSON(inputs.release || '{}').path || github.event.client_payload.path || github.event.inputs.package-path || '.' }}
@@ -54,7 +54,7 @@ jobs:
   notify-renovate:
     needs: [publish]
     if: github.event_name == 'repository_dispatch'
-    uses: jr200-labs/github-action-templates/.github/workflows/notify_artifact_published.yaml@master
+    uses: jr200-labs/github-action-templates/.github/workflows/notify_artifact_published.yaml@shared-v0.1.165
     with:
       checkout-ref: ${{ github.event.client_payload.checkout-ref }}
       publisher: cargo
