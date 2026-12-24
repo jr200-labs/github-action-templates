@@ -96,7 +96,7 @@ runs:
 
     - name: upload bootstrap baseline
       if: env.GAT_ALLOW_BENCHMARKS == 'true' && steps.baseline.outputs.exists == 'false' && inputs.bootstrap-if-missing == 'true'
-      uses: jr200-labs/github-action-templates/actions/upload-artifact@master
+      uses: jr200-labs/github-action-templates/actions/upload-artifact@shared-v0.1.169
       with:
         category: benchmarks
         required: 'false'
@@ -115,7 +115,7 @@ runs:
 
     - name: upload current run
       if: env.GAT_ALLOW_BENCHMARKS == 'true' && !cancelled()
-      uses: jr200-labs/github-action-templates/actions/upload-artifact@master
+      uses: jr200-labs/github-action-templates/actions/upload-artifact@shared-v0.1.169
       with:
         category: benchmarks
         required: 'false'

@@ -62,7 +62,7 @@ jobs:
           [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" || "$GITHUB_REF" == "refs/tags/$TAG" ]]
       - name: Resolve immutable draft release identity
         id: release
-        uses: jr200-labs/github-action-templates/actions/macos-release@master
+        uses: jr200-labs/github-action-templates/actions/macos-release@shared-v0.1.169
         with:
           mode: resolve
           repository: ${{ github.repository }}
@@ -84,9 +84,9 @@ jobs:
           git merge-base --is-ancestor HEAD "refs/remotes/origin/$DEFAULT_BRANCH"
           [[ -z "$EXPECTED" || "$EXPECTED" == "$(git rev-parse HEAD)" ]]
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - uses: jr200-labs/github-action-templates/actions/check-apple-runner@master
+      - uses: jr200-labs/github-action-templates/actions/check-apple-runner@shared-v0.1.169
       - id: prepare
-        uses: jr200-labs/github-action-templates/actions/macos-prepare@master
+        uses: jr200-labs/github-action-templates/actions/macos-prepare@shared-v0.1.169
         with:
           config-path: ${{ inputs.config-path }}
           release-tag: ${{ inputs.release-tag }}
@@ -107,7 +107,7 @@ jobs:
         run: shasum -a 256 -c "$RUNNER_TEMP/macos-digests"
       - name: Verify and attach release assets
         id: attach
-        uses: jr200-labs/github-action-templates/actions/macos-release@master
+        uses: jr200-labs/github-action-templates/actions/macos-release@shared-v0.1.169
         with:
           mode: publish
           release-sha: ${{ steps.source.outputs.sha }}

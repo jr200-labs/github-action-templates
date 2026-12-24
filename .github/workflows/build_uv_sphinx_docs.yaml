@@ -44,7 +44,7 @@ jobs:
           ref: ${{ inputs.checkout-ref }}
 
       - name: Resolve approved repository storage
-        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@shared-v0.1.169
         with:
           local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Install uv
@@ -66,7 +66,7 @@ jobs:
 
       - name: Upload artifacts
         if: env.GAT_ALLOW_DOCS == 'true'
-        uses: jr200-labs/github-action-templates/actions/upload-artifact@master
+        uses: jr200-labs/github-action-templates/actions/upload-artifact@shared-v0.1.169
         with:
           category: docs
           retention-days: 5
