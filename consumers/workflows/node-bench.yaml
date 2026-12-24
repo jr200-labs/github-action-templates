@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   bench:
-    uses: jr200-labs/github-action-templates/.github/workflows/node-bench.yaml@master
+    uses: jr200-labs/github-action-templates/.github/workflows/node-bench.yaml@shared-v0.1.167
     with:
       runner: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
       warn-threshold: ${{ vars.BENCH_WARN_THRESHOLD || '10' }}

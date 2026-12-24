@@ -22,7 +22,7 @@ concurrency:
 
 jobs:
   integration:
-    uses: jr200-labs/github-action-templates/.github/workflows/ci_node_integration.yaml@master
+    uses: jr200-labs/github-action-templates/.github/workflows/ci_node_integration.yaml@shared-v0.1.167
     with:
       runner: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
       selection: ${{ inputs.selection }}

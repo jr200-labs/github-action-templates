@@ -31,7 +31,7 @@ jobs:
       contents: write
       packages: write
       id-token: write
-    uses: jr200-labs/github-action-templates/.github/workflows/publish_oci_artifact.yaml@master
+    uses: jr200-labs/github-action-templates/.github/workflows/publish_oci_artifact.yaml@shared-v0.1.167
     with:
       inline-release: ${{ inputs.release }}
       checkout-ref: ${{ fromJSON(inputs.release).sha }}
@@ -40,7 +40,7 @@ jobs:
 
   publish:
     if: inputs.release == '' || !fromJSON(inputs.release).inline
-    uses: jr200-labs/github-action-templates/.github/workflows/publish_oci_artifact.yaml@master
+    uses: jr200-labs/github-action-templates/.github/workflows/publish_oci_artifact.yaml@shared-v0.1.167
     with:
       checkout-ref: ${{ fromJSON(inputs.release || '{}').sha || github.event.client_payload.checkout-ref || inputs.checkout-ref }}
       tag: ${{ inputs.release && format('v{0}', fromJSON(inputs.release || '{}').version) || github.event.client_payload.tag || '' }}
@@ -49,7 +49,7 @@ jobs:
   notify-renovate:
     needs: [publish]
     if: github.event_name == 'repository_dispatch'
-    uses: jr200-labs/github-action-templates/.github/workflows/notify_artifact_published.yaml@master
+    uses: jr200-labs/github-action-templates/.github/workflows/notify_artifact_published.yaml@shared-v0.1.167
     with:
       checkout-ref: ${{ github.event.client_payload.checkout-ref }}
       publisher: oci
