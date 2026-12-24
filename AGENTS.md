@@ -338,11 +338,11 @@ consumer inventory or project-specific executor implementation here.
 
 ## Shared workflow channels
 
-Keep channel names generic in this public repository. Private infrastructure
-configuration owns organization assignments and release pins. The promotion
-workflow takes only the channel-to-release map. Apply branch rules through
-approved tooling before the first promotion. Keep the immutable caller snapshot
-separate from the channel ref and use an exact release for repo overrides.
+Keep channel names generic in this public repository. Store only release pins
+in `shared-channel-versions.json`. Organization assignments belong in private
+configuration. Promotion reads the merged pins and requires the protected
+channel rules. Keep the immutable caller snapshot separate from the channel
+ref and use an exact release for repo overrides.
 
 ## Apple runners
 

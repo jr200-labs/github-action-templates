@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+from pathlib import Path
 import re
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -12,6 +13,7 @@ REPOSITORY = "jr200-labs/github-action-templates"
 CHANNELS = {"org-channel-1", "org-channel-2", "org-channel-3"}
 RELEASE = re.compile(r"shared-v[0-9]+\.[0-9]+\.[0-9]+")
 BRANCHES = sorted(f"refs/heads/{channel}" for channel in CHANNELS)
+VERSIONS_FILE = Path(__file__).resolve().parents[1] / "shared-channel-versions.json"
 
 
 def load_versions(raw):
@@ -99,9 +101,9 @@ def promote(versions):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="Validate the requested channel pins without API calls.")
+    parser.add_argument("--check", action="store_true", help="Validate the committed channel pins without API calls.")
     args = parser.parse_args()
-    versions = load_versions(os.environ.get("GAT_CHANNEL_VERSIONS", ""))
+    versions = load_versions(VERSIONS_FILE.read_text())
     if not args.check:
         promote(versions)
 

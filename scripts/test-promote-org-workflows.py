@@ -47,6 +47,10 @@ class PromotionTest(unittest.TestCase):
             ("git/refs", "POST", {"ref": "refs/heads/org-channel-3", "sha": self.sha}),
         ])
 
+    def test_checked_in_pins_use_the_numbered_channels(self):
+        pins = self.globals["load_versions"](self.globals["VERSIONS_FILE"].read_text())
+        self.assertEqual(set(pins), set(self.versions))
+
     def test_rejects_organization_names_in_channel_input(self):
         versions = self.versions.copy()
         versions["org-private-example"] = versions.pop("org-channel-1")

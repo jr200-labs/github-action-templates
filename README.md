@@ -38,11 +38,11 @@ Template maintainers edit `consumers/` for generated files and
 
 ### Shared workflow channels
 
-Each numbered channel points to a published shared release. Channel
-assignments and version pins belong in private infrastructure configuration.
-When a version changes there, the promotion workflow receives only the
-numbered channels and their release tags. Repositories using a channel
-pick up the new version on their next workflow run.
+[Channel version pins](shared-channel-versions.json) record the published
+release each numbered channel follows. Renovate opens a separate PR for each
+channel. **Promote workflow channels** runs after a change to that file merges
+and moves the protected branches. Consumer workflows pick up the new version
+on their next run. Organization assignments belong in private configuration.
 
 Use a channel for the shared runtime version and an exact release for the
 generated files. Choose a `caller-ref` that supports channel refs.
@@ -62,8 +62,8 @@ A repository that needs its own version can set `ref: shared-vX.Y.Z` and omit
 Before the first promotion, apply the `gat-org-promotion` branch ruleset to
 `org-channel-1`, `org-channel-2` and `org-channel-3`. Require the release App
 for branch creation, updates and deletion. Run **Promote workflow channels**
-on `master` with the full channel-to-release map. The refs must exist before
-consumer workflows start using them.
+on `master` to retry the versions in the merged file. The refs must exist
+before consumer workflows start using them.
 
 ### Renovate scheduling
 
