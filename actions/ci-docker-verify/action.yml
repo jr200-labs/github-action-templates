@@ -51,6 +51,18 @@ runs:
       if: runner.environment != 'github-hosted'
       uses: jr200-labs/github-action-templates/actions/docker-bazel-cache@master
 
+    - name: Select opted-in hosted release PR
+      id: release-pr
+      if: >-
+        runner.environment == 'github-hosted' && github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        startsWith(github.head_ref, 'release-please--branches--')
+      shell: bash
+      run: |
+        if [[ -f .github/images.yaml ]] && yq -e 'has("release-pr-bot-id")' .github/images.yaml >/dev/null; then
+          python3 "$GITHUB_ACTION_PATH/../promote-docker-candidate/release_pr.py" prepare
+        fi
+
     - name: Read image cache settings
       id: image-cache
       shell: bash
@@ -84,7 +96,7 @@ runs:
         fi
 
     - name: Set up Buildx
-      if: ${{ (steps.image-cache.outputs.enabled == 'true' || steps.image-cache.outputs.bazel == 'disk') && !inputs.managed-builder }}
+      if: ${{ (steps.release-pr.outputs.path != '' || steps.image-cache.outputs.enabled == 'true' || steps.image-cache.outputs.bazel == 'disk') && !inputs.managed-builder }}
       id: buildx
       uses: docker/setup-buildx-action@v4
       continue-on-error: true
@@ -187,7 +199,17 @@ runs:
     - uses: oras-project/setup-oras@v2
       if: steps.staging-login.outcome == 'success' || steps.staging-oidc.outcome == 'success'
 
+    - name: Build tested release PR layout
+      if: steps.release-pr.outputs.path != ''
+      shell: bash
+      env:
+        BUILDER: ${{ steps.buildx.outputs.name }}
+        PR_DIRECTORY: ${{ steps.release-pr.outputs.path }}
+        PR_REVISION: ${{ steps.release-pr.outputs.revision }}
+      run: python3 "$GITHUB_ACTION_PATH/../promote-docker-candidate/release_pr.py" build
+
     - name: Build and smoke-test production images
+      if: steps.release-pr.outputs.path == ''
       env:
         GAT_BAZEL_DISK_CACHE: ${{ steps.image-cache.outputs.transfer == 'true' && steps.image-cache.outputs.bazel == 'disk' && steps.buildx.outcome == 'success' }}
         GAT_BAZEL_REMOTE_CACHE: ${{ steps.runner-bazel.outputs.mode == 'remote' }}
@@ -207,12 +229,14 @@ runs:
       run: bash "$GITHUB_ACTION_PATH/run-verifier.sh"
 
     - name: Upload verified native images
-      if: env.GAT_ALLOW_DOCKER_IMAGES == 'true' && steps.image-cache.outputs.hosted == 'true' && steps.release-candidate.outputs.path != ''
+      if: >-
+        env.GAT_ALLOW_DOCKER_IMAGES == 'true' && (steps.release-pr.outputs.path != '' ||
+        (steps.image-cache.outputs.hosted == 'true' && steps.release-candidate.outputs.path != ''))
       uses: jr200-labs/github-action-templates/actions/upload-artifact@master
       with:
         category: docker-images
-        name: docker-verified-${{ github.sha }}-${{ github.run_attempt }}
-        path: ${{ steps.release-candidate.outputs.path }}
+        name: docker-verified-${{ steps.release-pr.outputs.revision || github.sha }}-${{ github.run_attempt }}
+        path: ${{ steps.release-pr.outputs.path || steps.release-candidate.outputs.path }}
         if-no-files-found: error
         retention-days: 5
 

@@ -278,16 +278,19 @@ run_manifest_case() {
     local amd_selected="$2"
     local arm_selected="$3"
     local expected_refs="$4"
+    local verified="${5:-false}" options=""
+    if [[ "$verified" == true ]]; then options=" --prefer-index=false"; fi
     local calls="$TMPDIR/$name-docker-calls"
     : > "$calls"
-    DOCKER_CALLS="$calls" PATH="$TMPDIR/bin:$PATH" \
+    VERIFIED_COMPLETE="$verified" DOCKER_CALLS="$calls" PATH="$TMPDIR/bin:$PATH" \
         REGISTRY_IMAGE=ghcr.io/example-org/runtime IMAGE_TAG=v1.2.3 \
         AMD64_SELECTED="$amd_selected" AMD64_DIGEST="$amd_digest" \
         ARM64_SELECTED="$arm_selected" ARM64_DIGEST="$arm_digest" \
         bash "$manifest_script"
-    grep -Fqx "buildx imagetools create -t ghcr.io/example-org/runtime:v1.2.3 $expected_refs" "$calls"
+    grep -Fqx "buildx imagetools create$options -t ghcr.io/example-org/runtime:v1.2.3 $expected_refs" "$calls"
 }
 run_manifest_case amd64 true false "ghcr.io/example-org/runtime@$amd_digest"
+run_manifest_case verified true false "ghcr.io/example-org/runtime@$amd_digest" true
 run_manifest_case arm64 false true "ghcr.io/example-org/runtime@$arm_digest"
 run_manifest_case both true true "ghcr.io/example-org/runtime@$amd_digest ghcr.io/example-org/runtime@$arm_digest"
 

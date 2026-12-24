@@ -1022,6 +1022,55 @@ sys.exit(int(os.environ['BAZEL_STATUS']))
             self.assertEqual('hosted=true' in output.read_text(), expected)
             self.assertEqual('bazel=disk' in output.read_text(), expected)
 
+
+    def test_release_pr_requires_trusted_actor_exact_tree_and_parent(self):
+        import sys
+        with patch.object(sys, 'path', [str(ROOT / 'actions/promote-docker-candidate'), *sys.path]):
+            helper = runpy.run_path(str(ROOT / 'actions/promote-docker-candidate/release_pr.py'))
+        repo = 'example/service'
+        head, release, parent, tree = (letter * 40 for letter in 'abcd')
+        image = {'name': 'service'}
+        run = dict(event='pull_request', head_branch='release-please--branches--main--components--service',
+                   head_sha=head, status='completed', conclusion='success', actor={'id': 45},
+                   head_repository={'full_name': repo}, path='.github/workflows/ci-docker.yaml',
+                   id=19, run_attempt=2)
+        output = self.root / 'outputs'
+        env = dict(GITHUB_REPOSITORY=repo, DEFAULT_BRANCH='main', RELEASE_SHA=release,
+                   GITHUB_SHA=release, GITHUB_REF='refs/heads/main', GITHUB_EVENT_NAME='push',
+                   IMAGE_MATRIX=json.dumps({'include': [image]}), GITHUB_OUTPUT=str(output))
+        commit = dict(tree={'sha': tree}, parents=[{'sha': parent}])
+        files = [{'filename': '.release-please-manifest.json', 'status': 'modified'}]
+        def api(path):
+            if path.endswith('/git/commits/'+release):
+                return commit
+            if path.endswith('/git/commits/'+head):
+                return candidate
+            if path.endswith('/commits/'+release):
+                return {'files': files}
+            return {'workflow_runs': [attempt]}
+
+        with patch.dict(helper['select'].__globals__, {
+                'gh_json': api, 'catalog': lambda: (45, image), 'git': lambda *args: release,
+        }), patch.dict(os.environ, env):
+            candidate = commit
+            for mismatch in [dict(head_repository={'full_name': 'other/service'}), dict(actor={'id': 46}),
+                             dict(head_branch='feature'), dict(event='push'), dict(conclusion='failure'),
+                             dict(path='other.yaml'), dict(run_attempt=0)]:
+                attempt = dict(run, **mismatch)
+                helper['select'](env)
+                self.assertFalse(output.exists())
+            attempt = run
+            for candidate in [dict(commit, tree={'sha': 'e'*40}), dict(commit, parents=[{'sha': 'f'*40}])]:
+                helper['select'](env)
+                self.assertFalse(output.exists())
+            candidate = commit
+            files.append({'filename': 'Dockerfile', 'status': 'modified'})
+            helper['select'](env)
+            self.assertFalse(output.exists())
+            files.pop()
+            helper['select'](env)
+            self.assertEqual(output.read_text().splitlines(), ['run-id=19', 'attempt=2', 'pr-sha='+head])
+
     def test_hosted_release_checks_revision_attempt_platform_and_digest(self):
         helper = runpy.run_path(str(ROOT / 'actions/promote-docker-candidate/promote.py'))
         revision = 'a' * 40
