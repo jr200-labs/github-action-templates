@@ -137,7 +137,7 @@ jobs:
     # master and called workflows cannot elevate the caller's token.
     steps:
       - name: Resolve approved repository storage
-        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@shared-v0.1.172
         with:
           local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Mint App installation token
@@ -238,7 +238,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: jr200-labs/github-action-templates
-          ref: master
+          ref: shared-v0.1.172
           path: _gha_templates
           token: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           persist-credentials: false
@@ -542,7 +542,7 @@ jobs:
             reports+=("$report")
           done
 
-          curl -sfL "https://raw.githubusercontent.com/jr200-labs/github-action-templates/master/scripts/lint-renovate-report-problems.sh" \
+          curl -sfL "https://raw.githubusercontent.com/jr200-labs/github-action-templates/shared-v0.1.172/scripts/lint-renovate-report-problems.sh" \
             -o /tmp/lint-renovate-report-problems.sh
           chmod +x /tmp/lint-renovate-report-problems.sh
 

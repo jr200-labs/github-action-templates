@@ -27,7 +27,7 @@ runs:
   using: composite
   steps:
     - id: policy
-      uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+      uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@shared-v0.1.172
       with:
         category: ${{ inputs.category }}
         upload: 'true'

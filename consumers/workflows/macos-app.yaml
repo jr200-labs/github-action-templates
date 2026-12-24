@@ -45,7 +45,7 @@ jobs:
     if: inputs.release == '' && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.publish-release))
     permissions:
       contents: read
-    uses: jr200-labs/github-action-templates/.github/workflows/build_macos_app.yaml@master
+    uses: jr200-labs/github-action-templates/.github/workflows/build_macos_app.yaml@shared-v0.1.172
     with:
       publish-release: false
       release-tag: ${{ inputs.release-tag }}
@@ -56,7 +56,7 @@ jobs:
       contents: write
       actions: read
       pull-requests: read
-    uses: jr200-labs/github-action-templates/.github/workflows/build_macos_app.yaml@master
+    uses: jr200-labs/github-action-templates/.github/workflows/build_macos_app.yaml@shared-v0.1.172
     with:
       publish-release: true
       generate-appcast: true

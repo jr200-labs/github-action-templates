@@ -47,7 +47,7 @@ jobs:
           ref: ${{ inputs.checkout-ref }}
 
       - name: Resolve approved repository storage
-        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@shared-v0.1.172
         with:
           local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Install pnpm
@@ -68,7 +68,7 @@ jobs:
         env:
           PNPM_CONFIG_MINIMUM_RELEASE_AGE: "0"
 
-      - uses: jr200-labs/github-action-templates/.github/actions/bench@master
+      - uses: jr200-labs/github-action-templates/.github/actions/bench@shared-v0.1.172
         with:
           warn-threshold: ${{ inputs.warn-threshold }}
           fail-threshold: ${{ inputs.fail-threshold }}
