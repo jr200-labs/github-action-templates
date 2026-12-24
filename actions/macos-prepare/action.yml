@@ -69,7 +69,7 @@ runs:
         xcrun metal --version
     - name: Resolve verification inputs
       id: verification
-      uses: jr200-labs/github-action-templates/actions/macos-verified-build@master
+      uses: jr200-labs/github-action-templates/actions/macos-verified-build@shared-v0.1.171
       with:
         mode: stage-identity
         config: ${{ inputs.config-path }}
@@ -77,11 +77,11 @@ runs:
     - name: Run configured verification
       id: checks
       if: steps.config.outputs.verify == 'true'
-      uses: jr200-labs/github-action-templates/actions/macos-verify@master
+      uses: jr200-labs/github-action-templates/actions/macos-verify@shared-v0.1.171
       with:
         config: ${{ inputs.config-path }}
     - name: Build package
-      uses: jr200-labs/github-action-templates/actions/macos-package@master
+      uses: jr200-labs/github-action-templates/actions/macos-package@shared-v0.1.171
       with:
         config: ${{ inputs.config-path }}
         release-tag: ${{ inputs.release-tag }}
@@ -92,7 +92,7 @@ runs:
         MACOS_VERIFICATION_INPUT_KEY: ${{ steps.verification.outputs.key }}
     - name: Confirm verification inputs and record release proof
       if: steps.config.outputs.verify == 'true' || env.MACOS_PACKAGE_RELEASE_ASSETS == 'true'
-      uses: jr200-labs/github-action-templates/actions/macos-verified-build@master
+      uses: jr200-labs/github-action-templates/actions/macos-verified-build@shared-v0.1.171
       with:
         mode: verify-save
         config: ${{ inputs.config-path }}

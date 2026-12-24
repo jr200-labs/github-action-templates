@@ -53,7 +53,7 @@ jobs:
           private-key: ${{ secrets.integration_app_private_key }}
           permission-contents: write
       - name: Publish verified draft
-        uses: jr200-labs/github-action-templates/actions/promote-release@master
+        uses: jr200-labs/github-action-templates/actions/promote-release@shared-v0.1.171
         with:
           token: ${{ steps.release-token.outputs.token }}
           releases: ${{ format('[{0}]', inputs.release) }}
@@ -61,7 +61,7 @@ jobs:
 
       - name: Notify downstream repositories
         if: steps.verify.outputs.target != ''
-        uses: jr200-labs/github-action-templates/actions/notify-artifact@master
+        uses: jr200-labs/github-action-templates/actions/notify-artifact@shared-v0.1.171
         with:
           target: ${{ steps.verify.outputs.target }}
           client-id: ${{ vars.RENOVATE_DISPATCH_CLIENT_ID || vars.INTEGRATION_CLIENT_ID }}
