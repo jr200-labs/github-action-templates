@@ -56,7 +56,7 @@ class RunnerPolicyTests(unittest.TestCase):
     def test_duplicate_keys_fail_closed(self):
         self.assertTrue(self.check("on: pull_request\njobs:\n  ci:\n    runs-on: ubuntu-latest\n    runs-on: " + PROFILE))
 
-    def test_hygiene_and_ruleset_install_required_guard(self):
+    def test_hygiene_installs_required_guard(self):
         root = Path(__file__).resolve().parents[1]
         import yaml
         group = yaml.load((root / "consumers/groups/hygiene.yaml").read_text(), Loader=lint.Loader)
@@ -64,9 +64,6 @@ class RunnerPolicyTests(unittest.TestCase):
         caller = yaml.load((root / "consumers/workflows/lint.yaml").read_text(), Loader=lint.Loader)
         self.assertIn("pull_request", caller["on"])
         self.assertNotIn("paths", caller["on"].get("pull_request") or {})
-        rules = json.loads((root / "rulesets/trunk-protect.json").read_text())["rules"]
-        check_rule = next(rule for rule in rules if rule["type"] == "required_status_checks")
-        self.assertEqual([{"context": "commitlint / commitlint"}], check_rule["parameters"]["required_status_checks"])
 
     def test_permitted_profile_switch(self):
         profiles = {"self-hosted": {"default": "arc-linux", "macos": "example-mac"},

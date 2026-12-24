@@ -76,7 +76,6 @@ Current groups:
 | `oci-artifact` | publish-oci-artifact | repo publishes a generic OCI artifact bundle to GHCR on release |
 | `artifact-renovate` | renovate-artifact-published | repo runs targeted Renovate when a configured package or artifact is published |
 | `package-access` | package-access-drift | repo consumes private GitHub packages with granular Actions access |
-| `drift-check-rulesets` | drift-check-rulesets | one consumer per org watches its own ruleset state |
 
 ## macOS app release bundles
 
