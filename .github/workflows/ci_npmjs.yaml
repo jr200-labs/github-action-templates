@@ -83,7 +83,7 @@ jobs:
           ref: ${{ inputs.checkout-ref }}
 
       - name: Resolve approved repository storage
-        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@shared-v0.1.166
         with:
           local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Resolve toolchain
@@ -148,15 +148,15 @@ jobs:
           SHARED_PR_LINT: ${{ github.event_name == 'pull_request' && inputs.shared-pr-lint }}
         run: |
           mkdir -p .shared
-          curl -sfL "https://raw.githubusercontent.com/jr200-labs/github-action-templates/master/shared/sync.sh" \
+          curl -sfL "https://raw.githubusercontent.com/jr200-labs/github-action-templates/shared-v0.1.166/shared/sync.sh" \
             -o .shared/sync.sh
           chmod +x .shared/sync.sh
-          curl -sfL "https://raw.githubusercontent.com/jr200-labs/github-action-templates/master/shared/eslint.config.mjs" \
+          curl -sfL "https://raw.githubusercontent.com/jr200-labs/github-action-templates/shared-v0.1.166/shared/eslint.config.mjs" \
             -o .shared/eslint.config.mjs
           if [[ "$SHARED_PR_LINT" == true ]]; then
             exit 0
           fi
-          curl -sfL "https://raw.githubusercontent.com/jr200-labs/github-action-templates/master/shared/lint-release-please-config.sh" \
+          curl -sfL "https://raw.githubusercontent.com/jr200-labs/github-action-templates/shared-v0.1.166/shared/lint-release-please-config.sh" \
             -o .shared/lint-release-please-config.sh
           chmod +x .shared/lint-release-please-config.sh
 
@@ -184,7 +184,7 @@ jobs:
       - name: Lint and unit tests
         env:
           PNPM_CONFIG_MINIMUM_RELEASE_AGE: ${{ inputs.minimum-release-age }}
-        uses: jr200-labs/github-action-templates/actions/run-checks@master
+        uses: jr200-labs/github-action-templates/actions/run-checks@shared-v0.1.166
         with:
           workers: ${{ vars.GAT_CHECK_WORKERS || '2' }}
           checks: |
@@ -246,7 +246,7 @@ jobs:
           ref: ${{ inputs.checkout-ref }}
 
       - name: Resolve approved repository storage
-        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@shared-v0.1.166
         with:
           local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - name: Resolve toolchain

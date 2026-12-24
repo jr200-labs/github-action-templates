@@ -29,11 +29,11 @@ runs:
       env:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
       run: bash "$GITHUB_ACTION_PATH/check-zot-trust.sh"
-    - uses: jr200-labs/github-action-templates/actions/resolve-rust-builder@master
+    - uses: jr200-labs/github-action-templates/actions/resolve-rust-builder@shared-v0.1.166
       id: rust-builder
       if: inputs.rust-format == 'true' && env.GAT_SHARED_RUST_BUILDER == 'true'
 
-    - uses: jr200-labs/github-action-templates/actions/ci-rust-format@master
+    - uses: jr200-labs/github-action-templates/actions/ci-rust-format@shared-v0.1.166
       if: inputs.rust-format == 'true' && inputs.check-rust-format == 'true' && env.GAT_SHARED_RUST_BUILDER == 'true'
       with:
         managed-builder: ${{ inputs.managed-builder }}
@@ -49,7 +49,7 @@ runs:
     - name: Select the runner Bazel cache
       id: runner-bazel
       if: runner.environment != 'github-hosted'
-      uses: jr200-labs/github-action-templates/actions/docker-bazel-cache@master
+      uses: jr200-labs/github-action-templates/actions/docker-bazel-cache@shared-v0.1.166
 
     - name: Read image cache settings
       id: image-cache
@@ -161,7 +161,7 @@ runs:
     - name: Configure Zot workload authentication
       id: staging-oidc
       if: steps.release-candidate.outputs.path != '' && steps.image-cache.outputs.hosted != 'true' && env.DOCKER_STAGING_OIDC == 'true'
-      uses: jr200-labs/github-action-templates/actions/zot-release-login@master
+      uses: jr200-labs/github-action-templates/actions/zot-release-login@shared-v0.1.166
       with:
         registry: ${{ env.DOCKER_STAGING_REGISTRY }}
 
@@ -208,7 +208,7 @@ runs:
 
     - name: Upload verified native images
       if: env.GAT_ALLOW_DOCKER_IMAGES == 'true' && steps.image-cache.outputs.hosted == 'true' && steps.release-candidate.outputs.path != ''
-      uses: jr200-labs/github-action-templates/actions/upload-artifact@master
+      uses: jr200-labs/github-action-templates/actions/upload-artifact@shared-v0.1.166
       with:
         category: docker-images
         name: docker-verified-${{ github.sha }}-${{ github.run_attempt }}

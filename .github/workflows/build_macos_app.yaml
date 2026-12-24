@@ -58,7 +58,7 @@ on:
 jobs:
   release:
     if: inputs.publish-release
-    uses: jr200-labs/github-action-templates/.github/workflows/publish_macos_app.yaml@master
+    uses: jr200-labs/github-action-templates/.github/workflows/publish_macos_app.yaml@shared-v0.1.166
     with:
       config-path: ${{ inputs.config-path }}
       release-tag: ${{ inputs.release-tag }}
@@ -120,13 +120,13 @@ jobs:
       MACOS_PORTABLE_COMMIT: ${{ needs.portable.outputs.commit }}
       UV_MANAGED_PYTHON: "true"
     steps:
-      - uses: jr200-labs/github-action-templates/actions/check-apple-runner@master
+      - uses: jr200-labs/github-action-templates/actions/check-apple-runner@shared-v0.1.166
       - uses: actions/checkout@v7
         with:
           ref: *validation-ref
           persist-credentials: false
       - id: prepare
-        uses: jr200-labs/github-action-templates/actions/macos-prepare@master
+        uses: jr200-labs/github-action-templates/actions/macos-prepare@shared-v0.1.166
         with:
           config-path: ${{ inputs.config-path }}
           release-tag: ${{ inputs.release-tag }}
