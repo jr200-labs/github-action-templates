@@ -1,27 +1,28 @@
 #!/usr/bin/env python3
-"""Point the protected organization branches at approved immutable releases."""
+"""Point the protected workflow channels at approved immutable releases."""
 
 import argparse
 import json
 import os
 import re
-from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 REPOSITORY = "jr200-labs/github-action-templates"
-ORGS = {"whengas", "jr200-labs", "janeway-labs"}
+CHANNELS = {"org-channel-1", "org-channel-2", "org-channel-3"}
 RELEASE = re.compile(r"shared-v[0-9]+\.[0-9]+\.[0-9]+")
-BRANCHES = sorted(f"refs/heads/org-{org}" for org in ORGS)
+BRANCHES = sorted(f"refs/heads/{channel}" for channel in CHANNELS)
 
 
-def load_versions():
-    config = Path(__file__).resolve().parents[1] / "shared-org-versions.json"
-    versions = json.loads(config.read_text())
-    if set(versions) != ORGS or any(
+def load_versions(raw):
+    try:
+        versions = json.loads(raw)
+    except json.JSONDecodeError:
+        raise SystemExit("Expected a JSON map of channel pins.") from None
+    if not isinstance(versions, dict) or set(versions) != CHANNELS or any(
         not isinstance(tag, str) or not RELEASE.fullmatch(tag) for tag in versions.values()
     ):
-        raise SystemExit("Expected one shared-vX.Y.Z pin for each supported organization.")
+        raise SystemExit("Expected one shared-vX.Y.Z pin for each supported channel.")
     return versions
 
 
@@ -59,7 +60,7 @@ def verify_branch_rules():
         or refs.get("exclude") != []
         or not {"creation", "update", "deletion"} <= {r["type"] for r in rule.get("rules", [])}
     ):
-        raise SystemExit("The promotion ruleset must restrict creation, updates and deletion of all three org branches.")
+        raise SystemExit("The promotion ruleset must restrict creation, updates and deletion of all three workflow channels.")
     if "bypass_actors" in rule and rule["bypass_actors"] != [{
         "actor_id": int(os.environ["RELEASE_APP_ID"]),
         "actor_type": "Integration",
@@ -83,8 +84,8 @@ def release_sha(tag):
 def promote(versions):
     verify_branch_rules()
     commits = {tag: release_sha(tag) for tag in sorted(set(versions.values()))}
-    for org, tag in sorted(versions.items()):
-        branch = f"heads/org-{org}"
+    for channel, tag in sorted(versions.items()):
+        branch = f"heads/{channel}"
         sha = commits[tag]
         current = github(f"git/ref/{branch}", allow_missing=True)
         if current is None:
@@ -93,14 +94,14 @@ def promote(versions):
             # Tagged release commits are siblings of later master history,
             # so the protected promotion branches cannot always fast-forward.
             github(f"git/refs/{branch}", method="PATCH", payload={"sha": sha, "force": True})
-        print(f"org-{org} uses {tag} ({sha})")
+        print(f"{channel} uses {tag} ({sha})")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="Validate the local manifest without API calls.")
+    parser.add_argument("--check", action="store_true", help="Validate the requested channel pins without API calls.")
     args = parser.parse_args()
-    versions = load_versions()
+    versions = load_versions(os.environ.get("GAT_CHANNEL_VERSIONS", ""))
     if not args.check:
         promote(versions)
 

@@ -64,13 +64,13 @@ else
 fi
 CALLER_REF="$REF"
 case "$REF" in
-    org-whengas|org-jr200-labs|org-janeway-labs)
+    org-channel-[123])
         CALLER_REF=$(yq -r '."caller-ref" // ""' "$CONFIG")
         [[ "$CALLER_REF" =~ ^shared-v[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
-            die "Org refs require caller-ref set to a published shared-vX.Y.Z snapshot"
+            die "Workflow channels require caller-ref set to a published shared-vX.Y.Z snapshot"
         ;;
     org-*)
-        die "Unsupported organization workflow ref: $REF"
+        die "Unsupported workflow channel: $REF"
         ;;
 esac
 ROOT_URL="https://raw.githubusercontent.com/${REPO}/${CALLER_REF}"
@@ -261,7 +261,7 @@ fetch_workflow() {
         fi
     fi
     mkdir -p "$(dirname "$out")"
-    if [[ "$REF" =~ ^(shared-v[0-9]+\.[0-9]+\.[0-9]+|org-(whengas|jr200-labs|janeway-labs))$ ]]; then
+    if [[ "$REF" =~ ^(shared-v[0-9]+\.[0-9]+\.[0-9]+|org-channel-[123])$ ]]; then
         # The registry's OIDC policy requires immutable tags on these callers.
         case "$workflow" in
             ci-docker|ci-docker-ghcr|build-docker-image) workflow_ref="$CALLER_REF" ;;

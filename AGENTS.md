@@ -336,12 +336,13 @@ coverage through the real workflow resolver using fictitious projects. Keep the
 contract consistent for generators consuming released workflows; never add a
 consumer inventory or project-specific executor implementation here.
 
-## Organization workflow versions
+## Shared workflow channels
 
-Review promotions in `shared-org-versions.json`. Keep org runtime refs separate
-from the immutable caller snapshot used by `sync-shared`. Apply settings and
-branch rules through the approved tooling before the first promotion. Reuse
-exact release pins for repos that need a different version.
+Keep channel names generic in this public repository. Private infrastructure
+configuration owns organization assignments and release pins. The promotion
+workflow takes only the channel-to-release map. Apply branch rules through
+approved tooling before the first promotion. Keep the immutable caller snapshot
+separate from the channel ref and use an exact release for repo overrides.
 
 ## Apple runners
 

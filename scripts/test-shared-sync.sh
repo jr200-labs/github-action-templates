@@ -588,10 +588,10 @@ yq -o=json '.' "$ROOT/.github/workflows/lint_commits.yaml" | jq -e '
     export SYNC_BASE_URL="file://$TMPDIR/org-template/consumers"
     export SYNC_SHARED_BASE_URL="file://$ROOT/shared"
     sed -i 's|@master|@shared-v0.1.162|g' "$TMPDIR/org-template/consumers/workflows/lint.yaml"
-    printf 'ref: org-whengas\ncaller-ref: shared-v0.1.162\nworkflows: [hygiene, docker-ci, docker]\n' > .github/.shared-config.yaml
+    printf 'ref: org-channel-1\ncaller-ref: shared-v0.1.162\nworkflows: [hygiene, docker-ci, docker]\n' > .github/.shared-config.yaml
     bash "$ROOT/consumers/scripts/sync-shared" --bootstrap
     ./scripts/sync-shared --check
-    yq -e '.jobs.commitlint.uses | test("@org-whengas$")' .github/workflows/lint.yaml >/dev/null
+    yq -e '.jobs.commitlint.uses | test("@org-channel-1$")' .github/workflows/lint.yaml >/dev/null
     yq -e '.jobs.ci.uses | test("@shared-v0[.]1[.]162$")' .github/workflows/ci-docker.yaml >/dev/null
     yq -e '.jobs.main.uses | test("@shared-v0[.]1[.]162$")' .github/workflows/build-docker-image.yaml >/dev/null
     yq -i 'del(."caller-ref")' .github/.shared-config.yaml
