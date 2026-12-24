@@ -1,10 +1,12 @@
-name: Promote organization workflows
+name: Promote workflow channels
 
 on:
-  push:
-    branches: [master]
-    paths: [shared-org-versions.json]
   workflow_dispatch:
+    inputs:
+      versions:
+        description: JSON map of numbered channels to immutable shared release tags
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -16,6 +18,8 @@ concurrency:
 jobs:
   promote:
     if: github.repository == 'jr200-labs/github-action-templates' && github.ref == 'refs/heads/master'
+    env:
+      GAT_CHANNEL_VERSIONS: ${{ inputs.versions }}
     runs-on: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
     steps:
       - uses: actions/checkout@v7
@@ -23,7 +27,7 @@ jobs:
           ref: master
           persist-credentials: false
 
-      - name: Check promotion manifest
+      - name: Check requested channel pins
         run: python3 scripts/promote-org-workflows.py --check
 
       - name: Mint release App token

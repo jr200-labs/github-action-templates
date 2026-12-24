@@ -36,39 +36,34 @@ requirements in the same change. Keep unrelated build and test requirements.
 Template maintainers edit `consumers/` for generated files and
 `.github/workflows/` for reusable jobs. See [AGENTS.md](AGENTS.md) for checks.
 
-### Organization workflow versions
+### Shared workflow channels
 
-GAT Renovate proposes updates to `shared-org-versions.json`, one approval PR per
-organization. The merged version is published to `org-whengas`,
-`org-jr200-labs` or `org-janeway-labs` by the promotion workflow. Only the
-release App can update the protected refs. Each points directly to the selected
-immutable release commit. Repo workflows pick up a promotion on their next run.
+Each numbered channel points to a published shared release. Channel
+assignments and version pins belong in private infrastructure configuration.
+When a version changes there, the promotion workflow receives only the
+numbered channels and their release tags. Repositories using a channel
+pick up the new version on their next workflow run.
 
-Use this config when migrating a consumer, with `caller-ref` set to a release
-that ships the org-aware sync script:
+Use a channel for the shared runtime version and an exact release for the
+generated files. Choose a `caller-ref` that supports channel refs.
 
 ```yaml
-ref: org-whengas
+ref: org-channel-2
 caller-ref: shared-vX.Y.Z
 workflows: [hygiene]
 ```
 
-`caller-ref` pins the generated caller files and vendored scripts so drift checks
-remain stable when an org promotes its runtime workflows. Change this pin only
-when the generated jobs, permissions, triggers or supporting files need to
-change. Docker CI and image publishing callers also keep this exact release tag
-because the staging registry requires immutable workflow identities. Update
-`caller-ref` explicitly when those Docker workflows need an upgrade.
-Repo overrides use `ref: shared-vX.Y.Z` and omit `caller-ref`. Renovate
-can still bump explicit repo pins unless that repo disables those updates.
+`caller-ref` keeps generated callers and vendored scripts stable when a channel
+moves. Update it when generated files need to change. Docker CI and image
+publishing also use this exact release for staging registry authentication.
+A repository that needs its own version can set `ref: shared-vX.Y.Z` and omit
+`caller-ref`. Renovate can still bump that exact pin.
 
-Before initial promotion, create an active repository branch ruleset named
-`gat-org-promotion` targeting
-exactly `org-whengas`, `org-jr200-labs` and `org-janeway-labs`. Restrict creation,
-updates and deletion, with only the release App as an always-bypass actor.
-Use the existing release App configuration and run **Promote organization
-workflows** from `master` after setup if the automatic run needs a retry.
-The branch refs must exist before consumer PRs start using them.
+Before the first promotion, apply the `gat-org-promotion` branch ruleset to
+`org-channel-1`, `org-channel-2` and `org-channel-3`. Require the release App
+for branch creation, updates and deletion. Run **Promote workflow channels**
+on `master` with the full channel-to-release map. The refs must exist before
+consumer workflows start using them.
 
 ### Renovate scheduling
 

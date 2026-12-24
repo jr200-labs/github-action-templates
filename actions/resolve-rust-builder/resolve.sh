@@ -10,7 +10,7 @@ if [[ "$RUNNER_ARCH" != X64 ]]; then
 fi
 tag=$(yq -er .ref .github/.shared-config.yaml)
 case "$tag" in
-  org-whengas|org-jr200-labs|org-janeway-labs)
+  org-channel-[123])
     tag=$(yq -er '."caller-ref"' .github/.shared-config.yaml)
     ;;
 esac

@@ -532,7 +532,7 @@ else:
         workflows = self.root / '.github/workflows'
         workflows.mkdir(exist_ok=True)
         workflows.joinpath('ci-docker.yaml').write_text('jobs: {ci: {uses: owner/repo@shared-v9.0.1}}\n')
-        self.root.joinpath('.github/.shared-config.yaml').write_text('ref: org-whengas\ncaller-ref: shared-v9.0.1\n')
+        self.root.joinpath('.github/.shared-config.yaml').write_text('ref: org-channel-1\ncaller-ref: shared-v9.0.1\n')
         digest = 'sha256:' + 'e'*64
         commit = 'a'*40
         curl = self.bin / 'curl'

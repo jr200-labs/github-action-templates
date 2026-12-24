@@ -15,55 +15,5 @@
       "/(^|/)\\.github/actions/.+/action\\.ya?ml$/",
       "/(^|/)consumers/workflows/[^/]+\\.ya?ml$/"
     ]
-  },
-  "customManagers": [
-    {
-      "customType": "regex",
-      "description": "Propose a reviewed org workflow promotion for each new shared release.",
-      "managerFilePatterns": [
-        "/^shared-org-versions\\.json$/"
-      ],
-      "matchStrings": [
-        "\"(?<depType>whengas|jr200-labs|janeway-labs)\"\\s*:\\s*\"(?<currentValue>shared-v[0-9]+\\.[0-9]+\\.[0-9]+)\""
-      ],
-      "depNameTemplate": "jr200-labs/github-action-templates",
-      "datasourceTemplate": "github-releases",
-      "versioningTemplate": "regex:^shared-v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
-    }
-  ],
-  "packageRules": [
-    {
-      "matchFileNames": [
-        "shared-org-versions.json"
-      ],
-      "matchDepTypes": [
-        "whengas"
-      ],
-      "groupName": "GAT promotion for whengas",
-      "groupSlug": "gat-promotion-whengas",
-      "automerge": false
-    },
-    {
-      "matchFileNames": [
-        "shared-org-versions.json"
-      ],
-      "matchDepTypes": [
-        "jr200-labs"
-      ],
-      "groupName": "GAT promotion for jr200-labs",
-      "groupSlug": "gat-promotion-jr200-labs",
-      "automerge": false
-    },
-    {
-      "matchFileNames": [
-        "shared-org-versions.json"
-      ],
-      "matchDepTypes": [
-        "janeway-labs"
-      ],
-      "groupName": "GAT promotion for janeway-labs",
-      "groupSlug": "gat-promotion-janeway-labs",
-      "automerge": false
-    }
-  ]
+  }
 }
