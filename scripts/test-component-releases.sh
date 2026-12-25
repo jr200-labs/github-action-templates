@@ -31,6 +31,23 @@ for caller in "${artifact_callers[@]}"; do
   grep -Fq "run-name: \${{ github.event.client_payload['release-tag']" "$caller"
 done
 test "$(grep -c 'include-component-in-tag' "$reusable")" -ge 2
+# Exercise release setup with external downloads disabled.
+(
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  cd "$work"
+  export GITHUB_ACTION_PATH="$ROOT/actions/setup-release-tools" GITHUB_ENV="$work/env"
+  export CURL_HOME="$work"
+  echo 'proto = "=file"' > .curlrc
+  echo '{"release-type":"go"}' > .release-please.local.json
+  yq -er '.runs.steps[0].run' "$GITHUB_ACTION_PATH/action.yml" | bash -eo pipefail
+  jq -e '."release-type" == "go" and ."always-update"' release-please-config.json >/dev/null
+  bash .shared/lint-release-please-config.sh release-please-config.json
+  tools=$(sed -n 's/^GAT_RELEASE_ROOT=//p' "$GITHUB_ENV")
+  test -f "$tools/shared/.githooks/lint-message-text.sh"
+  test -f "$tools/scripts/reconcile-release-please.sh"
+)
+
 
 config='{"packages":{".":{"component":"application"},"cmd/worker":{"component":"worker"}}}'
 paths='[".","cmd/worker"]'
