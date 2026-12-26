@@ -108,13 +108,7 @@ jobs:
           fetch-depth: 0
 
       - name: Sync shared release config
-        shell: bash
-        run: |
-          mkdir -p .shared
-          curl -sfL "https://raw.githubusercontent.com/jr200-labs/github-action-templates/master/shared/sync.sh" \
-            -o .shared/sync.sh
-          chmod +x .shared/sync.sh
-          .shared/sync.sh
+        uses: jr200-labs/github-action-templates/actions/setup-release-tools@master
 
       - name: Verify generated release config is committed
         shell: bash
@@ -150,14 +144,6 @@ jobs:
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-
-      - name: Install message text policy
-        shell: bash
-        run: |
-          set -euo pipefail
-          curl -sfL "https://raw.githubusercontent.com/jr200-labs/github-action-templates/master/shared/.githooks/lint-message-text.sh" \
-            -o /tmp/lint-message-text.sh
-          chmod +x /tmp/lint-message-text.sh
 
       - name: Verify unreleased commit subjects
         shell: bash
@@ -197,7 +183,7 @@ jobs:
             [ -n "${subject}" ] || continue
             subject_file="$(mktemp)"
             printf '%s\n' "${subject}" > "${subject_file}"
-            /tmp/lint-message-text.sh "unreleased commit subject" "${subject_file}"
+            bash "$GAT_RELEASE_ROOT/shared/.githooks/lint-message-text.sh" "unreleased commit subject" "${subject_file}"
             cog verify --file "${subject_file}"
             rm -f "${subject_file}"
           done < /tmp/unreleased-commit-subjects
@@ -273,11 +259,7 @@ jobs:
               | jq -c '[.[][] | {id, tag_name, draft}] | unique_by(.id)'
           )
           before_releases=$(cat /tmp/releases-before.json)
-          curl -sfL \
-            "https://raw.githubusercontent.com/jr200-labs/github-action-templates/master/scripts/reconcile-release-please.sh" \
-            -o /tmp/reconcile-release-please.sh
-          chmod +x /tmp/reconcile-release-please.sh
-          releases=$(BEFORE_RELEASES="$before_releases" AFTER_RELEASES="$after_releases" /tmp/reconcile-release-please.sh)
+          releases=$(BEFORE_RELEASES="$before_releases" AFTER_RELEASES="$after_releases" bash "$GAT_RELEASE_ROOT/scripts/reconcile-release-please.sh")
 
           echo "releases=$releases" >> "$GITHUB_OUTPUT"
           if [ "$(jq 'length' <<<"$releases")" -gt 0 ]; then

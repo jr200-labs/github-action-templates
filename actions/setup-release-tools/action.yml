@@ -1,0 +1,11 @@
+name: Set up release tools
+description: Sync release configuration and expose helpers from the same workflow revision
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        root=$(cd "$GITHUB_ACTION_PATH/../.." && pwd)
+        SYNC_BASE_URL="file://$root/shared" bash "$root/shared/sync.sh"
+        echo "GAT_RELEASE_ROOT=$root" >> "$GITHUB_ENV"
