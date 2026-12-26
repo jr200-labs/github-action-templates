@@ -542,11 +542,7 @@ jobs:
             reports+=("$report")
           done
 
-          curl -sfL "https://raw.githubusercontent.com/jr200-labs/github-action-templates/master/scripts/lint-renovate-report-problems.sh" \
-            -o /tmp/lint-renovate-report-problems.sh
-          chmod +x /tmp/lint-renovate-report-problems.sh
-
-          if ! /tmp/lint-renovate-report-problems.sh "${reports[@]}"; then
+          if ! bash ./_gha_templates/scripts/lint-renovate-report-problems.sh "${reports[@]}"; then
             echo "::error title=Renovate problems::Renovate emitted warnings/errors (see groups above)."
             exit 1
           fi

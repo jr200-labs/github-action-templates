@@ -97,6 +97,12 @@
       "groupSlug": "docker-base"
     },
     {
+      "description": "GAT publishes Rust builders under immutable input hashes with release receipts. There is no latest tag for Renovate to resolve.",
+      "matchManagers": ["dockerfile"],
+      "matchPackageNames": ["ghcr.io/jr200-labs/gat-rust-builder"],
+      "enabled": false
+    },
+    {
       "description": "Disable Renovate's built-in helm-values manager first, then selectively re-enable it below. The custom regex managers own semver GHCR image pins under `services/.../env/.../*values.yaml`; running both managers for those pins produces duplicate, conflicting bump attempts.",
       "matchManagers": ["helm-values"],
       "enabled": false
