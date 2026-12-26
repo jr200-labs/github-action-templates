@@ -97,7 +97,7 @@
       "groupSlug": "docker-base"
     },
     {
-      "description": "GAT publishes Rust builders under immutable input hashes with release receipts. There is no latest tag for Renovate to resolve.",
+      "description": "GAT publishes Rust builders under immutable input hashes with release receipts. There is no latest tag for Renovate to resolve. Revisit a versioned builder tag by the next review. review-by: 2027-01-24",
       "matchManagers": ["dockerfile"],
       "matchPackageNames": ["ghcr.io/jr200-labs/gat-rust-builder"],
       "enabled": false
