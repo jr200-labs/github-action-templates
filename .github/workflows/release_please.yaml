@@ -189,6 +189,36 @@ jobs:
             rm -f "${subject_file}"
           done < /tmp/unreleased-commit-subjects
 
+      - name: Check out pinned Release Please action
+        uses: actions/checkout@v7
+        with:
+          repository: googleapis/release-please-action
+          ref: 27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+          path: .charter-release-please-action
+          persist-credentials: false
+
+      # Upstream v5 has no input for the release announcement. Patch only its
+      # announcement guard, and stop if a future bundle changes that code.
+      - name: Disable the Release Please announcement unless enabled
+        if: vars.CHARTER_RELEASE_PR_COMMENTS != 'true'
+        shell: bash
+        run: |
+          python3 - <<'PATCH_RELEASE_PLEASE'
+          from pathlib import Path
+
+          bundle = Path(".charter-release-please-action/dist/index.js")
+          source = bundle.read_text(encoding="utf-8")
+          guard = (
+              "if (githubReleases.length > 0) {\n"
+              "            // comment on pull request about the successful releases"
+          )
+          if source.count(guard) != 1:
+              raise SystemExit("Release Please announcement guard changed. Review the pinned action.")
+          bundle.write_text(source.replace(guard, guard.replace(
+              "githubReleases.length > 0", "false"
+          )), encoding="utf-8")
+          PATCH_RELEASE_PLEASE
+
       - name: Mint app token
         id: app-token
         uses: actions/create-github-app-token@v3.5.0
@@ -210,7 +240,7 @@ jobs:
       - name: Run release-please
         id: release
         continue-on-error: true
-        uses: googleapis/release-please-action@v5
+        uses: ./.charter-release-please-action
         with:
           token: ${{ steps.app-token.outputs.token }}
           config-file: ${{ inputs.config-file }}
@@ -227,7 +257,7 @@ jobs:
         id: release-retry
         if: steps.release.outcome == 'failure'
         continue-on-error: true
-        uses: googleapis/release-please-action@v5
+        uses: ./.charter-release-please-action
         with:
           token: ${{ steps.app-token.outputs.token }}
           config-file: ${{ inputs.config-file }}
@@ -469,6 +499,7 @@ jobs:
           RELEASE_SHA: ${{ steps.normalize-releases.outputs.sha }}
           RELEASE_TAG: ${{ steps.normalize-releases.outputs.tag_name }}
           RELEASE_VERSION: ${{ steps.normalize-releases.outputs.version }}
+          RELEASE_PR_COMMENTS: ${{ vars.CHARTER_RELEASE_PR_COMMENTS }}
         shell: bash
         run: |
           head_ref="release-please--branches--${TARGET_BRANCH}"
@@ -495,9 +526,11 @@ jobs:
                 continue
               fi
 
-              gh pr close "${pr_number}" \
-                --repo "${GITHUB_REPOSITORY}" \
-                --comment "Closing stale release PR after ${RELEASE_TAG} was already created from ${RELEASE_SHA}."
+              close_args=(--repo "${GITHUB_REPOSITORY}")
+              if [ "${RELEASE_PR_COMMENTS,,}" = "true" ]; then
+                close_args+=(--comment "Closing stale release PR after ${RELEASE_TAG} was already created from ${RELEASE_SHA}.")
+              fi
+              gh pr close "${pr_number}" "${close_args[@]}"
               echo "closed stale release PR #${pr_number}"
             done
 

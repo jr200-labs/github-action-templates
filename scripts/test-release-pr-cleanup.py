@@ -27,6 +27,9 @@ gh() {
   fi
   if [ "$1 $2" = "pr close" ]; then
     printf 'closed %s\n' "$3" >> "$TEST_CALLS"
+    if [ "$6" = "--comment" ]; then
+      printf 'commented\n' >> "$TEST_CALLS"
+    fi
     return
   fi
   return 1
@@ -40,7 +43,7 @@ def encoded_row(number, title, head):
 
 
 class ReleasePrCleanupTest(unittest.TestCase):
-    def run_cleanup(self, rows):
+    def run_cleanup(self, rows, comments=""):
         with tempfile.TemporaryDirectory() as directory:
             calls = Path(directory) / "calls"
             environment = dict(
@@ -49,6 +52,7 @@ class ReleasePrCleanupTest(unittest.TestCase):
                 RELEASE_SHA="published-sha",
                 RELEASE_TAG="v0.1.1",
                 RELEASE_VERSION="0.1.1",
+                RELEASE_PR_COMMENTS=comments,
                 PR_ROWS="\n".join(rows),
                 TEST_CALLS=str(calls),
             )
@@ -75,6 +79,14 @@ class ReleasePrCleanupTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(calls, "closed 14\n")
+
+    def test_stale_pr_comment_can_be_enabled(self):
+        result, calls = self.run_cleanup(
+            [encoded_row(14, "chore(master): release 0.1.1", "stale-head")],
+            comments="true",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, "closed 14\ncommented\n")
 
     def test_pr_at_published_sha_remains_open(self):
         result, calls = self.run_cleanup(
