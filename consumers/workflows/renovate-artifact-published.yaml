@@ -37,7 +37,7 @@ jobs:
     # The reusable validates and normalizes this exact dependency array before
     # constructing its targeted config. Keeping validation in that job avoids
     # an otherwise empty ARC runner transition on the publication path.
-    uses: jr200-labs/github-action-templates/.github/workflows/renovate.yaml@master
+    uses: jr200-labs/github-action-templates/.github/workflows/renovate.yaml@shared-v0.1.174
     with:
       runner: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
       dependency-names: ${{ github.event_name == 'repository_dispatch' && toJSON(github.event.client_payload.dependencies) || inputs.dependencies }}
