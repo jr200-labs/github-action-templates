@@ -27,6 +27,7 @@ git() {
   esac
 }
 gh() {
+  printf 'gh %s\n' "$*" >> calls
   if [ "$1 $2" = 'pr view' ]; then
     jq -c --argjson number "$3" '.[] | select(.number == $number)' <<< "$LIVE_PRS"
   fi
@@ -115,6 +116,8 @@ class LockfileRefreshTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         for item in [*first, pr(3, "other")]:
             self.assertEqual(calls.count("git push origin HEAD:" + item["headBranchName"] + "\n"), 1)
+        self.assertNotIn("state=closed", calls)
+        self.assertNotIn("state=open", calls)
         self.assertEqual(calls.count("uv lock\n"), 6)
 
     def test_missing_returned_pr_and_lock_failure_are_errors(self):

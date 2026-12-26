@@ -106,6 +106,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Sync shared release config
         uses: jr200-labs/github-action-templates/actions/setup-release-tools@master
@@ -427,10 +428,10 @@ jobs:
               .number == $number and .headRefName == $head and .baseRefName == $base
               and .state == "OPEN" and .isCrossRepository == false' <<<"$live" >/dev/null
 
-            git fetch origin "refs/heads/${head_ref}"
-            git checkout --detach FETCH_HEAD
             printf 'machine github.com\nlogin x-access-token\npassword %s\n' "$GH_TOKEN" > ~/.netrc
             chmod 0600 ~/.netrc
+            git fetch origin "refs/heads/${head_ref}"
+            git checkout --detach FETCH_HEAD
             locks=$(git ls-files -- uv.lock ':(glob)**/uv.lock')
             while IFS= read -r lock; do
               [ -n "$lock" ] || continue
@@ -455,12 +456,9 @@ jobs:
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git commit -m "chore: update release lockfile"
-            git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+            # The app-authenticated push triggers synchronize. Closing and reopening
+            # here can race it and cancel checks on the new lockfile commit.
             git push origin "HEAD:${head_ref}"
-
-            # Reopening forces checks onto the refreshed head without a no-op commit.
-            gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr_number}" -X PATCH -f state=closed >/dev/null
-            gh api "repos/${GITHUB_REPOSITORY}/pulls/${pr_number}" -X PATCH -f state=open >/dev/null
           done <<<"$rows"
 
       - name: Close stale release PRs after publish
