@@ -20,7 +20,11 @@ def validate_revision(sha, config):
     # Release Please can advance while this caller waits for a runner.
     result = subprocess.run(["git", "diff", "--quiet", "HEAD", sha, "--", ".github", config])
     if result.returncode:
-        raise ValueError(f"Release configuration differs or {sha} is unavailable. Replay at the release tag.")
+        raise ValueError(
+            f"Release configuration differs or {sha} is unavailable. "
+            "Replay the release workflow from the release commit. "
+            "Publishers with protected-branch access must run from the protected default branch at that commit."
+        )
 
 
 def owners(lanes, packages, configured):
