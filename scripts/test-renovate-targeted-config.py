@@ -12,9 +12,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def targeted_step():
+def workflow_step(name):
     text = (ROOT / ".github/workflows/renovate.yaml").read_text()
-    step = text.split("      - name: Build targeted Renovate config\n", 1)[1]
+    step = text.split(f"      - name: {name}\n", 1)[1]
     run = step.split("        run: |\n", 1)[1].split("\n      - name:", 1)[0]
     return "\n".join(line.removeprefix("          ") for line in run.splitlines())
 
@@ -30,6 +30,53 @@ def matches(patterns, name):
     return (not positive or any(match(pattern) for pattern in positive)) and not any(
         match(pattern[1:]) for pattern in patterns if pattern.startswith("!")
     )
+
+
+class LockfileMaintenanceTest(unittest.TestCase):
+    def prepare(self, mode, dependencies):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "output"
+            result = subprocess.run(
+                ["bash", "-c", workflow_step("Prepare Renovate writable dirs")],
+                check=False,
+                env=dict(
+                    os.environ,
+                    LOCKFILE_MAINTENANCE=mode,
+                    DEPENDENCY_NAMES=dependencies,
+                    GITHUB_WORKSPACE=directory,
+                    GITHUB_OUTPUT=str(output),
+                ),
+                capture_output=True,
+                text=True,
+            )
+            return result, output.read_text() if output.exists() else ""
+
+    def test_scheduled_and_targeted_maintenance_policy(self):
+        for mode, dependencies, disabled in [
+            ("auto", "", False),
+            ("auto", '["example/widget"]', True),
+            ("inherit", '["example/widget"]', False),
+            ("disabled", "", True),
+            ("disabled", '["example/widget"]', True),
+        ]:
+            with self.subTest(mode=mode, dependencies=dependencies):
+                result, output = self.prepare(mode, dependencies)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                if disabled:
+                    key, value = output.strip().split("=", 1)
+                    self.assertEqual(key, "renovate-force")
+                    self.assertEqual(
+                        json.loads(value), {"lockFileMaintenance": {"enabled": False}}
+                    )
+                else:
+                    self.assertEqual(output, "")
+
+    def test_rejects_unknown_modes(self):
+        result, output = self.prepare("enabled", "")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("lockfile-maintenance must be", result.stdout)
+        self.assertEqual(output, "")
 
 
 class TargetedConfigTest(unittest.TestCase):
@@ -54,7 +101,7 @@ class TargetedConfigTest(unittest.TestCase):
                 GITHUB_OUTPUT=str(root / "output"),
             )
             result = subprocess.run(
-                ["bash", "-euo", "pipefail", "-c", targeted_step()],
+                ["bash", "-euo", "pipefail", "-c", workflow_step("Build targeted Renovate config")],
                 check=False,
                 cwd=directory,
                 env=environment,

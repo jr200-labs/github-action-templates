@@ -41,6 +41,7 @@ jobs:
     with:
       runner: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
       dependency-names: ${{ github.event_name == 'repository_dispatch' && toJSON(github.event.client_payload.dependencies) || inputs.dependencies }}
+      lockfile-maintenance: disabled
       repair-branches: false
       renovate-image: ${{ vars.RENOVATE_IMAGE }}
     secrets:
