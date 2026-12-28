@@ -19,6 +19,7 @@ grep -Fq 'releases: ${{ steps.release.outputs.releases_created' "$reusable" || \
 grep -Fq 'id: release-retry' "$reusable"
 grep -Fq "if: steps.release.outcome == 'failure'" "$reusable"
 grep -Fq 'Snapshot releases before release-please' "$reusable"
+grep -Fq "RECOVER_HEAD_DRAFTS: \${{ github.event_name == 'workflow_dispatch' && github.ref_protected && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}" "$reusable"
 grep -Fq 'BEFORE_RELEASES="$before_releases" AFTER_RELEASES="$after_releases"' "$reusable"
 grep -Fq 'release: ${{ fromJSON(needs.release.outputs.releases) }}' "$release_caller"
 grep -Fq 'uses: ./.github/workflows/release-artifacts.yaml' "$release_caller"
@@ -144,6 +145,37 @@ replayed=$(
 )
 jq -e '. == [{path: ".", component: "application", tag_name: "v1.2.3", version: "1.2.3", sha: "abc123", release_id: 3}]' \
   <<<"$replayed" >/dev/null
+
+# Protected branch recovery resumes a draft on the exact checkout only.
+(
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  cd "$work"
+  git init -q
+  git config user.name "Release Fixture"
+  git config user.email "fixture@example.test"
+  git commit -qm 'chore: seed release history' --allow-empty
+  git tag worker-v0.4.0
+  git commit -qm 'chore: release 1.2.3' --allow-empty
+  git tag -am 'application release' v1.2.3
+  git tag unrelated-v9.9.9
+
+  export CONFIG_FILE="$config_file" MANIFEST_FILE="$manifest"
+  export RELEASE_SHA="$(git rev-parse HEAD)"
+  export BEFORE_RELEASES='[{"id":3,"tag_name":"v1.2.3","draft":true},{"id":4,"tag_name":"worker-v0.4.0","draft":true},{"id":9,"tag_name":"unrelated-v9.9.9","draft":true}]'
+  export AFTER_RELEASES="$BEFORE_RELEASES"
+  jq -e 'length == 0' <<<"$("$reconciler")" >/dev/null
+  export RECOVER_HEAD_DRAFTS=true
+  jq -e --arg sha "$RELEASE_SHA" 'map({release_id, sha}) == [{release_id:3, sha:$sha}]' \
+    <<<"$("$reconciler")" >/dev/null
+  AFTER_RELEASES="$(jq -c 'map(if .id == 3 then .draft = false else . end)' <<<"$AFTER_RELEASES")" \
+    "$reconciler" | jq -e 'length == 0' >/dev/null
+
+  # Explicit releases supersede a draft for the same component.
+  FIRST_PATHS='["."]' FIRST_OUTPUTS='{"tag_name":"v1.2.4","version":"1.2.4","sha":"later"}' \
+    AFTER_RELEASES="$(jq -c '. + [{id:5,tag_name:"v1.2.4",draft:true}]' <<<"$AFTER_RELEASES")" \
+    "$reconciler" | jq -e 'map(.release_id) == [5]' >/dev/null
+)
 
 if CONFIG_FILE="$config_file" \
   MANIFEST_FILE="$manifest" \

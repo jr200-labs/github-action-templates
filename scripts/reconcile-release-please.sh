@@ -12,6 +12,11 @@ before_releases="${BEFORE_RELEASES:-}"
 after_releases="${AFTER_RELEASES:-}"
 release_sha="${RELEASE_SHA:-}"
 replay_tag="${REPLAY_TAG:-}"
+head_tags='[]'
+if [[ "${RECOVER_HEAD_DRAFTS:-}" == true ]]; then
+  [[ "$release_sha" =~ ^[a-f0-9]{40}$ ]] || { echo "Missing or invalid release checkout SHA" >&2; exit 1; }
+  head_tags=$(git tag --points-at "$release_sha" | jq -Rsc 'split("\n") | map(select(length > 0))')
+fi
 
 [ -n "$first_paths" ] || first_paths='[]'
 [ -n "$first_outputs" ] || first_outputs='{}'
@@ -30,7 +35,8 @@ jq -cn \
   --argjson before_releases "$before_releases" \
   --argjson after_releases "$after_releases" \
   --arg release_sha "$release_sha" \
-  --arg replay_tag "$replay_tag" '
+  --arg replay_tag "$replay_tag" \
+  --argjson head_tags "$head_tags" '
     def configured($package; $name; $default):
       if $package | has($name) then $package[$name]
       elif $config[0] | has($name) then $config[0][$name]
@@ -99,7 +105,15 @@ jq -cn \
     | (normalized($first_paths; $first_outputs)
        + normalized($retry_paths; $retry_outputs)
        | unique_by(.tag_name)) as $reported
-    | (expected_releases | map(select(.tag_name as $tag | $recoverable_tags | index($tag)))) as $recovered
+    | ([$after_releases[]
+        | select(.draft and (.tag_name as $tag | $head_tags | index($tag)))
+        | .tag_name]) as $head_drafts
+    | ($reported | map(.path)) as $reported_paths
+    | (expected_releases | map(select(
+          .tag_name as $tag | .path as $path
+          | ($recoverable_tags | index($tag)) != null
+            or (($head_drafts | index($tag)) != null and ($reported_paths | index($path)) == null)
+        ))) as $recovered
     # Release Please outputs are authoritative for releases created by this
     # invocation. The checked-out manifest can legitimately lag when another
     # release commit reaches the target branch while this run is queued.
