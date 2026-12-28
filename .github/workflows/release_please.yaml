@@ -251,9 +251,9 @@ jobs:
           # downstream publication for a release whose original fan-out was
           # interrupted.
           REPLAY_TAG: ${{ github.event_name == 'workflow_dispatch' && github.ref_type == 'tag' && github.ref_name || '' }}
-          # Registry staging admits protected branch runs. Let that branch
-          # resume a draft when its release tag points at this exact checkout.
-          RECOVER_HEAD_DRAFTS: ${{ github.ref_protected && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+          # Draft recovery is an operator action. The protected default branch
+          # grants registry read access for a tag at the exact checkout.
+          RECOVER_HEAD_DRAFTS: ${{ github.event_name == 'workflow_dispatch' && github.ref_protected && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
         shell: bash
         run: |
           set -euo pipefail

@@ -19,6 +19,7 @@ grep -Fq 'releases: ${{ steps.release.outputs.releases_created' "$reusable" || \
 grep -Fq 'id: release-retry' "$reusable"
 grep -Fq "if: steps.release.outcome == 'failure'" "$reusable"
 grep -Fq 'Snapshot releases before release-please' "$reusable"
+grep -Fq "RECOVER_HEAD_DRAFTS: \${{ github.event_name == 'workflow_dispatch' && github.ref_protected && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}" "$reusable"
 grep -Fq 'BEFORE_RELEASES="$before_releases" AFTER_RELEASES="$after_releases"' "$reusable"
 grep -Fq 'release: ${{ fromJSON(needs.release.outputs.releases) }}' "$release_caller"
 grep -Fq 'uses: ./.github/workflows/release-artifacts.yaml' "$release_caller"
