@@ -19,7 +19,7 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Propose a reviewed workflow promotion for each numbered GAT channel.",
+      "description": "Propose one reviewed workflow promotion for the numbered GAT channels.",
       "managerFilePatterns": [
         "/^shared-channel-versions\\.json$/"
       ],
@@ -36,33 +36,19 @@
       "matchFileNames": [
         "shared-channel-versions.json"
       ],
-      "matchDepTypes": [
-        "org-channel-1"
-      ],
-      "groupName": "GAT promotion for channel 1",
-      "groupSlug": "gat-channel-1",
-      "automerge": false
-    },
-    {
-      "matchFileNames": [
-        "shared-channel-versions.json"
+      "matchManagers": [
+        "custom.regex"
       ],
       "matchDepTypes": [
-        "org-channel-2"
-      ],
-      "groupName": "GAT promotion for channel 2",
-      "groupSlug": "gat-channel-2",
-      "automerge": false
-    },
-    {
-      "matchFileNames": [
-        "shared-channel-versions.json"
-      ],
-      "matchDepTypes": [
+        "org-channel-1",
+        "org-channel-2",
         "org-channel-3"
       ],
-      "groupName": "GAT promotion for channel 3",
-      "groupSlug": "gat-channel-3",
+      "groupName": "GAT workflow channel promotion",
+      "groupSlug": "gat-channels",
+      "groupSingleUpdates": true,
+      "separateMajorMinor": false,
+      "separateMinorPatch": false,
       "automerge": false
     }
   ]
