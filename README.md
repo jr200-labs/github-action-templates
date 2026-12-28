@@ -615,6 +615,13 @@ reusable Renovate workflow tracks master, so its token request and failure polic
 apply to callers after merge without modifying copied caller workflows. No
 security fix has been verified merely because this configuration passes tests.
 
+The reusable `lockfile-maintenance` input defaults to `auto`,
+which follows the repository's maintenance policy on broad runs and skips
+standalone maintenance when an exact dependency list is supplied. Use
+`disabled` to skip it on any run, or `inherit` to follow the repository policy
+on a targeted run. Lockfile updates for individual dependency upgrades and
+security alerts still run.
+
 ## Scotty iOS verification actions
 
 App-owned jobs can compose the actions under `actions/` and pin each `uses`

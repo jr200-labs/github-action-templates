@@ -143,6 +143,11 @@ if [ "$config_file_count" -ne 2 ]; then
     echo "renovate workflow must pass config-file through to both Renovate passes" >&2
     exit 1
 fi
+force_count=$(grep -F -c 'RENOVATE_FORCE: ${{ steps.prepare.outputs.renovate-force }}' "$renovate_workflow" || true)
+if [ "$force_count" -ne 2 ]; then
+    echo "both Renovate passes must honor the lockfile maintenance policy" >&2
+    exit 1
+fi
 if ! grep -Fq 'echo "config-file=.renovate-out/targeted-config.json"' "$renovate_workflow"; then
     echo "targeted Renovate config must use a runner-visible relative path" >&2
     exit 1
