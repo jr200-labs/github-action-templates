@@ -39,10 +39,10 @@ Template maintainers edit `consumers/` for generated files and
 ### Shared workflow channels
 
 [Channel version pins](shared-channel-versions.json) record the published
-release each numbered channel follows. Renovate opens a separate PR for each
-channel. **Promote workflow channels** runs after a change to that file merges
-and moves the protected branches. Consumer workflows pick up the new version
-on their next run. Organization assignments belong in private configuration.
+release each numbered channel follows. Renovate groups the numbered channel
+updates into one PR. **Promote workflow channels** runs after the pin changes
+merge and moves the protected branches. Consumer workflows pick up the new
+version on their next run. Organization assignments belong in private configuration.
 
 Use a channel for the shared runtime version and an exact release for the
 generated files. Choose a `caller-ref` that supports channel refs.
