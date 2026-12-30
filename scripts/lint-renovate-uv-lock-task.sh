@@ -197,7 +197,7 @@ if [[ -z "$uv_setup_line" || -z "$uv_repair_line" || "$uv_setup_line" -ge "$uv_r
 fi
 
 if ! sed -n "$((uv_setup_line - 2)),$((uv_setup_line + 2))p" "$workflow" \
-  | grep -q "inputs.dry-run == '' && inputs.repair-branches && hashFiles('pyproject.toml') != ''"; then
+  | grep -Fq "inputs.dry-run == '' && steps.renovate-pass2.outputs.config-file == '' && inputs.repair-branches && hashFiles('pyproject.toml') != ''"; then
   echo "FAIL: Renovate workflow must only run setup-uv for the post-Renovate Python repair path" >&2
   exit 1
 fi

@@ -411,16 +411,36 @@ jobs:
           RENOVATE_CONFIG_FILE: ${{ steps.targeted-config.outputs.config-file || inputs.config-file }}
           RENOVATE_FORCE: ${{ steps.prepare.outputs.renovate-force }}
 
-      - name: Decide whether Renovate pass 2 is needed
+      - name: Decide whether Renovate needs a second pass
         id: renovate-pass2
         if: success() && inputs.dry-run == ''
         shell: bash
+        env:
+          TARGETED: ${{ inputs.dependency-names != '' }}
+          BASE_CONFIG: ${{ steps.targeted-config.outputs.config-file || inputs.config-file }}
         run: |
           set -euo pipefail
           report="$GITHUB_WORKSPACE/.renovate-out/pass1.report.json"
           if [ ! -f "$report" ]; then
             echo "::error title=Renovate report missing::Expected $report — Renovate may have failed before writing it."
             exit 1
+          fi
+
+          if [ "$TARGETED" = false ]; then
+            retry_config=.renovate-out/outage-retry-config.json
+            base=()
+            if [ -n "$BASE_CONFIG" ]; then
+              base=(--base "$BASE_CONFIG")
+            fi
+            decision=$(python3 ./_gha_templates/scripts/prepare-renovate-outage-retry.py \
+              "$report" "$GITHUB_REPOSITORY" "$retry_config" "${base[@]}")
+            if [ -n "$decision" ]; then
+              echo "$decision"
+              echo "::warning title=Renovate registry outage::Some package lookups are deferred for this run. See pass 1 for details."
+              echo "config-file=$retry_config" >> "$GITHUB_OUTPUT"
+              echo "run=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
           fi
 
           if jq -e '.. | objects | select(.result? == "repository-changed")' "$report" >/dev/null; then
@@ -431,7 +451,7 @@ jobs:
             echo "Renovate pass 1 did not report repository-changed; pass 2 will be skipped."
           fi
 
-      - name: Renovate (pass 2 — catches repository-changed quirk)
+      - name: Renovate (pass 2 — recover interrupted scans)
         # Renovate occasionally exits with `"result": "repository-changed"`
         # after pushing a branch update but BEFORE opening the PR, deferring
         # PR creation to the next scheduled run. A second idempotent pass
@@ -465,7 +485,7 @@ jobs:
           RENOVATE_CUSTOM_ENV_VARIABLES: '{"PNPM_CONFIG_MINIMUM_RELEASE_AGE":"0"}'
           RENOVATE_REPORT_TYPE: 'file'
           RENOVATE_REPORT_PATH: /out/pass2.report.json
-          RENOVATE_CONFIG_FILE: ${{ steps.targeted-config.outputs.config-file || inputs.config-file }}
+          RENOVATE_CONFIG_FILE: ${{ steps.renovate-pass2.outputs.config-file || steps.targeted-config.outputs.config-file || inputs.config-file }}
           RENOVATE_FORCE: ${{ steps.prepare.outputs.renovate-force }}
 
       - name: Report blocked Renovate updates
@@ -476,16 +496,20 @@ jobs:
           RENOVATE_REPORT_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
           RENOVATE_REPORT_ACTOR: ${{ steps.app-token.outputs.app-slug && format('{0}[bot]', steps.app-token.outputs.app-slug) || 'github-actions[bot]' }}
           PASS2: ${{ steps.renovate-pass2.outputs.run || 'false' }}
+          OUTAGE_RETRY: ${{ steps.renovate-pass2.outputs.config-file != '' }}
         run: |
           set -euo pipefail
-          reports=("$GITHUB_WORKSPACE/.renovate-out/pass1.report.json")
+          reports=()
+          if [ "$OUTAGE_RETRY" != true ]; then
+            reports+=("$GITHUB_WORKSPACE/.renovate-out/pass1.report.json")
+          fi
           if [ "$PASS2" = true ]; then
             reports+=("$GITHUB_WORKSPACE/.renovate-out/pass2.report.json")
           fi
           python3 ./_gha_templates/scripts/report-renovate-backlog.py "${reports[@]}"
 
       - name: Force-rebase Renovate branches
-        if: success() && inputs.dry-run == '' && inputs.rebase-branches
+        if: success() && inputs.dry-run == '' && steps.renovate-pass2.outputs.config-file == '' && inputs.rebase-branches
         shell: bash
         run: ./_gha_templates/scripts/repair-renovate-rebase-branches.sh
         env:
@@ -493,27 +517,27 @@ jobs:
           RENOVATE_REPAIR_LOCKFILES: ${{ inputs.repair-lockfiles }}
 
       - name: Set up uv for Python branch repair
-        if: success() && inputs.dry-run == '' && inputs.repair-branches && hashFiles('pyproject.toml') != ''
+        if: success() && inputs.dry-run == '' && steps.renovate-pass2.outputs.config-file == '' && inputs.repair-branches && hashFiles('pyproject.toml') != ''
         uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: ${{ env.GAT_MANAGED_CACHE == 'true' && 'false' || 'auto' }}
 
       - name: Repair stale uv.lock on Renovate Python branches
-        if: success() && inputs.dry-run == '' && inputs.repair-branches && hashFiles('pyproject.toml') != ''
+        if: success() && inputs.dry-run == '' && steps.renovate-pass2.outputs.config-file == '' && inputs.repair-branches && hashFiles('pyproject.toml') != ''
         shell: bash
         run: ./_gha_templates/scripts/repair-renovate-uv-lock-branches.sh
         env:
           RENOVATE_REPAIR_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
 
       - name: Set up pnpm for shared branch repair
-        if: success() && inputs.dry-run == '' && inputs.repair-branches && hashFiles('pnpm-lock.yaml') != ''
+        if: success() && inputs.dry-run == '' && steps.renovate-pass2.outputs.config-file == '' && inputs.repair-branches && hashFiles('pnpm-lock.yaml') != ''
         uses: pnpm/action-setup@v6
         with:
           run_install: false
 
       - name: Resolve Node version for shared branch repair
         id: repair-node-version
-        if: success() && inputs.dry-run == '' && inputs.repair-branches && hashFiles('pnpm-lock.yaml') != ''
+        if: success() && inputs.dry-run == '' && steps.renovate-pass2.outputs.config-file == '' && inputs.repair-branches && hashFiles('pnpm-lock.yaml') != ''
         shell: bash
         run: |
           node_version=24.18.0
@@ -522,7 +546,7 @@ jobs:
           echo "version=${node_version}" >> "$GITHUB_OUTPUT"
 
       - name: Set up Node for shared branch repair
-        if: success() && inputs.dry-run == '' && inputs.repair-branches && hashFiles('pnpm-lock.yaml') != ''
+        if: success() && inputs.dry-run == '' && steps.renovate-pass2.outputs.config-file == '' && inputs.repair-branches && hashFiles('pnpm-lock.yaml') != ''
         uses: actions/setup-node@v7
         with:
           package-manager-cache: ${{ env.GAT_MANAGED_CACHE == 'false' }}
@@ -536,13 +560,13 @@ jobs:
           RENOVATE_REPAIR_TOKEN: ${{ steps.app-token.outputs.token || secrets.GITHUB_TOKEN }}
 
       - name: Install Cocogitto for shared branch repair
-        if: success() && inputs.dry-run == '' && inputs.repair-branches
+        if: success() && inputs.dry-run == '' && steps.renovate-pass2.outputs.config-file == '' && inputs.repair-branches
         uses: cocogitto/cocogitto-action@v4.2.0
         with:
           install-only: true
 
       - name: Repair generated shared workflow drift on Renovate branches
-        if: success() && inputs.dry-run == '' && inputs.repair-branches
+        if: success() && inputs.dry-run == '' && steps.renovate-pass2.outputs.config-file == '' && inputs.repair-branches
         shell: bash
         run: ./_gha_templates/scripts/repair-renovate-shared-workflow-branches.sh
         env:
@@ -559,6 +583,9 @@ jobs:
           set -euo pipefail
           reports=()
           for label in pass1 pass2; do
+            if [ "$label" = pass1 ] && [ "${{ steps.renovate-pass2.outputs.config-file != '' }}" = true ]; then
+              continue
+            fi
             report="$GITHUB_WORKSPACE/.renovate-out/${label}.report.json"
             if [ ! -f "$report" ]; then
               if [ "$label" = "pass2" ] && [ "${{ steps.renovate-pass2.outputs.run || 'false' }}" != "true" ]; then
