@@ -60,17 +60,27 @@ class PackagingTest(unittest.TestCase):
         self.assertLess(names.index('Run configured verification'), names.index('Build package'))
         guard = steps[names.index("Verify portable inputs")]["run"]
         sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-        for commit in [sha, "", "0" * 40]:
-            result = subprocess.run(["bash", "-c", guard], cwd=ROOT, capture_output=True,
-                                    env=dict(os.environ, MACOS_PACKAGE_RELEASE_ASSETS="false",
-                                             MACOS_PORTABLE_COMMIT=commit))
-            self.assertEqual(result.returncode == 0, commit == sha)
+        for release, required in [("false", "false"), ("true", "true")]:
+            for commit in [sha, "", "0" * 40]:
+                result = subprocess.run(["bash", "-c", guard], cwd=ROOT, capture_output=True,
+                                        env=dict(os.environ, MACOS_PACKAGE_RELEASE_ASSETS=release,
+                                                 MACOS_PORTABLE_REQUIRED=required, MACOS_PORTABLE_COMMIT=commit))
+                self.assertEqual(result.returncode == 0, commit == sha)
         workflow = json.loads(subprocess.check_output(["yq", "-o=json", str(ROOT / ".github/workflows/build_macos_app.yaml")]))
         preflight, native = (workflow["jobs"][key] for key in ("portable", "package"))
         self.assertEqual(preflight["runs-on"], "${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}")
         self.assertEqual(preflight["permissions"], {"contents": "read"})
         self.assertIn('/check-apple-runner@', native["steps"][0]["uses"])
-        self.assertEqual(preflight["steps"][0]["with"], native["steps"][1]["with"])
+        self.assertEqual(preflight["steps"][0]["with"]["ref"], native["steps"][1]["with"]["ref"])
+        release = workflow["jobs"]["release"]
+        self.assertEqual(release["needs"], "portable")
+        self.assertIn("needs.portable.result == 'success'", release["if"])
+        self.assertEqual(release["with"]["portable-commit"], "${{ needs.portable.outputs.commit }}")
+        publish = json.loads(subprocess.check_output(
+            ["yq", "-o=json", str(ROOT / ".github/workflows/publish_macos_app.yaml")]
+        ))["jobs"]["publish"]
+        self.assertEqual(publish["env"]["MACOS_PORTABLE_COMMIT"], "${{ inputs.portable-commit }}")
+        self.assertEqual(publish["env"]["MACOS_PORTABLE_REQUIRED"], "${{ inputs.require-portable }}")
         self.assertEqual(native["needs"], "portable")
         self.assertIn("needs.portable.result == 'success'", native["if"])
         self.assertIn("!inputs.portable-preflight && needs.portable.result == 'skipped'", native["if"])

@@ -34,8 +34,8 @@ runs:
         APP_CONFIG: ${{ inputs.config-path }}
       run: |
         set -euo pipefail
-        if [[ "$MACOS_PACKAGE_RELEASE_ASSETS" == false ]]; then
-          [[ "$MACOS_PORTABLE_COMMIT" == "$(git rev-parse HEAD)" ]] || {
+        if [[ "$MACOS_PACKAGE_RELEASE_ASSETS" == false || "${MACOS_PORTABLE_REQUIRED:-}" == true ]]; then
+          [[ "${MACOS_PORTABLE_COMMIT:-}" == "$(git rev-parse HEAD)" ]] || {
             echo "::error::Missing or mismatched portable verification. Sync the caller and rerun validation."
             exit 1
           }

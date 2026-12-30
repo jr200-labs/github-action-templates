@@ -24,6 +24,12 @@ on:
       release-sha:
         type: string
         default: ''
+      portable-commit:
+        type: string
+        default: ''
+      require-portable:
+        type: boolean
+        default: false
       defer-publication:
         type: boolean
         default: false
@@ -48,6 +54,8 @@ jobs:
       appcast: ${{ inputs.generate-appcast && steps.prepare.outputs.appcast || '' }}
     env:
       MACOS_PACKAGE_RELEASE_ASSETS: 'true'
+      MACOS_PORTABLE_COMMIT: ${{ inputs.portable-commit }}
+      MACOS_PORTABLE_REQUIRED: ${{ inputs.require-portable }}
       UV_MANAGED_PYTHON: 'true'
     steps:
       - name: Require a trusted release invocation
