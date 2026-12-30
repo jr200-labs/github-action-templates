@@ -66,6 +66,40 @@ if PR_TITLE='fix: update cargos' BANNED_COMMIT_WORDS="$configured_terms" \
 fi
 grep -Fq "PR title contains banned word(s): cargos" "$TMPDIR/metadata-blocked"
 
+# Renovate can truncate release notes before the debug marker. The GitHub
+# event still identifies the bot, its branch, the PR label and the repository.
+event="$TMPDIR/pr-event.json"
+cat > "$event" <<'EOF'
+{
+  "pull_request": {
+    "user": {"type": "Bot"},
+    "head": {"ref": "renovate/all-minor-patch", "repo": {"id": 123}},
+    "base": {"repo": {"id": 123}},
+    "labels": [{"name": "dependencies"}, {"name": "renovate"}]
+  }
+}
+EOF
+long_body='Generated release notes exceed the test limit.'
+metadata_length() {
+    GITHUB_EVENT_PATH="$1" PR_BRANCH=renovate/all-minor-patch \
+        PR_AUTHOR='whengas-ci-integration[bot]' PR_BODY="$long_body" \
+        MAX_PR_BODY_WORDS=2 bash "$scan_metadata"
+}
+metadata_length "$event" > "$TMPDIR/metadata-renovate-long"
+grep -Fq 'PR body length: skipped (Renovate)' "$TMPDIR/metadata-renovate-long"
+
+for change in '.pull_request.user.type = "User"' \
+    '.pull_request.head.repo.id = 456' \
+    '.pull_request.head.ref = "agent/long-pr"' \
+    '.pull_request.labels = [{"name": "dependencies"}]'; do
+    jq "$change" "$event" > "$TMPDIR/non-renovate-event.json"
+    if metadata_length "$TMPDIR/non-renovate-event.json" > "$TMPDIR/metadata-length-failure"; then
+        echo "expected body length cap to apply when $change" >&2
+        exit 1
+    fi
+    grep -Fq 'PR body too long' "$TMPDIR/metadata-length-failure"
+done
+
 # Renovate derives generated metadata and commit subjects from dependency
 # names. Both workflows must recognize the same trusted generated-PR shape and
 # must retain Conventional Commit validation after bypassing attribution scans.
