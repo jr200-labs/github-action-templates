@@ -80,12 +80,12 @@ while IFS= read -r remote_ref; do
   branch="${remote_ref#refs/remotes/origin/}"
   [[ "$branch" == renovate/* ]] || continue
 
-  if ! git merge-base "$base_sha" "$remote_ref" >/dev/null; then
+  if ! merge_base="$(git merge-base "$base_sha" "$remote_ref")"; then
     echo "repair-renovate-shared-workflow: ${branch} has no merge base with ${base_ref}; skipping" >&2
     continue
   fi
 
-  changed_files="$(git diff --name-only "${base_sha}...${remote_ref}")"
+  changed_files="$(git diff --name-only "$merge_base" "$remote_ref")"
   if ! grep -Eq '^\.github/(workflows/|\.shared-config\.ya?ml$)' <<<"$changed_files"; then
     continue
   fi
@@ -103,11 +103,22 @@ while IFS= read -r remote_ref; do
 
   expected_head="$(git rev-parse HEAD)"
   before_tree="$(git rev-parse HEAD^{tree})"
+  release_config_enabled=false
+  if [ -f release-please-config.json ] || [ -f .release-please.local.json ] || [ -f .release-please-manifest.json ]; then
+    release_config_enabled=true
+  fi
+
   refresh_sync_shared
   ./scripts/sync-shared
   refresh_shared_config_sync
   if [ -x .shared/sync.sh ]; then
     ./.shared/sync.sh
+  fi
+
+  # Older pinned sync scripts always generate a base release config, even
+  # when this repository has never used release-please.
+  if [ "$release_config_enabled" = false ]; then
+    rm -f release-please-config.json
   fi
 
   if [ -f package.json ] && [ -f pnpm-lock.yaml ] && ! git diff --quiet -- package.json; then
@@ -139,6 +150,17 @@ while IFS= read -r remote_ref; do
 
   if git diff --cached --quiet; then
     echo "repair-renovate-shared-workflow: ${branch} did not need shared rollout changes" >&2
+    restore_base
+    continue
+  fi
+
+  # Check that the branch's original workflow edits still apply in reverse
+  # to the staged result. Zero context allows adjacent regenerated lines to
+  # change, while still requiring the original edited lines to survive.
+  if ! git diff --no-ext-diff --no-color --binary --unified=0 "$merge_base" "$expected_head" -- \
+      .github/workflows .github/.shared-config.yaml .github/.shared-config.yml |
+    git apply --cached --reverse --check --unidiff-zero 2>/dev/null; then
+    echo "::warning::Shared workflow repair skipped for ${branch} because regeneration would discard its workflow changes. Update the shared template first if the dependency is pinned there." >&2
     restore_base
     continue
   fi

@@ -50,6 +50,7 @@ perl -0pi -e 's/demo-dep>=1\.0\.0/demo-dep>=1.0.1/' pyproject.toml
 perl -0pi -e 's/actions\/checkout\@v6/actions\/checkout\@v7/' .github/workflows/drift-check.yaml
 git add .github/workflows/drift-check.yaml pyproject.toml
 git commit -m "fix(deps): update github-actions" >/dev/null
+demo_head="$(git rev-parse HEAD)"
 git push origin renovate/demo >/dev/null 2>&1
 
 git checkout master >/dev/null
@@ -78,7 +79,20 @@ git checkout -b renovate/generated-workflow-only >/dev/null
 perl -0pi -e 's/actions\/checkout\@v6/actions\/checkout\@v7/' .github/workflows/drift-check.yaml
 git add .github/workflows/drift-check.yaml
 git commit -m "fix(deps): update generated workflow only" >/dev/null
+workflow_only_head="$(git rev-parse HEAD)"
 git push origin renovate/generated-workflow-only >/dev/null 2>&1
+
+git checkout master >/dev/null
+
+git checkout -b renovate/non-release-shared-ref >/dev/null
+cat > .github/.shared-config.yaml <<'SHARED'
+ref: shared-vnext
+workflows: [hygiene, artifact-renovate]
+SHARED
+printf '{}\n' > package.json
+git add .github/.shared-config.yaml package.json
+git commit -m "fix(deps): update shared workflow ref" >/dev/null
+git push origin renovate/non-release-shared-ref >/dev/null 2>&1
 
 git checkout master >/dev/null
 
@@ -168,7 +182,8 @@ JS
 cat > .husky/commit-msg <<'SH'
 npx --no -- commitlint --edit "$1"
 SH
-git add .github/.shared-config.yaml .husky/commit-msg .shared/commitlint.config.mjs commitlint.config.mjs package.json pnpm-lock.yaml
+printf '{"packages":{".":{"release-type":"simple"}}}\n' > .release-please.local.json
+git add .github/.shared-config.yaml .release-please.local.json .husky/commit-msg .shared/commitlint.config.mjs commitlint.config.mjs package.json pnpm-lock.yaml
 git commit -m "fix(deps): update shared workflow ref" >/dev/null
 git push origin renovate/shared-workflow-ref >/dev/null 2>&1
 
@@ -203,14 +218,18 @@ if [ ! -f .renovate-out/pass1.report.json ]; then
   exit 1
 fi
 
-git fetch origin renovate/demo >/dev/null 2>&1
-updated_workflow="$(git show origin/renovate/demo:.github/workflows/drift-check.yaml)"
-if grep -q 'actions/checkout@v7' <<<"$updated_workflow"; then
-  echo "expected renovate/demo workflow drift to be repaired" >&2
-  exit 1
-fi
-if ! grep -q 'actions/checkout@v6' <<<"$updated_workflow"; then
-  echo "expected renovate/demo workflow to contain canonical checkout@v6" >&2
+for ref in "demo:$demo_head" "generated-workflow-only:$workflow_only_head"; do
+  branch="${ref%%:*}"
+  if [ "$(git --git-dir="$bare" rev-parse "refs/heads/renovate/$branch")" != "${ref#*:}" ]; then
+    echo "expected renovate/$branch to retain its original dependency update" >&2
+    exit 1
+  fi
+done
+
+git fetch origin renovate/non-release-shared-ref >/dev/null 2>&1
+git cat-file -e origin/renovate/non-release-shared-ref:.githooks/commit-msg
+if git cat-file -e origin/renovate/non-release-shared-ref:release-please-config.json 2>/dev/null; then
+  echo "expected shared ref repair to avoid adding release configuration without release opt-in" >&2
   exit 1
 fi
 
@@ -246,7 +265,9 @@ fi
 
 git checkout -b renovate/lease-race master >/dev/null
 sed -i 's/actions\/checkout@v6/actions\/checkout@v7/' .github/workflows/drift-check.yaml
+sed -i 's/actions\/checkout@v6/actions\/checkout@v7/' scripts/sync-shared
 cat >> scripts/sync-shared <<'SYNC'
+printf 'refreshed\n' >> .gitignore
 if [ -n "${REPAIR_TEST_REMOTE:-}" ]; then
   git --git-dir="$REPAIR_TEST_REMOTE" update-ref refs/heads/renovate/lease-race "$REPAIR_TEST_HEAD"
 fi
