@@ -1,0 +1,35 @@
+name: Reuse completed Rust verification
+description: Find a successful equivalent job on the protected default branch
+inputs:
+  tree:
+    description: Expected Git tree
+    required: true
+  targets:
+    description: JSON Bazel target patterns
+    required: true
+  runner:
+    description: Configured runner label
+    required: true
+  writer:
+    description: Whether this job can upload Bazel results
+    required: true
+outputs:
+  identity:
+    description: Identity to record after a fresh successful verification
+    value: ${{ steps.lookup.outputs.identity }}
+  result:
+    description: ID of the previous run with successful verification
+    value: ${{ steps.lookup.outputs.result }}
+runs:
+  using: composite
+  steps:
+    - id: lookup
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        EXPECTED_TREE: ${{ inputs.tree }}
+        BAZEL_TARGETS: ${{ inputs.targets }}
+        RUNNER_LABEL: ${{ inputs.runner }}
+        BAZEL_CACHE_WRITER: ${{ inputs.writer }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      run: bash "$GITHUB_ACTION_PATH/lookup.sh"
