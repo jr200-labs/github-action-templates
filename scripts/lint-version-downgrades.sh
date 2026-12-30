@@ -92,7 +92,9 @@ def load_base_file(path: str) -> str | None:
     return result.stdout
 
 
-def normalize(value: str) -> tuple[int, int, int] | None:
+def normalize(dep: str, value: str) -> tuple[int, int, int] | None:
+    if dep == "github/codeql-action":
+        value = value.removeprefix("codeql-bundle-")
     match = SEMVER_RE.match(value)
     if not match:
         return None
@@ -126,8 +128,8 @@ def main() -> int:
             if head_value == base_value:
                 checked += 1
                 continue
-            head_norm = normalize(head_value)
-            base_norm = normalize(base_value)
+            head_norm = normalize(dep, head_value)
+            base_norm = normalize(dep, base_value)
             if head_norm is None or base_norm is None:
                 failures.append(
                     f"{path}:{head_line} {dep} ({arg}) changed {base_value} -> {head_value}, but one side is not a comparable semver pin"

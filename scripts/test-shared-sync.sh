@@ -467,17 +467,27 @@ YAML
     git init -q
     git config user.name Fixture
     git config user.email fixture@example.invalid
-    for version in 2.0.0 1.0.0; do
-        printf '# renovate: datasource=docker depName=example/app\nARG APP_VERSION=%s\n' "$version" > Dockerfile
+    commit_pins() {
+        cat > Dockerfile <<EOF
+# renovate: datasource=docker depName=example/app
+ARG APP_VERSION=$1
+# renovate: datasource=github-releases depName=github/codeql-action
+ARG CODEQL_VERSION=codeql-bundle-v$2
+EOF
         git add Dockerfile
-        git -c core.hooksPath=/dev/null commit -qm "test: pin $version"
-    done
+        git -c core.hooksPath=/dev/null commit -qm "test: pin $1 and $2"
+    }
     unset GITHUB_EVENT_PATH
+    commit_pins 2.0.0 2.27.6
+    commit_pins 2.0.0 2.27.7
+    bash "$ROOT/scripts/lint-version-downgrades.sh" "$(git rev-parse HEAD^)"
+    commit_pins 1.0.0 2.27.6
     bash "$ROOT/scripts/lint-version-downgrades.sh" "$(git rev-parse HEAD)"
     if bash "$ROOT/scripts/lint-version-downgrades.sh" "$(git rev-parse HEAD^)" 2> downgrade.log; then
         exit 1
     fi
     grep -q 'downgraded 2.0.0 -> 1.0.0' downgrade.log
+    grep -q 'downgraded codeql-bundle-v2.27.7 -> codeql-bundle-v2.27.6' downgrade.log
 )
 
 unified_repo="$TMPDIR/lint"
