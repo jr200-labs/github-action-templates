@@ -24,10 +24,17 @@ env:
 
 jobs:
   check:
+    if: >-
+      !(inputs.bazel && !inputs.format-only &&
+        vars.RUNNER_PROFILE != 'github-hosted' && vars.BAZEL_CACHE_WRITE == 'true' &&
+        (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+        github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 20
-    steps:
+    steps: &rust_steps
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Resolve approved repository storage
         uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
         with:
@@ -73,6 +80,8 @@ jobs:
         shell: bash
         env:
           BAZEL_TARGETS: ${{ inputs.bazel-targets }}
+          BAZEL_CACHE_WRITER: ${{ github.job == 'check-cache-writer' }}
+          BAZEL_CACHE_AUTHORIZATION: ${{ github.job == 'check-cache-writer' && secrets.BAZEL_CACHE_AUTHORIZATION || '' }}
         run: |
           set -euo pipefail
           target_lines=$(jq -er '
@@ -83,8 +92,31 @@ jobs:
           ' <<<"$BAZEL_TARGETS")
           mapfile -t targets <<<"$target_lines"
 
+          startup=()
+          cache_options=(--remote_upload_local_results=false)
+          if [[ "$BAZEL_CACHE_WRITER" == true ]]; then
+            if [[ "$RUNNER_OS" != Linux || ! -r /etc/bazel-cache/remote.bazelrc || ! -r /etc/bazel-cache/ca.crt ]]; then
+              echo '::error::The Bazel writer requires the managed Linux cache configuration.'
+              exit 1
+            fi
+            if [[ ! "$BAZEL_CACHE_AUTHORIZATION" =~ ^[A-Za-z0-9._~+/=-]+(\ [A-Za-z0-9._~+/=-]+)*$ ]]; then
+              echo '::error::Configure valid Bazel cache authorization in the protected writer environment.'
+              exit 1
+            fi
+            writer_rc=$(mktemp "${RUNNER_TEMP:?}/gat-bazel-cache-writer.XXXXXXXX")
+            trap 'rm -f -- "$writer_rc"' EXIT
+            printf 'import /etc/bazel-cache/remote.bazelrc\nbuild --remote_cache_header="Authorization=%s"\n' \
+              "$BAZEL_CACHE_AUTHORIZATION" > "$writer_rc"
+            startup=(--bazelrc="$writer_rc")
+            cache_options=(--remote_upload_local_results=true)
+            echo 'Bazel cache policy: protected remote reader and writer.'
+          else
+            echo 'Bazel cache policy: read-only.'
+          fi
+          unset BAZEL_CACHE_AUTHORIZATION
+
           status=0
-          bazel test --jobs=3 --lockfile_mode=error \
+          bazel "${startup[@]}" test "${cache_options[@]}" --jobs=3 --lockfile_mode=error \
             --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect \
             --output_groups=+clippy_checks \
             --@rules_rust//rust/settings:clippy_flag=-Dwarnings \
@@ -125,3 +157,15 @@ jobs:
         if: ${{ !inputs.bazel && !inputs.format-only }}
         shell: bash
         run: unset CARGO_INCREMENTAL && cargo build --locked
+
+  check-cache-writer:
+    if: >-
+      inputs.bazel && !inputs.format-only &&
+      vars.RUNNER_PROFILE != 'github-hosted' && vars.BAZEL_CACHE_WRITE == 'true' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 20
+    environment:
+      name: bazel-cache-writer
+    steps: *rust_steps
