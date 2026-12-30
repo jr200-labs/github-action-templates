@@ -17,17 +17,47 @@ on:
         type: string
         description: JSON array of in-repository Bazel target patterns.
         default: '["//..."]'
-permissions:
-  contents: read
 env:
   GAT_MANAGED_CACHE: 'true'
 
 jobs:
-  check:
+  source-tree:
+    if: >-
+      inputs.bazel && !inputs.format-only && vars.GAT_RUST_TREE_REUSE == 'true' &&
+      github.event_name == 'push' && github.ref_protected &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.tree.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: tree
+        name: Identify source tree
+        shell: bash
+        run: echo "sha=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: source-tree
+    if: >-
+      !cancelled() &&
+      !(inputs.bazel && !inputs.format-only &&
+        vars.RUNNER_PROFILE != 'github-hosted' && vars.BAZEL_CACHE_WRITE == 'true' &&
+        (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+        github.ref == format('refs/heads/{0}', github.event.repository.default_branch))
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 20
+    concurrency:
+      group: ${{ format('gat-rust:{0}:{1}', github.workflow_ref, needs.source-tree.outputs.sha || github.run_id) }}
+      queue: max
+    steps: &rust_steps
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Resolve approved repository storage
         uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
         with:
@@ -60,19 +90,44 @@ jobs:
           else
             echo 'archives=true' >> "$GITHUB_OUTPUT"
           fi
+      - name: Select preinstalled Bazel
+        id: runner-bazel
+        if: inputs.bazel && !inputs.format-only && runner.os == 'Linux'
+        shell: bash
+        run: |
+          version=$(<.bazelversion)
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            directory="/opt/runner-toolchains/bazel/$version"
+            if [[ -x "$directory/bazel" && $("$directory/bazel" --version) == "bazel $version" ]]; then
+              echo "$directory" >> "$GITHUB_PATH"
+              echo 'ready=true' >> "$GITHUB_OUTPUT"
+              echo "Using preinstalled Bazel $version."
+            fi
+          fi
       - uses: bazel-contrib/setup-bazel@0.19.2
-        if: inputs.bazel && !inputs.format-only
+        if: inputs.bazel && !inputs.format-only && steps.runner-bazel.outputs.ready != 'true'
         with:
           bazelisk-version: 1.31.0
           bazelisk-cache: ${{ steps.bazel-cache.outputs.archives }}
           repository-cache: ${{ steps.bazel-cache.outputs.archives }}
           disk-cache: ${{ steps.bazel-cache.outputs.archives }}
           cache-save: ${{ steps.bazel-cache.outputs.archives == 'true' && github.ref_name == github.event.repository.default_branch && github.event_name != 'pull_request' }}
+      - name: Look up equivalent successful verification
+        uses: jr200-labs/github-action-templates/actions/reuse-rust-verification@master
+        if: needs.source-tree.outputs.sha != ''
+        id: reuse
+        with:
+          tree: ${{ needs.source-tree.outputs.sha }}
+          targets: ${{ inputs.bazel-targets }}
+          runner: ${{ inputs.runner }}
+          writer: ${{ github.job == 'check-cache-writer' }}
       - name: Build, lint, and test with Bazel
-        if: inputs.bazel && !inputs.format-only
+        if: inputs.bazel && !inputs.format-only && steps.reuse.outputs.result == ''
         shell: bash
         env:
           BAZEL_TARGETS: ${{ inputs.bazel-targets }}
+          BAZEL_CACHE_WRITER: ${{ github.job == 'check-cache-writer' }}
+          BAZEL_CACHE_AUTHORIZATION: ${{ github.job == 'check-cache-writer' && secrets.BAZEL_CACHE_AUTHORIZATION || '' }}
         run: |
           set -euo pipefail
           target_lines=$(jq -er '
@@ -83,14 +138,41 @@ jobs:
           ' <<<"$BAZEL_TARGETS")
           mapfile -t targets <<<"$target_lines"
 
+          startup=()
+          cache_options=(--remote_upload_local_results=false)
+          if [[ "$BAZEL_CACHE_WRITER" == true ]]; then
+            if [[ "$RUNNER_OS" != Linux || ! -r /etc/bazel-cache/remote.bazelrc || ! -r /etc/bazel-cache/ca.crt ]]; then
+              echo '::error::The Bazel writer requires the managed Linux cache configuration.'
+              exit 1
+            fi
+            if [[ ! "$BAZEL_CACHE_AUTHORIZATION" =~ ^[A-Za-z0-9._~+/=-]+(\ [A-Za-z0-9._~+/=-]+)*$ ]]; then
+              echo '::error::Configure valid Bazel cache authorization in the protected writer environment.'
+              exit 1
+            fi
+            writer_rc=$(mktemp "${RUNNER_TEMP:?}/gat-bazel-cache-writer.XXXXXXXX")
+            trap 'rm -f -- "$writer_rc"' EXIT
+            printf 'import /etc/bazel-cache/remote.bazelrc\nbuild --remote_cache_header="Authorization=%s"\n' \
+              "$BAZEL_CACHE_AUTHORIZATION" > "$writer_rc"
+            startup=(--bazelrc="$writer_rc")
+            cache_options=(--remote_upload_local_results=true)
+            echo 'Bazel cache policy: protected remote reader and writer.'
+          else
+            echo 'Bazel cache policy: read-only.'
+          fi
+          unset BAZEL_CACHE_AUTHORIZATION
+
           status=0
-          bazel test --jobs=3 --lockfile_mode=error \
+          bazel "${startup[@]}" test "${cache_options[@]}" --jobs=3 --lockfile_mode=error \
             --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect \
             --output_groups=+clippy_checks \
             --@rules_rust//rust/settings:clippy_flag=-Dwarnings \
             -- "${targets[@]}" || status=$?
           # Bazel returns 4 after a successful build when there are no tests.
           if [[ "$status" != 4 ]]; then exit "$status"; fi
+      - name: Verified Rust tree ${{ steps.reuse.outputs.identity }}
+        if: steps.reuse.outputs.identity != '' && steps.reuse.outputs.result == ''
+        shell: bash
+        run: echo 'Rust verification completed for these inputs.'
       - name: Configure the Cargo dev profile
         if: ${{ !inputs.bazel && !inputs.format-only }}
         shell: bash
@@ -125,3 +207,20 @@ jobs:
         if: ${{ !inputs.bazel && !inputs.format-only }}
         shell: bash
         run: unset CARGO_INCREMENTAL && cargo build --locked
+
+  check-cache-writer:
+    needs: source-tree
+    if: >-
+      !cancelled() &&
+      inputs.bazel && !inputs.format-only &&
+      vars.RUNNER_PROFILE != 'github-hosted' && vars.BAZEL_CACHE_WRITE == 'true' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 20
+    concurrency:
+      group: ${{ format('gat-rust:{0}:{1}', github.workflow_ref, needs.source-tree.outputs.sha || github.run_id) }}
+      queue: max
+    environment:
+      name: bazel-cache-writer
+    steps: *rust_steps
