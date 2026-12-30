@@ -42,6 +42,19 @@ else
   is_renovate=false
 fi
 
+# The largest Renovate bodies lose their debug marker when release notes are
+# truncated. Use GitHub's event metadata for the length exemption in that case.
+generated_renovate_body() {
+  [[ -r "${GITHUB_EVENT_PATH:-}" ]] &&
+    jq -e '
+      .pull_request
+      | .user.type == "Bot"
+        and ((.head.ref // "") | startswith("renovate/"))
+        and (.head.repo.id != null and .head.repo.id == .base.repo.id)
+        and any(.labels[]?; .name == "renovate")
+    ' "$GITHUB_EVENT_PATH" >/dev/null
+}
+
 if "$is_renovate"; then
   # The branch, title, and body are generated from dependency data.
   # A package name may legitimately equal a blocked attribution term
@@ -52,7 +65,11 @@ else
   scan "branch name" "${PR_BRANCH:-}"
   scan "PR title"    "${PR_TITLE:-}"
   scan "PR body" "${PR_BODY:-}"
+fi
 
+if "$is_renovate" || generated_renovate_body; then
+  echo "PR body length: skipped (Renovate)"
+else
   # Cap PR body length. Long-form context belongs in the Linear
   # ticket, not the PR. MAX_PR_BODY_WORDS overrides via org var.
   max_words="${MAX_PR_BODY_WORDS:-500}"
