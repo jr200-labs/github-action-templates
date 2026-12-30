@@ -7,6 +7,7 @@ trap 'rm -rf "$TMPDIR"' EXIT
 
 config="$ROOT/default.json"
 report_linter="$ROOT/scripts/lint-renovate-report-problems.sh"
+python3 "$ROOT/scripts/test-renovate-outage-retry.py"
 renovate_workflow="$ROOT/.github/workflows/renovate.yaml"
 consumer_workflow="$ROOT/consumers/workflows/renovate.yaml"
 
@@ -138,9 +139,9 @@ if ! grep -q 'config-file:' "$renovate_workflow"; then
     echo "renovate workflow must expose a config-file input for scoped lanes" >&2
     exit 1
 fi
-config_file_count=$(grep -F -c 'RENOVATE_CONFIG_FILE: ${{ steps.targeted-config.outputs.config-file || inputs.config-file }}' "$renovate_workflow" || true)
-if [ "$config_file_count" -ne 2 ]; then
-    echo "renovate workflow must pass config-file through to both Renovate passes" >&2
+if ! grep -Fq 'RENOVATE_CONFIG_FILE: ${{ steps.targeted-config.outputs.config-file || inputs.config-file }}' "$renovate_workflow" ||
+   ! grep -Fq 'RENOVATE_CONFIG_FILE: ${{ steps.renovate-pass2.outputs.config-file || steps.targeted-config.outputs.config-file || inputs.config-file }}' "$renovate_workflow"; then
+    echo "Renovate must pass the configured file to both passes and prefer the outage override on pass 2" >&2
     exit 1
 fi
 force_count=$(grep -F -c 'RENOVATE_FORCE: ${{ steps.prepare.outputs.renovate-force }}' "$renovate_workflow" || true)
@@ -225,7 +226,7 @@ if [ -z "$uv_setup_line" ] || [ -z "$uv_repair_line" ] || [ "$uv_setup_line" -ge
     exit 1
 fi
 if ! sed -n "$((uv_setup_line - 2)),$((uv_setup_line + 2))p" "$renovate_workflow" \
-    | grep -q "inputs.dry-run == '' && inputs.repair-branches && hashFiles('pyproject.toml') != ''"; then
+    | grep -Fq "inputs.dry-run == '' && steps.renovate-pass2.outputs.config-file == '' && inputs.repair-branches && hashFiles('pyproject.toml') != ''"; then
     echo "renovate workflow must only install uv for Python repair runs" >&2
     exit 1
 fi
