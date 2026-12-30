@@ -59,7 +59,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Resolve approved repository storage
-        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@master
+        uses: jr200-labs/github-action-templates/actions/resolve-storage-policy@shared-v0.1.186
         with:
           local-only: ${{ vars.GAT_MANAGED_CACHE == 'true' || vars.DOCKER_STAGING_OIDC_REGISTRY != '' }}
       - uses: dtolnay/rust-toolchain@stable
@@ -113,7 +113,7 @@ jobs:
           disk-cache: ${{ steps.bazel-cache.outputs.archives }}
           cache-save: ${{ steps.bazel-cache.outputs.archives == 'true' && github.ref_name == github.event.repository.default_branch && github.event_name != 'pull_request' }}
       - name: Look up equivalent successful verification
-        uses: jr200-labs/github-action-templates/actions/reuse-rust-verification@master
+        uses: jr200-labs/github-action-templates/actions/reuse-rust-verification@shared-v0.1.186
         if: needs.source-tree.outputs.sha != ''
         id: reuse
         with:
