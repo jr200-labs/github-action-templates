@@ -123,12 +123,14 @@ grep -Fq 'cog check "${range}"' "$commit_workflow"
     git config user.name 'Test Author'
     git config user.email 'test@example.org'
     git commit -qm 'first commit' --allow-empty
+    git branch -M master
+    git switch -qc topic
     base=$(git rev-parse HEAD)
     git commit -qm 'feat: add example' --allow-empty
     check_pr() {
         yq -r '.runs.steps[0].run' "$commit_workflow" |
             sed "s/\${{ github.event_name }}/pull_request/g; s/\${{ github.event.pull_request.base.sha }}/$base/g; s/\${{ github.event.pull_request.head.sha }}/$(git rev-parse HEAD)/g" |
-            bash
+            PR_BASE_REF=master PR_HEAD_REF=topic bash
     }
     cog() {
         [[ "$1" == verify && "$2" == --file ]] || return 1
@@ -139,10 +141,46 @@ grep -Fq 'cog check "${range}"' "$commit_workflow"
     export TMPDIR
     check_pr
     test "$(cat "$TMPDIR/checked")" = 'feat: add example'
+    topic=$(git rev-parse HEAD)
+    git switch -q master
+    git commit -qm 'feat: advance base' --allow-empty
+    merged_base=$(git rev-parse HEAD)
+    git commit -qm 'feat: advance base again' --allow-empty
+    base=$(git rev-parse HEAD)
+    git switch -q topic
+    merge_subject="Merge branch 'master' into topic"
+    git merge -q --no-ff -m "$merge_subject" "$merged_base"
+    check_pr
+
+    expect_invalid_pr() {
+        if check_pr > "$TMPDIR/invalid-result" 2>&1; then
+            echo "Expected commit to fail lint: $1" >&2
+            exit 1
+        fi
+        grep -Fq "Invalid commit message in $2" "$TMPDIR/invalid-result"
+    }
+
+    git reset -q --hard "$topic"
     git commit -qm 'invalid subject' --allow-empty
-    git commit -qm 'feat: add another example' --allow-empty
-    if check_pr > "$TMPDIR/invalid-result" 2>&1; then
-        echo 'Expected invalid intermediate PR commit to fail' >&2
-        exit 1
-    fi
+    invalid=$(git rev-parse HEAD)
+    git merge -q --no-ff -m "$merge_subject" "$merged_base"
+    expect_invalid_pr 'ordinary commit before a base merge' "$invalid"
+
+    git reset -q --hard "$topic"
+    git commit -qm "$merge_subject" --allow-empty
+    expect_invalid_pr 'ordinary commit with a merge subject' "$(git rev-parse HEAD)"
+
+    git reset -q --hard "$topic"
+    git merge -q --no-ff --no-commit "$merged_base"
+    printf 'extra change\n' > extra
+    git add extra
+    git commit -qm "$merge_subject"
+    expect_invalid_pr 'base merge with extra changes' "$(git rev-parse HEAD)"
+
+    git reset -q --hard "$topic"
+    git switch -qc unrelated "$merged_base"
+    git commit -qm 'feat: unrelated change' --allow-empty
+    git switch -q topic
+    git merge -q --no-ff -m "$merge_subject" unrelated
+    expect_invalid_pr 'merge of a non-base branch' "$(git rev-parse HEAD)"
 )
