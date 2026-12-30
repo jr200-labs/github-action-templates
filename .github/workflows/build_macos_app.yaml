@@ -57,20 +57,27 @@ on:
 
 jobs:
   release:
-    if: inputs.publish-release
+    needs: portable
+    if: >-
+      !cancelled() && inputs.publish-release &&
+      (needs.portable.result == 'success' ||
+       ((!inputs.portable-preflight || vars.GAT_MACOS_RELEASE_PORTABLE != 'true') &&
+        needs.portable.result == 'skipped'))
     uses: jr200-labs/github-action-templates/.github/workflows/publish_macos_app.yaml@master
     with:
       config-path: ${{ inputs.config-path }}
       release-tag: ${{ inputs.release-tag }}
       release-id: ${{ inputs.release-id }}
       release-sha: ${{ inputs.release-sha }}
+      portable-commit: ${{ needs.portable.outputs.commit }}
+      require-portable: ${{ inputs.portable-preflight && vars.GAT_MACOS_RELEASE_PORTABLE == 'true' }}
       defer-publication: ${{ inputs.defer-publication }}
       generate-appcast: ${{ inputs.generate-appcast }}
       runner: ${{ inputs.runner }}
     secrets:
       SPARKLE_EDDSA_PRIVATE_KEY: ${{ secrets.SPARKLE_EDDSA_PRIVATE_KEY }}
   portable:
-    if: ${{ !inputs.publish-release && inputs.portable-preflight }}
+    if: ${{ inputs.portable-preflight && (!inputs.publish-release || vars.GAT_MACOS_RELEASE_PORTABLE == 'true') }}
     runs-on: ${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].default }}
     timeout-minutes: 20
     permissions:
@@ -82,6 +89,23 @@ jobs:
         with:
           ref: &validation-ref ${{ inputs.release-tag != '' && format('refs/tags/{0}', inputs.release-tag) || (github.event_name == 'pull_request' && (github.event.pull_request.user.type == 'Bot' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--branches--')) && github.event.pull_request.head.sha) || inputs.checkout-ref }}
           persist-credentials: false
+          fetch-depth: ${{ inputs.publish-release && '0' || '1' }}
+      - name: Verify the release source before running portable checks
+        if: inputs.publish-release
+        shell: bash
+        env:
+          TAG: ${{ inputs.release-tag }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          EXPECTED: ${{ inputs.release-sha }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_EVENT_NAME" =~ ^(push|workflow_dispatch|repository_dispatch)$ ]]
+          [[ "$TAG" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]
+          [[ "$GITHUB_REF" == "refs/heads/$DEFAULT_BRANCH" || "$GITHUB_REF" == "refs/tags/$TAG" ]]
+          sha=$(git rev-parse HEAD)
+          [[ "$sha" == "$(git rev-parse "refs/tags/$TAG^{commit}")" ]]
+          [[ -z "$EXPECTED" || "$EXPECTED" == "$sha" ]]
+          git merge-base --is-ancestor "$sha" "refs/remotes/origin/$DEFAULT_BRANCH"
       - id: config
         env:
           APP_CONFIG: ${{ inputs.config-path }}

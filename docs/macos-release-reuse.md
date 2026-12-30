@@ -1,4 +1,4 @@
-# One-runner macOS releases
+# macOS release verification
 
 PR and manual validation run configured portable checks on the default
 runner first. A failure stops validation before requesting a Mac. The Mac
@@ -10,9 +10,12 @@ ephemeral machines or separate trusted release runners where PR code can
 leave persistent state. Never run an untrusted PR with signing credentials.
 
 The release job resolves the exact draft and checks ancestry on the default
-branch before running consumer code. The shared preparation action runs
-portable checks before Metal setup, verifies toolchain inputs and packages
-once. Only the feed step receives the Sparkle secret. Archive hashes must
+branch before running consumer code. Repositories with platform-independent
+portable checks can set `GAT_MACOS_RELEASE_PORTABLE=true` to run them on the
+default runner. The read-only job validates the exact release source and
+passes its verified commit to the Mac job, where a mismatch stops packaging.
+The default release path runs portable checks on the Mac before Metal setup.
+Native preparation verifies the toolchain inputs and packages once. Only the feed step receives the Sparkle secret. Archive hashes must
 survive feed generation. Release publication checks the remote tag, upload
 states and digests. No archive is retained in Actions storage.
 
