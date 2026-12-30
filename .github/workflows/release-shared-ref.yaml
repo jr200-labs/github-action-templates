@@ -10,9 +10,9 @@ on:
       - actions/**
       - .github/actions/**
       - .github/workflows/**
-      - scripts/pin-image-actions.sh
-      - scripts/publish-gat-rust-builder.sh
-      - scripts/check-gat-release-policy.sh
+      # Tagged workflows also execute repository scripts from the shared release.
+      - scripts/**
+      - '!scripts/test-*'
   workflow_dispatch:
 
 permissions:

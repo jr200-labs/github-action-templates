@@ -27,6 +27,13 @@ trap 'rm -rf "$TMPDIR"' EXIT
     fi
 )
 
+# Script-only fixes to tagged actions must publish a shared release.
+yq -o=json '.on.push.paths' "$ROOT/.github/workflows/release-shared-ref.yaml" | jq -e '
+  index("scripts/**") as $scripts
+  | index("!scripts/test-*") as $tests
+  | $scripts != null and $tests != null and $scripts < $tests
+' >/dev/null
+
 # Every caller must share the same lock, including manual and scheduled runs.
 yq -o=json '.' "$ROOT/.github/workflows/renovate.yaml" | jq -e '
   .concurrency == {
