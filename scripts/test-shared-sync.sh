@@ -467,6 +467,34 @@ YAML
     grep -Fq 'rust-bazel-targets must be' rust-drift.log
 )
 
+(
+    cd "$rust_repo"
+    export GITHUB_REPOSITORY=example/rust-consumer
+    export STRICT=1 SYNC_BASE_URL="file://$ROOT/consumers"
+    cat > .github/.shared-config.yaml <<'YAML'
+ref: shared-v0.1.0
+workflows: [rust, macos-app]
+rust-macos-portable: true
+YAML
+    cat > .github/macos-app.json <<'JSON'
+{"app":"Example.app","artifact":"example","build":["example-build"],"portable":["example-test"]}
+JSON
+    printf '%s\n' '{"draft":true,"force-tag-creation":true}' > release-please-config.json
+    ./scripts/sync-shared
+    yq -e '.jobs.ci.with."macos-portable" == true and .jobs.app.needs == "ci" and
+        .jobs.app.with."portable-preflight" == false' .github/workflows/ci-rust.yaml >/dev/null
+    grep -Fq 'needs.ci.outputs.portable-commit' .github/workflows/ci-rust.yaml
+    yq -e '(.on | has("pull_request") | not) and (.on | has("workflow_dispatch")) and
+        (.on | has("repository_dispatch"))' .github/workflows/macos-app.yaml >/dev/null
+    ./scripts/sync-shared --check
+    yq -i '.["rust-bazel"] = false' .github/.shared-config.yaml
+    if ./scripts/sync-shared --check > rust-macos-drift.log 2>&1; then
+        echo "expected combined portable validation to require Bazel" >&2
+        exit 1
+    fi
+    grep -Fq 'rust-macos-portable requires Bazel Rust CI' rust-macos-drift.log
+)
+
 # A private checkout has no persisted credentials. Compare with its local PR base.
 (
     mkdir "$TMPDIR/pins-test"

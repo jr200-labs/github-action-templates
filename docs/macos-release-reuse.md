@@ -5,6 +5,12 @@ runner first. A failure stops validation before requesting a Mac. The Mac
 requires the checked commit to match HEAD before native work. Sync skips
 the default runner for applications without portable checks. Neither job
 receives publish credentials or transfers intermediate files.
+With `rust-macos-portable: true`, PR validation runs the portable command
+in the shared Bazel Rust check using the same checkout and build outputs.
+The command can stage its required executables from `GAT_PORTABLE_BAZEL_BIN`.
+The following Mac job receives the verified commit only. Manual validation
+and trusted release runs retain their original verification paths.
+
 Release runs rebuild the tagged source on a trusted, isolated Mac. Use
 ephemeral machines or separate trusted release runners where PR code can
 leave persistent state. Never run an untrusted PR with signing credentials.

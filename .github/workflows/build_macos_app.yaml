@@ -20,6 +20,10 @@ on:
         description: Reserve the default runner for portable validation before requesting a Mac
         type: boolean
         default: true
+      portable-verified-commit:
+        description: Exact checkout verified by the combined Rust and portable PR job
+        type: string
+        default: ""
       checkout-ref:
         description: Optional ref for non-release builds (empty uses the triggering ref)
         type: string
@@ -87,7 +91,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: &validation-ref ${{ inputs.release-tag != '' && format('refs/tags/{0}', inputs.release-tag) || (github.event_name == 'pull_request' && (github.event.pull_request.user.type == 'Bot' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--branches--')) && github.event.pull_request.head.sha) || inputs.checkout-ref }}
+          ref: &validation-ref ${{ !inputs.publish-release && !inputs.portable-preflight && inputs.portable-verified-commit || inputs.release-tag != '' && format('refs/tags/{0}', inputs.release-tag) || (github.event_name == 'pull_request' && (github.event.pull_request.user.type == 'Bot' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'release-please--branches--')) && github.event.pull_request.head.sha) || inputs.checkout-ref }}
           persist-credentials: false
           fetch-depth: ${{ inputs.publish-release && '0' || '1' }}
       - name: Verify the release source before running portable checks
@@ -141,7 +145,7 @@ jobs:
       artifact: ${{ steps.prepare.outputs.artifact }}
     env:
       MACOS_PACKAGE_RELEASE_ASSETS: 'false'
-      MACOS_PORTABLE_COMMIT: ${{ needs.portable.outputs.commit }}
+      MACOS_PORTABLE_COMMIT: ${{ needs.portable.outputs.commit || !inputs.portable-preflight && inputs.portable-verified-commit }}
       UV_MANAGED_PYTHON: "true"
     steps:
       - uses: jr200-labs/github-action-templates/actions/check-apple-runner@master

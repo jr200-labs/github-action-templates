@@ -314,6 +314,11 @@ rust-bazel-targets:
   - //:tool_test
 ```
 
+For a Bazel Rust and macOS app consumer with a configured portable command,
+set `rust-macos-portable: true` to share the Linux build on PRs. The portable
+command receives the local Bazel output directory as `GAT_PORTABLE_BAZEL_BIN`.
+See [macOS verification](docs/macos-release-reuse.md).
+
 Set `rust-bazel: false` to retain the Cargo build, lint, and test steps.
 Shared Cargo CI sets `debug = "line-tables-only"` and `incremental = true`
 for the dev profile. On Linux and macOS it also sets
