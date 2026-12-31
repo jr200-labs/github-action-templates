@@ -1,7 +1,15 @@
 name: template-ci-rust
 on:
   workflow_call:
+    outputs:
+      portable-commit:
+        description: Commit checked by Rust and portable macOS verification
+        value: ${{ jobs.check.outputs.portable-commit }}
     inputs:
+      macos-portable:
+        type: boolean
+        description: Run configured macOS portable checks in the Bazel PR job
+        default: false
       runner:
         type: string
         required: true
@@ -54,6 +62,8 @@ jobs:
     concurrency:
       group: ${{ format('gat-rust:{0}:{1}', github.workflow_ref, needs.source-tree.outputs.sha || github.run_id) }}
       queue: max
+    outputs:
+      portable-commit: ${{ steps.portable.outputs.commit }}
     steps: &rust_steps
       - uses: actions/checkout@v7
         with:
@@ -169,6 +179,32 @@ jobs:
             -- "${targets[@]}" || status=$?
           # Bazel returns 4 after a successful build when there are no tests.
           if [[ "$status" != 4 ]]; then exit "$status"; fi
+      - id: macos-config
+        if: inputs.macos-portable && inputs.bazel && !inputs.format-only && github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          config=$(python3 .shared/package-macos-app.py metadata --config .github/macos-app.json)
+          grep -Fxq 'portable=true' <<<"$config"
+          printf '%s\n' "$config" >> "$GITHUB_OUTPUT"
+      - uses: astral-sh/setup-uv@v10.4.2
+        if: steps.macos-config.outputs.portable == 'true' && steps.macos-config.outputs.setup_uv == 'true'
+        with:
+          enable-cache: false
+      - name: Verify portable inputs using the Rust build
+        id: portable
+        if: steps.macos-config.outputs.portable == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha=$(git rev-parse HEAD)
+          GAT_PORTABLE_BAZEL_BIN=$(bazel info bazel-bin)
+          test -d "$GAT_PORTABLE_BAZEL_BIN"
+          export GAT_PORTABLE_BAZEL_BIN
+          python3 .shared/package-macos-app.py portable --config .github/macos-app.json
+          test "$sha" = "$(git rev-parse HEAD)"
+          git diff --exit-code HEAD
+          echo "commit=$sha" >> "$GITHUB_OUTPUT"
       - name: Verified Rust tree ${{ steps.reuse.outputs.identity }}
         if: steps.reuse.outputs.identity != '' && steps.reuse.outputs.result == ''
         shell: bash

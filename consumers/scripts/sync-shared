@@ -258,6 +258,37 @@ fetch_workflow() {
             BAZEL_TARGETS="$targets" yq -i '.jobs.ci.with.["bazel-targets"] = strenv(BAZEL_TARGETS)' "$staged" || return 1
         fi
     fi
+    if [[ "$workflow" = ci-rust || "$workflow" = macos-app ]] &&
+            yq -e 'has("rust-macos-portable")' "$CONFIG" >/dev/null 2>&1; then
+        if ! yq -e '.["rust-macos-portable"] | tag == "!!bool"' "$CONFIG" >/dev/null; then
+            warn "rust-macos-portable must be true or false"
+            return 1
+        fi
+        if yq -e '.["rust-macos-portable"] == true' "$CONFIG" >/dev/null; then
+            if ! has_resolved_workflow ci-rust || ! has_resolved_workflow macos-app ||
+                    yq -e '.["rust-bazel"] == false' "$CONFIG" >/dev/null ||
+                    ! jq -e '.portable | type == "array" and length > 0' .github/macos-app.json >/dev/null; then
+                warn "rust-macos-portable requires Bazel Rust CI and configured macOS portable checks"
+                return 1
+            fi
+            if [[ "$workflow" = ci-rust ]]; then
+                APP_IF="\${{ github.event_name == 'pull_request' && needs.ci.result == 'success' }}" \
+                MAC_RUNNER='${{ fromJSON(vars.RUNNER_PROFILES)[vars.RUNNER_PROFILE].macos }}' \
+                PORTABLE_COMMIT='${{ needs.ci.outputs.portable-commit }}' \
+                yq -i '
+                    .jobs.ci.with."macos-portable" = true |
+                    .jobs.app = {
+                        "needs":"ci", "if":strenv(APP_IF), "permissions":{"contents":"read"},
+                        "uses":"jr200-labs/github-action-templates/.github/workflows/build_macos_app.yaml@master",
+                        "with":{"publish-release":false, "portable-preflight":false,
+                                "portable-verified-commit":strenv(PORTABLE_COMMIT), "runner":strenv(MAC_RUNNER)}
+                    }
+                ' "$staged" || return 1
+            else
+                yq -i 'del(.on.pull_request)' "$staged" || return 1
+            fi
+        fi
+    fi
     # Older callers preflight by default. Omit the allocation on apps without portable checks.
     if [[ "$workflow" = macos-app && -f .github/macos-app.json ]] &&
             jq -e 'has("portable") | not' .github/macos-app.json >/dev/null; then

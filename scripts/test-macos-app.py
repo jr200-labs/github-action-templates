@@ -84,7 +84,22 @@ class PackagingTest(unittest.TestCase):
         self.assertEqual(native["needs"], "portable")
         self.assertIn("needs.portable.result == 'success'", native["if"])
         self.assertIn("!inputs.portable-preflight && needs.portable.result == 'skipped'", native["if"])
-        self.assertEqual(native["env"]["MACOS_PORTABLE_COMMIT"], "${{ needs.portable.outputs.commit }}")
+        self.assertEqual(
+            native["env"]["MACOS_PORTABLE_COMMIT"],
+            "${{ needs.portable.outputs.commit || !inputs.portable-preflight && inputs.portable-verified-commit }}",
+        )
+        self.assertIn(
+            "!inputs.publish-release && !inputs.portable-preflight && inputs.portable-verified-commit",
+            native["steps"][1]["with"]["ref"],
+        )
+        rust = json.loads(subprocess.check_output(["yq", "-o=json", str(ROOT / ".github/workflows/ci_rust.yaml")]))
+        checks = rust["jobs"]["check"]
+        self.assertEqual(checks["outputs"]["portable-commit"], "${{ steps.portable.outputs.commit }}")
+        rust_steps = [step.get("name") for step in checks["steps"]]
+        self.assertLess(rust_steps.index("Build, lint, and test with Bazel"),
+                        rust_steps.index("Verify portable inputs using the Rust build"))
+        self.assertNotIn("upload-artifact", json.dumps(rust))
+        self.assertNotIn("download-artifact", json.dumps(rust))
         self.assertNotIn("upload-artifact", json.dumps(workflow))
         self.assertNotIn("download-artifact", json.dumps(workflow))
         self.assertIn('MACOS_VERIFICATION_EXECUTION_SECONDS', json.dumps(steps))
