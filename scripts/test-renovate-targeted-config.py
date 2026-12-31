@@ -33,13 +33,18 @@ def matches(patterns, name):
 
 
 class LockfileMaintenanceTest(unittest.TestCase):
-    def prepare(self, mode, dependencies):
+    def prepare(self, mode, dependencies, files=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             output = root / "output"
+            for path, contents in (files or {}).items():
+                workflow = root / path
+                workflow.parent.mkdir(parents=True, exist_ok=True)
+                workflow.write_text(contents)
             result = subprocess.run(
                 ["bash", "-c", workflow_step("Prepare Renovate writable dirs")],
                 check=False,
+                cwd=root,
                 env=dict(
                     os.environ,
                     LOCKFILE_MAINTENANCE=mode,
@@ -71,6 +76,41 @@ class LockfileMaintenanceTest(unittest.TestCase):
                     )
                 else:
                     self.assertEqual(output, "")
+
+    def test_excludes_only_generated_consumer_workflows(self):
+        marker = "# GENERATED/SHARED WORKFLOW: copied into consuming repos by sync-shared.\n"
+        result, output = self.prepare(
+            "disabled",
+            "",
+            {
+                ".github/workflows/sync-shared-drift.yaml": marker,
+                ".github/workflows/other-shared.yml": marker,
+                ".github/workflows/ci.yaml": "name: local CI\n",
+                ".github/workflows/bespoke_local.yaml": marker,
+                "consumers/workflows/sync-shared-drift.yaml": marker,
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        outputs = dict(line.split("=", 1) for line in output.splitlines())
+        self.assertEqual(
+            json.loads(outputs["renovate-config"]),
+            {
+                "packageRules": [
+                    {
+                        "matchManagers": ["github-actions"],
+                        "matchFileNames": [
+                            ".github/workflows/sync-shared-drift.yaml",
+                            ".github/workflows/other-shared.yml",
+                        ],
+                        "enabled": False,
+                    }
+                ]
+            },
+        )
+        self.assertEqual(
+            json.loads(outputs["renovate-force"]),
+            {"lockFileMaintenance": {"enabled": False}},
+        )
 
     def test_rejects_unknown_modes(self):
         result, output = self.prepare("enabled", "")

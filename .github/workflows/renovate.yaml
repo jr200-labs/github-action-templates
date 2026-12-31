@@ -257,6 +257,22 @@ jobs:
             # A manager-specific preset can override the global maintenance default.
             echo 'renovate-force={"lockFileMaintenance":{"enabled":false}}' >> "$GITHUB_OUTPUT"
           fi
+          # sync-shared owns marked consumer workflows. Renovate should update
+          # their action pins in the canonical templates instead.
+          generated_workflows=()
+          for workflow in .github/workflows/*.yaml .github/workflows/*.yml; do
+            [[ -f "$workflow" && ! -L "$workflow" && "$workflow" != .github/workflows/bespoke_* ]] || continue
+            if [[ "$(head -n 1 "$workflow")" == '# GENERATED/SHARED WORKFLOW: copied into consuming repos by sync-shared.' ]]; then
+              generated_workflows+=("$workflow")
+            fi
+          done
+          if (( ${#generated_workflows[@]} > 0 )); then
+            config=$(jq -cn --args '
+              {packageRules: [{matchManagers: ["github-actions"], matchFileNames: $ARGS.positional, enabled: false}]}
+            ' "${generated_workflows[@]}")
+            echo "renovate-config=$config" >> "$GITHUB_OUTPUT"
+          fi
+
           mkdir -p "$GITHUB_WORKSPACE/.renovate-out/cache"
           chmod -R u+rwX,go+rwX "$GITHUB_WORKSPACE/.renovate-out"
 
@@ -409,6 +425,7 @@ jobs:
           RENOVATE_REPORT_TYPE: 'file'
           RENOVATE_REPORT_PATH: /out/pass1.report.json
           RENOVATE_CONFIG_FILE: ${{ steps.targeted-config.outputs.config-file || inputs.config-file }}
+          RENOVATE_CONFIG: ${{ steps.prepare.outputs.renovate-config }}
           RENOVATE_FORCE: ${{ steps.prepare.outputs.renovate-force }}
 
       - name: Decide whether Renovate needs a second pass
@@ -486,6 +503,7 @@ jobs:
           RENOVATE_REPORT_TYPE: 'file'
           RENOVATE_REPORT_PATH: /out/pass2.report.json
           RENOVATE_CONFIG_FILE: ${{ steps.renovate-pass2.outputs.config-file || steps.targeted-config.outputs.config-file || inputs.config-file }}
+          RENOVATE_CONFIG: ${{ steps.prepare.outputs.renovate-config }}
           RENOVATE_FORCE: ${{ steps.prepare.outputs.renovate-force }}
 
       - name: Report blocked Renovate updates
